@@ -279,36 +279,44 @@ fun WatchProjectEditorScreen(
             }
 
             item(key = "pe_icons") {
-                Row(
+                val iconRows = remember { WatchProjectIcon.entries.chunked(4) }
+                Column(
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    WatchProjectIcon.entries.forEach { entry ->
-                        val selected = iconKey == entry.name
-                        val activeAccent = WatchProjectColor.safeValueOf(colorKey)
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (selected) activeAccent.accent else MaterialTheme.colorScheme.surfaceContainerHigh
-                                )
-                                .clickable {
-                                    haptics.select()
-                                    iconKey = entry.name
-                                }
-                                .testTag("watch_icon_${entry.name.lowercase()}"),
-                            contentAlignment = Alignment.Center
+                    val activeAccent = WatchProjectColor.safeValueOf(colorKey)
+                    iconRows.forEach { rowIcons ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            Icon(
-                                imageVector = entry.vector,
-                                contentDescription = entry.label,
-                                tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(17.dp)
-                            )
+                            rowIcons.forEach { entry ->
+                                val selected = iconKey == entry.name
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) activeAccent.accent else MaterialTheme.colorScheme.surfaceContainerHigh
+                                        )
+                                        .clickable {
+                                            haptics.select()
+                                            iconKey = entry.name
+                                        }
+                                        .testTag("watch_icon_${entry.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = entry.vector,
+                                        contentDescription = entry.label,
+                                        tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -381,6 +389,7 @@ fun WatchWorkItemEditorScreen(
         notes: String,
         priorityKey: String,
         scheduledStartMillis: Long,
+        scheduleHasTime: Boolean,
         pomodoroWorkMinutes: Long,
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
@@ -403,6 +412,7 @@ fun WatchWorkItemEditorScreen(
     var notes by remember(existingItem?.id) { mutableStateOf(existingItem?.notes.orEmpty()) }
     var priorityKey by remember(existingItem?.id) { mutableStateOf(existingItem?.priority ?: WatchWorkPriority.MEDIUM.name) }
     var scheduledStartMillis by remember(existingItem?.id) { mutableLongStateOf(existingItem?.scheduledStartMillis ?: 0L) }
+    var scheduleHasTime by remember(existingItem?.id) { mutableStateOf(existingItem?.scheduleHasTime ?: true) }
     var deadlineMillis by remember(existingItem?.id) { mutableLongStateOf(existingItem?.deadlineMillis ?: 0L) }
 
     var workPeriods by remember(existingItem?.id) {
@@ -474,6 +484,7 @@ fun WatchWorkItemEditorScreen(
                             notes.trim(),
                             priorityKey,
                             scheduledStartMillis,
+                            scheduleHasTime,
                             workMinutes.toLong(),
                             breakMinutes.toLong(),
                             workPeriods.toLong(),
@@ -713,51 +724,6 @@ fun WatchWorkItemEditorScreen(
                 }
             }
 
-            item(key = "wi_start_label") {
-                Text(
-                    text = "WHEN TO WORK",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-            }
-
-            item(key = "wi_start_presets") {
-                val now = remember { System.currentTimeMillis() }
-                val startOptions = listOf(
-                    "None" to 0L,
-                    "Now" to now,
-                    "20:00" to SharedTimeFormatting.tonightAt20Millis(now),
-                    "Tmrw" to SharedTimeFormatting.tomorrowAt9Millis(now)
-                )
-                Row(
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    startOptions.forEach { (label, target) ->
-                        val selected = when {
-                            target == 0L -> scheduledStartMillis <= 0L
-                            label == "Now" -> scheduledStartMillis > 0L && kotlin.math.abs(scheduledStartMillis - target) < 600_000L
-                            else -> scheduledStartMillis > 0L && kotlin.math.abs(scheduledStartMillis - target) < 3_600_000L
-                        }
-                        Button(
-                            onClick = {
-                                haptics.select()
-                                scheduledStartMillis = target
-                            },
-                            colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-
             item(key = "wi_deadline_label") {
                 Text(
                     text = "DEADLINE",
@@ -794,6 +760,54 @@ fun WatchWorkItemEditorScreen(
                             onClick = {
                                 haptics.select()
                                 deadlineMillis = target
+                            },
+                            colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "wi_start_label") {
+                Text(
+                    text = "WHEN TO WORK",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+
+            item(key = "wi_start_presets") {
+                val now = remember { System.currentTimeMillis() }
+                val todayAnytime = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(0, now) }
+                val tmrwAnytime = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(1, now) }
+                val startOptions = listOf(
+                    Triple("None", 0L, true),
+                    Triple("Now", now, true),
+                    Triple("Today", todayAnytime, false),
+                    Triple("Tmrw", tmrwAnytime, false)
+                )
+                Row(
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    startOptions.forEach { (label, target, hasTime) ->
+                        val selected = when {
+                            target == 0L -> scheduledStartMillis <= 0L
+                            !hasTime -> scheduledStartMillis > 0L && !scheduleHasTime && SharedTimeFormatting.isSameDay(scheduledStartMillis, target)
+                            else -> scheduledStartMillis > 0L && scheduleHasTime && kotlin.math.abs(scheduledStartMillis - target) < 600_000L
+                        }
+                        Button(
+                            onClick = {
+                                haptics.select()
+                                scheduledStartMillis = target
+                                scheduleHasTime = hasTime
                             },
                             colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                             modifier = Modifier.weight(1f)

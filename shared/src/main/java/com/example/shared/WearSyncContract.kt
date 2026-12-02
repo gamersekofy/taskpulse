@@ -59,6 +59,7 @@ data class WearCommand(
     val notes: String = "",
     val priority: String = "MEDIUM",
     val scheduledStartMillis: Long = 0L,
+    val scheduleHasTime: Boolean = true,
     val deadlineMillis: Long = 0L,
     val pomodoroWorkMinutes: Long = 25L,
     val pomodoroBreakMinutes: Long = 5L,
@@ -104,6 +105,7 @@ object WearSyncCodec {
                             put("priority", w.priority)
                             put("status", w.status)
                             put("scheduledStartMillis", w.scheduledStartMillis)
+                            put("scheduleHasTime", w.scheduleHasTime)
                             put("projectedDurationMinutes", w.projectedDurationMinutes)
                             put("deadlineMillis", w.deadlineMillis)
                             put("progressPercent", w.progressPercent)
@@ -164,6 +166,7 @@ object WearSyncCodec {
                             priority = obj.optString("priority", "MEDIUM"),
                             status = obj.optString("status", "TODO"),
                             scheduledStartMillis = obj.optLong("scheduledStartMillis", 0L),
+                            scheduleHasTime = obj.optBoolean("scheduleHasTime", true),
                             projectedDurationMinutes = obj.optLong("projectedDurationMinutes", 50L),
                             deadlineMillis = obj.optLong("deadlineMillis", 0L),
                             progressPercent = obj.optLong("progressPercent", 0L),
@@ -213,6 +216,7 @@ object WearSyncCodec {
             put("notes", cmd.notes)
             put("priority", cmd.priority)
             put("scheduledStartMillis", cmd.scheduledStartMillis)
+            put("scheduleHasTime", cmd.scheduleHasTime)
             put("deadlineMillis", cmd.deadlineMillis)
             put("pomodoroWorkMinutes", cmd.pomodoroWorkMinutes)
             put("pomodoroBreakMinutes", cmd.pomodoroBreakMinutes)
@@ -244,6 +248,7 @@ object WearSyncCodec {
                 notes = obj.optString("notes"),
                 priority = obj.optString("priority", "MEDIUM"),
                 scheduledStartMillis = obj.optLong("scheduledStartMillis", 0L),
+                scheduleHasTime = obj.optBoolean("scheduleHasTime", true),
                 deadlineMillis = obj.optLong("deadlineMillis", 0L),
                 pomodoroWorkMinutes = obj.optLong("pomodoroWorkMinutes", 25L),
                 pomodoroBreakMinutes = obj.optLong("pomodoroBreakMinutes", 5L),

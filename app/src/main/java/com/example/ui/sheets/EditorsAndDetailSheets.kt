@@ -2,6 +2,7 @@ package com.example.ui.sheets
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TonalToggleButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
@@ -86,9 +91,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.example.data.PomodoroPhase
 import com.example.data.PomodoroSlot
@@ -99,17 +110,38 @@ import com.example.data.ProjectIcon
 import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
+import com.example.data.toShared
+import com.example.shared.SchedulingValidators
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
 import com.example.ui.components.PomodoroTimelineStrip
 import com.example.ui.components.ProjectAccentBadge
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CountdownCondensedLargeStyle
+import com.example.ui.theme.DarkAmberContainer
 import com.example.ui.theme.DarkMintTertiary
+import com.example.ui.theme.DarkOnAmberContainer
 import com.example.ui.theme.MintTertiary
+import com.example.ui.theme.OnAmberContainer
 import java.util.Calendar
 import kotlin.math.roundToInt
+
+data class WorkItemDraft(
+    val projectId: String? = null,
+    val suggestedProjectName: String? = null,
+    val title: String = "",
+    val notes: String = "",
+    val priority: WorkPriority = WorkPriority.MEDIUM,
+    val scheduledStartMillis: Long = 0L,
+    val scheduleHasTime: Boolean = true,
+    val deadlineMillis: Long = 0L,
+    val workMinutes: Int = 25,
+    val workPeriods: Int = 2,
+    val breakCount: Int = 1,
+    val breakMinutes: Int = 5
+)
 
 private enum class ProjectDeadlinePreset(val label: String) {
     NONE("None"),
@@ -119,9 +151,11 @@ private enum class ProjectDeadlinePreset(val label: String) {
 }
 
 private enum class SchedulePreset(val label: String) {
+    UNSCHEDULED("Unscheduled"),
+    TODAY_ANYTIME("Today"),
+    TOMORROW_ANYTIME("Tmrw"),
     RIGHT_NOW("Now"),
     IN_1_HOUR("In 1h"),
-    TOMORROW_9AM("Tmrw 9a"),
     CUSTOM("Custom")
 }
 
@@ -130,6 +164,35 @@ private enum class TaskDeadlinePreset(val label: String) {
     TODAY_END("Today"),
     TOMORROW_END("Tmrw"),
     CUSTOM("Custom")
+}
+
+@Composable
+private fun rememberSheetUpwardOverscrollClamp(scrollState: ScrollState): NestedScrollConnection {
+    return remember(scrollState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                // Absorb unused upward drag once scrolled to bottom (or when content fits without scrolling)
+                // so Material 3 ModalBottomSheet never stretches/spasms past its Expanded anchor.
+                return if (available.y < 0f && !scrollState.canScrollForward) {
+                    Offset(0f, available.y)
+                } else {
+                    Offset.Zero
+                }
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                return if (available.y < 0f && !scrollState.canScrollForward) {
+                    Velocity(0f, available.y)
+                } else {
+                    Velocity.Zero
+                }
+            }
+        }
+    }
 }
 
 @OptIn(
@@ -147,6 +210,8 @@ fun ProjectEditorSheet(
     val focusManager = LocalFocusManager.current
     val isImeVisible = WindowInsets.isImeVisible
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
+    val upwardOverscrollClamp = rememberSheetUpwardOverscrollClamp(scrollState)
 
     var name by remember(existingProject) { mutableStateOf(existingProject?.name.orEmpty()) }
     var description by remember(existingProject) { mutableStateOf(existingProject?.description.orEmpty()) }
@@ -167,20 +232,25 @@ fun ProjectEditorSheet(
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !isImeVisible),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp)
-                .imePadding()
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .nestedScroll(upwardOverscrollClamp)
         ) {
-            Text(
-                text = if (existingProject == null) "Create Project" else "Edit Project",
-                style = MaterialTheme.typography.headlineMedium
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(state = scrollState, overscrollEffect = null)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 24.dp)
+                    .imePadding()
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = if (existingProject == null) "Create Project" else "Edit Project",
+                    style = MaterialTheme.typography.headlineMedium
+                )
 
             OutlinedTextField(
                 value = name,
@@ -248,55 +318,124 @@ fun ProjectEditorSheet(
             }
 
             Text("Badge Icon", style = MaterialTheme.typography.titleSmall)
-            val iconRows = remember { ProjectIcon.entries.chunked(3) }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                iconRows.forEach { rowIcons ->
-                    ButtonGroup(
-                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        rowIcons.forEachIndexed { idx, iconOption ->
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("project_badge_icon_flow")
+            ) {
+                val itemsPerRow = when {
+                    maxWidth >= 460.dp -> 4
+                    maxWidth >= 285.dp -> 3
+                    else -> 2
+                }
+                val iconRows = remember(itemsPerRow) {
+                    ProjectIcon.entries.chunked(itemsPerRow)
+                }
+                val labelStyle = if (maxWidth < 340.dp) {
+                    MaterialTheme.typography.labelMedium
+                } else {
+                    MaterialTheme.typography.labelLarge
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    iconRows.forEach { rowIcons ->
+                        if (rowIcons.size == 1) {
+                            val iconOption = rowIcons.first()
+                            val selected = iconOption == selectedIcon
                             val interaction = remember(iconOption) { MutableInteractionSource() }
-                            val shapes = when (idx) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                rowIcons.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            }
-                            TonalToggleButton(
-                                checked = iconOption == selectedIcon,
-                                onCheckedChange = {
-                                    haptics.select()
-                                    selectedIcon = iconOption
-                                },
-                                shapes = shapes,
-                                interactionSource = interaction,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .animateWidth(interaction)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
                             ) {
-                                Icon(
-                                    iconOption.vector,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    iconOption.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
+                                TonalToggleButton(
+                                    checked = selected,
+                                    onCheckedChange = {
+                                        haptics.select()
+                                        selectedIcon = iconOption
+                                    },
+                                    shapes = ToggleButtonDefaults.shapes(),
+                                    interactionSource = interaction,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .bouncyPressScale(interaction)
+                                        .testTag("project_icon_${iconOption.name}")
+                                ) {
+                                    Icon(
+                                        imageVector = iconOption.vector,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = iconOption.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = labelStyle
+                                    )
+                                }
+                                if (itemsPerRow > 1) {
+                                    Spacer(Modifier.weight((itemsPerRow - 1).toFloat()))
+                                }
+                            }
+                        } else {
+                            ButtonGroup(
+                                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                rowIcons.forEachIndexed { idx, iconOption ->
+                                    val selected = iconOption == selectedIcon
+                                    val interaction = remember(iconOption) { MutableInteractionSource() }
+                                    val shapes = when (idx) {
+                                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                        rowIcons.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                    }
+                                    TonalToggleButton(
+                                        checked = selected,
+                                        onCheckedChange = {
+                                            haptics.select()
+                                            selectedIcon = iconOption
+                                        },
+                                        shapes = shapes,
+                                        interactionSource = interaction,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .animateWidth(interaction)
+                                            .bouncyPressScale(interaction)
+                                            .testTag("project_icon_${iconOption.name}")
+                                    ) {
+                                        Icon(
+                                            imageVector = iconOption.vector,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = iconOption.label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = labelStyle
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
+            val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
             Text("Target Project Deadline", style = MaterialTheme.typography.titleSmall)
             if (deadlineMillis > 0L) {
                 Text(
-                    text = TimeFormatting.formatDateTime(deadlineMillis),
+                    text = TimeFormatting.formatDateTime(deadlineMillis, is24Hour = is24Hour),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -375,13 +514,15 @@ fun ProjectEditorSheet(
                 )
             }
         }
+        }
     }
 
     if (showDateTimePicker) {
         DateTimePickerModal(
             initialMillis = if (deadlineMillis > 0L) deadlineMillis else endOfDayPlusDays(2),
+            allowDateOnly = false,
             onDismiss = { showDateTimePicker = false },
-            onConfirm = { picked ->
+            onConfirm = { picked, _ ->
                 haptics.confirm()
                 deadlineMillis = picked
                 deadlinePreset = ProjectDeadlinePreset.CUSTOM
@@ -399,8 +540,13 @@ fun ProjectEditorSheet(
 @Composable
 fun WorkItemEditorSheet(
     projects: List<Project>,
+    allWorkItems: List<WorkItem> = emptyList(),
     defaultProjectId: String?,
     existingItem: WorkItem?,
+    initialDraft: WorkItemDraft? = null,
+    defaultWorkMinutes: Int = 25,
+    defaultBreakMinutes: Int = 5,
+    defaultWorkPeriods: Int = 2,
     onDismiss: () -> Unit,
     onSave: (
         projectId: String,
@@ -408,6 +554,7 @@ fun WorkItemEditorSheet(
         notes: String,
         priority: WorkPriority,
         scheduledStartMillis: Long,
+        scheduleHasTime: Boolean,
         pomodoroWorkMinutes: Long,
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
@@ -415,60 +562,95 @@ fun WorkItemEditorSheet(
         deadlineMillis: Long
     ) -> Unit
 ) {
+    val context = LocalContext.current
+    val is24Hour = TimeFormatting.is24Hour(context)
     val haptics = rememberExpressiveHaptics()
     val focusManager = LocalFocusManager.current
     val isImeVisible = WindowInsets.isImeVisible
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var selectedProjectId by remember(existingItem, defaultProjectId, projects) {
+    var selectedProjectId by remember(existingItem, initialDraft, defaultProjectId, projects) {
         mutableStateOf(
             existingItem?.projectId
+                ?: initialDraft?.projectId?.takeIf { id -> projects.any { it.id == id } }
                 ?: defaultProjectId?.takeIf { id -> projects.any { it.id == id } }
                 ?: projects.firstOrNull()?.id.orEmpty()
         )
     }
-    var title by remember(existingItem) { mutableStateOf(existingItem?.title.orEmpty()) }
-    var notes by remember(existingItem) { mutableStateOf(existingItem?.notes.orEmpty()) }
-    var priority by remember(existingItem) { mutableStateOf(existingItem?.priorityEnum ?: WorkPriority.MEDIUM) }
+    var title by remember(existingItem, initialDraft) {
+        mutableStateOf(existingItem?.title ?: initialDraft?.title.orEmpty())
+    }
+    var notes by remember(existingItem, initialDraft) {
+        mutableStateOf(existingItem?.notes ?: initialDraft?.notes.orEmpty())
+    }
+    var priority by remember(existingItem, initialDraft) {
+        mutableStateOf(existingItem?.priorityEnum ?: initialDraft?.priority ?: WorkPriority.MEDIUM)
+    }
 
-    var scheduledStartMillis by remember(existingItem) {
+    var deadlineMillis by remember(existingItem, initialDraft) {
         mutableLongStateOf(
-            existingItem?.scheduledStartMillis?.takeIf { it > 0L }
-                ?: System.currentTimeMillis()
+            existingItem?.deadlineMillis
+                ?: initialDraft?.deadlineMillis
+                ?: endOfDayPlusDays(0)
         )
     }
-    var schedulePreset by remember(existingItem) {
+    var deadlinePreset by remember(existingItem, initialDraft) {
         mutableStateOf(
-            if (existingItem != null && existingItem.scheduledStartMillis > 0L) SchedulePreset.CUSTOM
-            else SchedulePreset.RIGHT_NOW
+            when {
+                existingItem != null -> {
+                    if (existingItem.deadlineMillis <= 0L) TaskDeadlinePreset.NONE else TaskDeadlinePreset.CUSTOM
+                }
+                initialDraft != null -> {
+                    if (initialDraft.deadlineMillis <= 0L) TaskDeadlinePreset.NONE else TaskDeadlinePreset.CUSTOM
+                }
+                else -> TaskDeadlinePreset.TODAY_END
+            }
+        )
+    }
+
+    var scheduledStartMillis by remember(existingItem, initialDraft) {
+        mutableLongStateOf(
+            existingItem?.scheduledStartMillis
+                ?: initialDraft?.scheduledStartMillis
+                ?: endOfDayPlusDays(0)
+        )
+    }
+    var scheduleHasTime by remember(existingItem, initialDraft) {
+        mutableStateOf(
+            existingItem?.scheduleHasTime
+                ?: initialDraft?.scheduleHasTime
+                ?: false
+        )
+    }
+    var schedulePreset by remember(existingItem, initialDraft) {
+        mutableStateOf(
+            when {
+                existingItem != null && existingItem.scheduledStartMillis <= 0L -> SchedulePreset.UNSCHEDULED
+                existingItem != null -> SchedulePreset.CUSTOM
+                initialDraft != null && initialDraft.scheduledStartMillis <= 0L -> SchedulePreset.UNSCHEDULED
+                initialDraft != null -> SchedulePreset.CUSTOM
+                else -> SchedulePreset.TODAY_ANYTIME
+            }
         )
     }
 
     // Customizable Pomodoro state
-    var workMinutes by remember(existingItem) {
-        mutableIntStateOf((existingItem?.effectiveWorkMinutes ?: 25L).toInt().coerceIn(5, 90))
-    }
-    var workPeriods by remember(existingItem) {
-        mutableIntStateOf((existingItem?.effectiveWorkPeriods ?: 2L).toInt().coerceIn(1, 12))
-    }
-    var breakCount by remember(existingItem) {
-        mutableIntStateOf((existingItem?.effectiveBreakCount ?: 1L).toInt().coerceIn(0, 12))
-    }
-    var breakMinutes by remember(existingItem) {
-        mutableIntStateOf((existingItem?.effectiveBreakMinutes ?: 5L).toInt().coerceIn(1, 30))
-    }
+    val fallbackWorkMinutes = defaultWorkMinutes.coerceIn(5, 90)
+    val fallbackWorkPeriods = defaultWorkPeriods.coerceIn(1, 12)
+    val fallbackBreakMinutes = defaultBreakMinutes.coerceIn(1, 30)
+    val fallbackBreakCount = (fallbackWorkPeriods - 1).coerceIn(0, 12)
 
-    var deadlineMillis by remember(existingItem) {
-        mutableLongStateOf(existingItem?.deadlineMillis ?: endOfDayPlusDays(0))
+    var workMinutes by remember(existingItem, initialDraft, fallbackWorkMinutes) {
+        mutableIntStateOf((existingItem?.effectiveWorkMinutes?.toInt() ?: initialDraft?.workMinutes ?: fallbackWorkMinutes).coerceIn(5, 90))
     }
-    var deadlinePreset by remember(existingItem) {
-        mutableStateOf(
-            when {
-                existingItem == null -> TaskDeadlinePreset.TODAY_END
-                existingItem.deadlineMillis <= 0L -> TaskDeadlinePreset.NONE
-                else -> TaskDeadlinePreset.CUSTOM
-            }
-        )
+    var workPeriods by remember(existingItem, initialDraft, fallbackWorkPeriods) {
+        mutableIntStateOf((existingItem?.effectiveWorkPeriods?.toInt() ?: initialDraft?.workPeriods ?: fallbackWorkPeriods).coerceIn(1, 12))
+    }
+    var breakCount by remember(existingItem, initialDraft, fallbackBreakCount) {
+        mutableIntStateOf((existingItem?.effectiveBreakCount?.toInt() ?: initialDraft?.breakCount ?: fallbackBreakCount).coerceIn(0, 12))
+    }
+    var breakMinutes by remember(existingItem, initialDraft, fallbackBreakMinutes) {
+        mutableIntStateOf((existingItem?.effectiveBreakMinutes?.toInt() ?: initialDraft?.breakMinutes ?: fallbackBreakMinutes).coerceIn(1, 30))
     }
 
     var pickingSchedule by remember { mutableStateOf(false) }
@@ -492,28 +674,82 @@ fun WorkItemEditorSheet(
         }
     }
 
+    val totalFocusMin = workPeriods * workMinutes
+    val totalRestMin = breakCount * breakMinutes
+    val totalPlanMin = (totalFocusMin + totalRestMin).toLong()
+    val selectedProject = projects.firstOrNull { it.id == selectedProjectId }
+    val deadlineWarning = remember(
+        scheduledStartMillis,
+        scheduleHasTime,
+        totalPlanMin,
+        deadlineMillis,
+        selectedProject?.deadlineMillis,
+        is24Hour
+    ) {
+        SchedulingValidators.validateDeadlineConflict(
+            scheduledStartMillis = scheduledStartMillis,
+            scheduleHasTime = scheduleHasTime,
+            totalDurationMinutes = totalPlanMin,
+            itemDeadlineMillis = deadlineMillis,
+            projectDeadlineMillis = selectedProject?.deadlineMillis ?: 0L,
+            is24Hour = is24Hour
+        )
+    }
+    val overlapWarning = remember(
+        existingItem?.id,
+        scheduledStartMillis,
+        scheduleHasTime,
+        totalPlanMin,
+        allWorkItems,
+        is24Hour
+    ) {
+        SchedulingValidators.findSlotOverlaps(
+            candidateId = existingItem?.id,
+            scheduledStartMillis = scheduledStartMillis,
+            scheduleHasTime = scheduleHasTime,
+            totalDurationMinutes = totalPlanMin,
+            existingItems = allWorkItems.map { it.toShared() },
+            is24Hour = is24Hour
+        )
+    }
+
+    val sheetScrollState = rememberScrollState()
+    val upwardOverscrollClamp = rememberSheetUpwardOverscrollClamp(sheetScrollState)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !isImeVisible),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp)
-                .imePadding()
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .nestedScroll(upwardOverscrollClamp)
         ) {
-            Text(
-                text = if (existingItem == null) "New Work Item" else "Edit Work Item",
-                style = MaterialTheme.typography.headlineMedium
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(state = sheetScrollState, overscrollEffect = null)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 24.dp)
+                    .imePadding()
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = if (existingItem == null) "New Work Item" else "Edit Work Item",
+                    style = MaterialTheme.typography.headlineMedium
+                )
 
             Text("Project", style = MaterialTheme.typography.titleSmall)
+            if (initialDraft?.suggestedProjectName != null && projects.none { it.name.equals(initialDraft.suggestedProjectName, ignoreCase = true) }) {
+                Text(
+                    text = "Tip: #${initialDraft.suggestedProjectName} isn't a project yet — pick a workspace below.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -574,7 +810,7 @@ fun WorkItemEditorSheet(
                 }
             }
 
-            // When I want to work on it (Button Group with highlighted selected preset)
+            // 1. Deadline comes BEFORE "When I Want to Work" so users anchor due dates first
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -584,42 +820,46 @@ fun WorkItemEditorSheet(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("When I Want to Work", style = MaterialTheme.typography.titleSmall)
+                    Text("Deadline", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = if (scheduledStartMillis > 0L) TimeFormatting.formatDateTime(scheduledStartMillis) else "Unscheduled",
+                        text = if (deadlineMillis > 0L) {
+                            TimeFormatting.formatDateTime(deadlineMillis, hasTime = true, is24Hour = is24Hour)
+                        } else {
+                            "No deadline"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.tertiary
                     )
                     ButtonGroup(
                         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        SchedulePreset.entries.forEachIndexed { idx, preset ->
+                        TaskDeadlinePreset.entries.forEachIndexed { idx, preset ->
                             val interaction = remember(preset) { MutableInteractionSource() }
                             val shapes = when (idx) {
                                 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                SchedulePreset.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                TaskDeadlinePreset.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                             }
                             TonalToggleButton(
-                                checked = schedulePreset == preset,
+                                checked = deadlinePreset == preset,
                                 onCheckedChange = {
                                     haptics.select()
                                     when (preset) {
-                                        SchedulePreset.RIGHT_NOW -> {
-                                            schedulePreset = preset
-                                            scheduledStartMillis = System.currentTimeMillis()
+                                        TaskDeadlinePreset.NONE -> {
+                                            deadlinePreset = preset
+                                            deadlineMillis = 0L
                                         }
-                                        SchedulePreset.IN_1_HOUR -> {
-                                            schedulePreset = preset
-                                            scheduledStartMillis = System.currentTimeMillis() + 3600_000L
+                                        TaskDeadlinePreset.TODAY_END -> {
+                                            deadlinePreset = preset
+                                            deadlineMillis = endOfDayPlusDays(0)
                                         }
-                                        SchedulePreset.TOMORROW_9AM -> {
-                                            schedulePreset = preset
-                                            scheduledStartMillis = tomorrowAt9Am()
+                                        TaskDeadlinePreset.TOMORROW_END -> {
+                                            deadlinePreset = preset
+                                            deadlineMillis = endOfDayPlusDays(1)
                                         }
-                                        SchedulePreset.CUSTOM -> {
-                                            pickingSchedule = true
+                                        TaskDeadlinePreset.CUSTOM -> {
+                                            pickingDeadline = true
                                         }
                                     }
                                 },
@@ -642,10 +882,102 @@ fun WorkItemEditorSheet(
                 }
             }
 
+            // 2. When I want to work on it (supports Day-Only 11:59 PM anchor, Unscheduled, or exact clock)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("When I Want to Work", style = MaterialTheme.typography.titleSmall)
+                    val scheduleSummary = when {
+                        scheduledStartMillis <= 0L -> "Optional — not tied to a specific day or time"
+                        !scheduleHasTime -> "${TimeFormatting.formatRelativeDay(scheduledStartMillis, System.currentTimeMillis())} • Anytime (until 11:59 PM)"
+                        else -> TimeFormatting.formatDateTime(scheduledStartMillis, hasTime = true, is24Hour = is24Hour)
+                    }
+                    Text(
+                        text = scheduleSummary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    val scheduleRows = remember {
+                        listOf(
+                            listOf(SchedulePreset.TODAY_ANYTIME, SchedulePreset.TOMORROW_ANYTIME, SchedulePreset.UNSCHEDULED),
+                            listOf(SchedulePreset.RIGHT_NOW, SchedulePreset.IN_1_HOUR, SchedulePreset.CUSTOM)
+                        )
+                    }
+                    scheduleRows.forEach { rowPresets ->
+                        ButtonGroup(
+                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            rowPresets.forEachIndexed { idx, preset ->
+                                val interaction = remember(preset) { MutableInteractionSource() }
+                                val shapes = when (idx) {
+                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                    rowPresets.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                }
+                                TonalToggleButton(
+                                    checked = schedulePreset == preset,
+                                    onCheckedChange = {
+                                        haptics.select()
+                                        when (preset) {
+                                            SchedulePreset.UNSCHEDULED -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = 0L
+                                                scheduleHasTime = false
+                                            }
+                                            SchedulePreset.TODAY_ANYTIME -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = endOfDayPlusDays(0)
+                                                scheduleHasTime = false
+                                            }
+                                            SchedulePreset.TOMORROW_ANYTIME -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = endOfDayPlusDays(1)
+                                                scheduleHasTime = false
+                                            }
+                                            SchedulePreset.RIGHT_NOW -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = System.currentTimeMillis()
+                                                scheduleHasTime = true
+                                            }
+                                            SchedulePreset.IN_1_HOUR -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = System.currentTimeMillis() + 3600_000L
+                                                scheduleHasTime = true
+                                            }
+                                            SchedulePreset.CUSTOM -> {
+                                                pickingSchedule = true
+                                            }
+                                        }
+                                    },
+                                    shapes = shapes,
+                                    interactionSource = interaction,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .animateWidth(interaction)
+                                ) {
+                                    Text(
+                                        preset.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Customizable Pomodoro Timer Section
-            val totalFocusMin = workPeriods * workMinutes
-            val totalRestMin = breakCount * breakMinutes
-            val totalPlanMin = totalFocusMin + totalRestMin
 
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -808,72 +1140,17 @@ fun WorkItemEditorSheet(
                 }
             }
 
-            // Deadline with highlighted ButtonGroup selection
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Deadline", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = if (deadlineMillis > 0L) TimeFormatting.formatDateTime(deadlineMillis) else "No deadline",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                    ButtonGroup(
-                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        TaskDeadlinePreset.entries.forEachIndexed { idx, preset ->
-                            val interaction = remember(preset) { MutableInteractionSource() }
-                            val shapes = when (idx) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                TaskDeadlinePreset.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            }
-                            TonalToggleButton(
-                                checked = deadlinePreset == preset,
-                                onCheckedChange = {
-                                    haptics.select()
-                                    when (preset) {
-                                        TaskDeadlinePreset.NONE -> {
-                                            deadlinePreset = preset
-                                            deadlineMillis = 0L
-                                        }
-                                        TaskDeadlinePreset.TODAY_END -> {
-                                            deadlinePreset = preset
-                                            deadlineMillis = endOfDayPlusDays(0)
-                                        }
-                                        TaskDeadlinePreset.TOMORROW_END -> {
-                                            deadlinePreset = preset
-                                            deadlineMillis = endOfDayPlusDays(1)
-                                        }
-                                        TaskDeadlinePreset.CUSTOM -> {
-                                            pickingDeadline = true
-                                        }
-                                    }
-                                },
-                                shapes = shapes,
-                                interactionSource = interaction,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .animateWidth(interaction)
-                            ) {
-                                Text(
-                                    preset.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
-                    }
-                }
+            if (deadlineWarning != null) {
+                EditorWarningBanner(
+                    message = deadlineWarning.message,
+                    modifier = Modifier.testTag("deadline_conflict_warning")
+                )
+            }
+            if (overlapWarning != null) {
+                EditorWarningBanner(
+                    message = overlapWarning.message,
+                    modifier = Modifier.testTag("slot_overlap_warning")
+                )
             }
 
             val saveInteraction = remember { MutableInteractionSource() }
@@ -888,6 +1165,7 @@ fun WorkItemEditorSheet(
                             notes.trim(),
                             priority,
                             scheduledStartMillis,
+                            scheduleHasTime,
                             workMinutes.toLong(),
                             breakMinutes.toLong(),
                             workPeriods.toLong(),
@@ -911,15 +1189,18 @@ fun WorkItemEditorSheet(
                 )
             }
         }
+        }
     }
 
     if (pickingSchedule) {
         DateTimePickerModal(
             initialMillis = if (scheduledStartMillis > 0L) scheduledStartMillis else System.currentTimeMillis(),
+            allowDateOnly = true,
             onDismiss = { pickingSchedule = false },
-            onConfirm = { picked ->
+            onConfirm = { picked, pickedHasTime ->
                 haptics.confirm()
                 scheduledStartMillis = picked
+                scheduleHasTime = pickedHasTime
                 schedulePreset = SchedulePreset.CUSTOM
                 pickingSchedule = false
             }
@@ -929,14 +1210,47 @@ fun WorkItemEditorSheet(
     if (pickingDeadline) {
         DateTimePickerModal(
             initialMillis = if (deadlineMillis > 0L) deadlineMillis else endOfDayPlusDays(1),
+            allowDateOnly = false,
             onDismiss = { pickingDeadline = false },
-            onConfirm = { picked ->
+            onConfirm = { picked, _ ->
                 haptics.confirm()
                 deadlineMillis = picked
                 deadlinePreset = TaskDeadlinePreset.CUSTOM
                 pickingDeadline = false
             }
         )
+    }
+}
+
+@Composable
+private fun EditorWarningBanner(
+    message: String,
+    modifier: Modifier = Modifier
+) {
+    val darkTheme = isSystemInDarkTheme()
+    val bg = if (darkTheme) DarkAmberContainer else AmberContainer
+    val fg = if (darkTheme) DarkOnAmberContainer else OnAmberContainer
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = bg,
+        contentColor = fg,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
     }
 }
 
@@ -1023,20 +1337,28 @@ fun WorkItemDetailSheet(
     }
     var lastHapticPercent by remember(item.id) { mutableIntStateOf(item.progressPercent.toInt()) }
 
+    val scrollState = rememberScrollState()
+    val upwardOverscrollClamp = rememberSheetUpwardOverscrollClamp(scrollState)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .nestedScroll(upwardOverscrollClamp)
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(state = scrollState, overscrollEffect = null)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 24.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             if (project != null) {
                 ProjectAccentBadge(project = project)
             }
@@ -1099,8 +1421,17 @@ fun WorkItemDetailSheet(
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         amplitude = { p -> if (isRunning && p > 0f && p < 1f) 1f else 0f }
                     )
+                    val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
                     Text(
-                        text = "Scheduled: ${TimeFormatting.formatScheduleWindow(item.scheduledStartMillis, item.totalPomodoroMinutes, nowMillis)}",
+                        text = "Scheduled: ${
+                            TimeFormatting.formatScheduleWindow(
+                                startMillis = item.scheduledStartMillis,
+                                durationMinutes = item.totalPomodoroMinutes,
+                                nowMillis = nowMillis,
+                                scheduleHasTime = item.scheduleHasTime,
+                                is24Hour = is24Hour
+                            )
+                        }",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     DeadlineBadge(item.deadlineMillis, nowMillis, isDone)
@@ -1232,6 +1563,7 @@ fun WorkItemDetailSheet(
                 }
             }
         }
+        }
     }
 }
 
@@ -1239,9 +1571,11 @@ fun WorkItemDetailSheet(
 @Composable
 private fun DateTimePickerModal(
     initialMillis: Long,
+    allowDateOnly: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (Long) -> Unit
+    onConfirm: (millis: Long, hasTime: Boolean) -> Unit
 ) {
+    val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
     val initialCal = remember(initialMillis) {
         Calendar.getInstance().apply { timeInMillis = initialMillis }
     }
@@ -1249,19 +1583,46 @@ private fun DateTimePickerModal(
     val timePickerState = rememberTimePickerState(
         initialHour = initialCal.get(Calendar.HOUR_OF_DAY),
         initialMinute = initialCal.get(Calendar.MINUTE),
-        is24Hour = false
+        is24Hour = is24Hour
     )
     var step by remember { mutableIntStateOf(0) }
+
+    fun selectedDayEndOfDay(): Long {
+        val selectedDateUtc = datePickerState.selectedDateMillis ?: initialMillis
+        val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = selectedDateUtc
+        }
+        val localCal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return localCal.timeInMillis
+    }
 
     if (step == 0) {
         DatePickerDialog(
             onDismissRequest = onDismiss,
             confirmButton = {
-                TextButton(
-                    onClick = { step = 1 },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Text("Next: Time")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (allowDateOnly) {
+                        TextButton(
+                            onClick = { onConfirm(selectedDayEndOfDay(), false) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("Day Only")
+                        }
+                    }
+                    TextButton(
+                        onClick = { step = 1 },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("Next: Time")
+                    }
                 }
             },
             dismissButton = {
@@ -1296,7 +1657,7 @@ private fun DateTimePickerModal(
                             set(Calendar.SECOND, 0)
                             set(Calendar.MILLISECOND, 0)
                         }
-                        onConfirm(localCal.timeInMillis)
+                        onConfirm(localCal.timeInMillis, true)
                     },
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
@@ -1321,17 +1682,6 @@ private fun endOfDayPlusDays(daysToAdd: Int): Long {
         set(Calendar.HOUR_OF_DAY, 23)
         set(Calendar.MINUTE, 59)
         set(Calendar.SECOND, 59)
-        set(Calendar.MILLISECOND, 0)
-    }
-    return cal.timeInMillis
-}
-
-private fun tomorrowAt9Am(): Long {
-    val cal = Calendar.getInstance().apply {
-        add(Calendar.DAY_OF_YEAR, 1)
-        set(Calendar.HOUR_OF_DAY, 9)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }
     return cal.timeInMillis

@@ -72,9 +72,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import com.example.data.Project
 import com.example.data.ProjectWithStats
 import com.example.data.WorkItem
@@ -87,6 +89,9 @@ import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.consumeSecondaryClickForContextMenu
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.computeFocusAdaptiveMetrics
+import com.example.ui.isFocusHeightMediumOrLarger
+import com.example.ui.isFocusWidthExpandedOrLarger
 import com.example.ui.theme.CondensedStatStyle
 
 private enum class ProjectItemFilter(val label: String) {
@@ -131,8 +136,18 @@ fun ProjectsScreen(
         }
     }
 
+    val configuration = LocalConfiguration.current
+    val adaptiveInfo = currentWindowAdaptiveInfo()
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isTwoPane = maxWidth >= 720.dp && maxHeight >= 520.dp
+        val isTwoPane = computeFocusAdaptiveMetrics(
+            containerMaxWidthDp = maxWidth.value.toInt(),
+            windowWidthAtLeastExpanded = adaptiveInfo.windowSizeClass.isFocusWidthExpandedOrLarger(),
+            windowHeightAtLeastMedium = adaptiveInfo.windowSizeClass.isFocusHeightMediumOrLarger(),
+            screenHeightDp = configuration.screenHeightDp,
+            orientation = configuration.orientation,
+            smallestScreenWidthDp = configuration.smallestScreenWidthDp
+        ).isTabletSplit
 
         if (isTwoPane) {
             Row(
@@ -732,17 +747,11 @@ private fun ProjectDetailPane(
                         amplitude = { 0f }
                     )
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (project.deadlineMillis > 0L) {
-                            DeadlineBadge(
-                                deadlineMillis = project.deadlineMillis,
-                                nowMillis = nowMillis,
-                                isDone = stats.totalCount > 0 && stats.doneCount == stats.totalCount
-                            )
-                        }
                         val addInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = {
@@ -759,6 +768,16 @@ private fun ProjectDetailPane(
                             Icon(Icons.Rounded.Add, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("Add Work Item")
+                        }
+                        if (project.deadlineMillis > 0L) {
+                            Spacer(Modifier.width(10.dp))
+                            Box(modifier = Modifier.testTag("project_detail_deadline_badge")) {
+                                DeadlineBadge(
+                                    deadlineMillis = project.deadlineMillis,
+                                    nowMillis = nowMillis,
+                                    isDone = stats.totalCount > 0 && stats.doneCount == stats.totalCount
+                                )
+                            }
                         }
                     }
                 }

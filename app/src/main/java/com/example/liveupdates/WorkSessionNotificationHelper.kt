@@ -8,18 +8,26 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
+import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import com.example.MainActivity
 import com.example.R
 import com.example.data.PomodoroPhase
 import com.example.data.PomodoroSlot
+import com.example.data.PomodoroSlotState
 import com.example.data.WorkItem
 import com.example.ui.TimeFormatting
+import com.example.ui.theme.ExpressiveDarkColorScheme
+import com.example.ui.theme.ExpressiveLightColorScheme
 
 object WorkSessionNotificationHelper {
 
@@ -106,7 +114,12 @@ object WorkSessionNotificationHelper {
         val isBreak = snap.currentPhase == PomodoroPhase.BREAK
         val remainingSeconds = snap.phaseRemainingSeconds
         val overtimeSeconds = snap.overtimeSeconds
-        val deadlineInfo = TimeFormatting.formatDeadlineCountdown(item.deadlineMillis, nowMillis, isDone = false)
+        val deadlineInfo = TimeFormatting.formatDeadlineCountdown(
+            deadlineMillis = item.deadlineMillis,
+            nowMillis = nowMillis,
+            isDone = false,
+            is24Hour = TimeFormatting.is24Hour(context)
+        )
         val timerSummary = when {
             overtimeSeconds > 0L -> "+${TimeFormatting.formatDurationClock(overtimeSeconds)} overtime"
             else -> "${TimeFormatting.formatDurationClock(remainingSeconds)} left"
@@ -177,8 +190,9 @@ object WorkSessionNotificationHelper {
         val overallThousand = (snap.overallFraction * 1000f).toInt().coerceIn(0, 1000)
 
         if (Build.VERSION.SDK_INT >= 36) {
-            val segments = buildPomodoroSegments(snap.slots)
-            val restPoints = buildRestBoundaryPoints(snap.slots)
+            val palette = resolveSegmentPalette(context)
+            val segments = buildPomodoroSegments(snap.slots, palette)
+            val restPoints = buildRestBoundaryPoints(snap.slots, palette)
 
             val progressStyle = Notification.ProgressStyle()
                 .setStyledByProgress(false)
@@ -255,14 +269,63 @@ object WorkSessionNotificationHelper {
         return compatBuilder.build()
     }
 
+    internal data class SegmentPalette(
+        val workActiveColor: Int,
+        val workCompletedColor: Int,
+        val workUpcomingColor: Int,
+        val breakActiveColor: Int,
+        val breakCompletedColor: Int,
+        val breakUpcomingColor: Int
+    )
+
+    internal fun resolveSegmentPalette(context: Context): SegmentPalette {
+        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val scheme: ColorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            if (isDark) ExpressiveDarkColorScheme else ExpressiveLightColorScheme
+        }
+        return segmentPaletteFromColorScheme(scheme)
+    }
+
+    internal fun segmentPaletteFromColorScheme(scheme: ColorScheme): SegmentPalette {
+        val primary = scheme.primary.toArgb()
+        val tertiary = scheme.tertiary.toArgb()
+        val tertiaryContainer = scheme.tertiaryContainer.toArgb()
+        val track = scheme.surfaceContainerHighest.toArgb()
+        return SegmentPalette(
+            workActiveColor = primary,
+            workCompletedColor = ColorUtils.blendARGB(track, primary, 0.55f),
+            workUpcomingColor = track,
+            breakActiveColor = tertiary,
+            breakCompletedColor = ColorUtils.blendARGB(track, tertiary, 0.50f),
+            breakUpcomingColor = tertiaryContainer
+        )
+    }
+
+    internal fun segmentColorForSlot(slot: PomodoroSlot, palette: SegmentPalette): Int {
+        return when {
+            slot.isBreak && slot.state == PomodoroSlotState.COMPLETED -> palette.breakCompletedColor
+            slot.isBreak && slot.state == PomodoroSlotState.ACTIVE -> palette.breakActiveColor
+            slot.isBreak -> palette.breakUpcomingColor
+            slot.state == PomodoroSlotState.COMPLETED -> palette.workCompletedColor
+            slot.state == PomodoroSlotState.ACTIVE -> palette.workActiveColor
+            else -> palette.workUpcomingColor
+        }
+    }
+
     /**
-     * Maps each Pomodoro work period & break slot to proportional Segment boxes on Android 16 ProgressStyle.
-     * Work periods are styled in warm Indigo/Coral depending on completion; Break slots appear as distinct Mint rest boxes.
+     * Maps each Pomodoro work period & break slot to proportional Segment boxes on Android 16 ProgressStyle
+     * using dynamic Material You tones for active/completed/break blocks and muted surface tracks for upcoming blocks.
      */
-    private fun buildPomodoroSegments(slots: List<PomodoroSlot>): List<Notification.ProgressStyle.Segment> {
+    private fun buildPomodoroSegments(
+        slots: List<PomodoroSlot>,
+        palette: SegmentPalette
+    ): List<Notification.ProgressStyle.Segment> {
         if (slots.isEmpty()) {
             return listOf(
-                Notification.ProgressStyle.Segment(1000).setColor(Color.parseColor("#FF5E3A"))
+                Notification.ProgressStyle.Segment(1000).setColor(palette.workActiveColor)
             )
         }
         val totalMinutes = slots.sumOf { it.durationMinutes }.coerceAtLeast(1L)
@@ -276,13 +339,7 @@ object WorkSessionNotificationHelper {
         }
 
         return slots.mapIndexed { index, slot ->
-            val segmentColor = if (slot.isBreak) {
-                // Rest blocks visually stand out in cool Mint/Teal
-                Color.parseColor("#0E9F6E")
-            } else {
-                // Work period blocks use Coral when active/done, Indigo when upcoming
-                Color.parseColor("#4B4DED")
-            }
+            val segmentColor = segmentColorForSlot(slot, palette)
             Notification.ProgressStyle.Segment(rawLengths[index]).setColor(segmentColor)
         }
     }
@@ -290,7 +347,10 @@ object WorkSessionNotificationHelper {
     /**
      * Places clear Point markers at the start of every Break (rest box) along the Pomodoro bar.
      */
-    private fun buildRestBoundaryPoints(slots: List<PomodoroSlot>): List<Notification.ProgressStyle.Point> {
+    private fun buildRestBoundaryPoints(
+        slots: List<PomodoroSlot>,
+        palette: SegmentPalette
+    ): List<Notification.ProgressStyle.Point> {
         if (slots.size <= 1) return emptyList()
         val totalMinutes = slots.sumOf { it.durationMinutes }.coerceAtLeast(1L)
         val points = mutableListOf<Notification.ProgressStyle.Point>()
@@ -300,7 +360,7 @@ object WorkSessionNotificationHelper {
                 val pos = ((accumulatedMinutes.toFloat() / totalMinutes.toFloat()) * 1000f)
                     .toInt()
                     .coerceIn(1, 999)
-                points += Notification.ProgressStyle.Point(pos).setColor(Color.parseColor("#0E9F6E"))
+                points += Notification.ProgressStyle.Point(pos).setColor(palette.breakActiveColor)
             }
             accumulatedMinutes += slot.durationMinutes
         }

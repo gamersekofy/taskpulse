@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_capture_description"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:maxResizeHeight="@dimen/widget_capture_max_resize_height"
+    android:maxResizeWidth="@dimen/widget_capture_max_resize_width"
+    android:minHeight="@dimen/widget_capture_min_height"
+    android:minResizeHeight="@dimen/widget_capture_min_resize_height"
+    android:minResizeWidth="@dimen/widget_capture_min_resize_width"
+    android:minWidth="@dimen/widget_capture_min_width"
+    android:previewLayout="@layout/widget_preview_quick_capture"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="@integer/widget_capture_target_cell_height"
+    android:targetCellWidth="@integer/widget_capture_target_cell_width"
+    android:updatePeriodMillis="3600000"
+    android:widgetCategory="home_screen" />

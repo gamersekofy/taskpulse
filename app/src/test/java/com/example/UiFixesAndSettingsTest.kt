@@ -1,0 +1,356 @@
+package com.example
+
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
+import com.example.data.PomodoroSlot
+import com.example.data.PomodoroSlotState
+import com.example.data.Project
+import com.example.data.ProjectColor
+import com.example.data.ProjectIcon
+import com.example.data.ProjectWithStats
+import com.example.data.WorkItem
+import com.example.liveupdates.WorkSessionNotificationHelper
+import com.example.nlp.AiCoreDiagnosticInfo
+import com.example.nlp.AiCoreSupportStatus
+import com.example.settings.UserPreferences
+import com.example.ui.DashboardData
+import com.example.ui.computeFocusAdaptiveMetrics
+import com.example.ui.screens.ProjectsScreen
+import com.example.ui.screens.QuickCaptureCard
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.sheets.ProjectEditorSheet
+import com.example.ui.theme.ExpressiveDarkColorScheme
+import com.example.ui.theme.TaskPulseTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class UiFixesAndSettingsTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun adaptiveLayout_remainsStableWhenImeShrinksHeight() {
+        // Phone portrait: even when soft keyboard shrinks height, stays single-pane portrait
+        val phonePortraitIme = computeFocusAdaptiveMetrics(
+            containerMaxWidthDp = 411,
+            windowWidthAtLeastExpanded = false,
+            windowHeightAtLeastMedium = false,
+            screenHeightDp = 420,
+            orientation = Configuration.ORIENTATION_PORTRAIT,
+            smallestScreenWidthDp = 411
+        )
+        assertFalse(phonePortraitIme.isTabletSplit)
+        assertFalse(phonePortraitIme.isPhoneLandscape)
+
+        // Tablet landscape with IME visible: keeps tablet split active
+        val tabletLandscapeIme = computeFocusAdaptiveMetrics(
+            containerMaxWidthDp = 1100,
+            windowWidthAtLeastExpanded = true,
+            windowHeightAtLeastMedium = false,
+            screenHeightDp = 380,
+            orientation = Configuration.ORIENTATION_LANDSCAPE,
+            smallestScreenWidthDp = 800
+        )
+        assertTrue(tabletLandscapeIme.isTabletSplit)
+        assertFalse(tabletLandscapeIme.isPhoneLandscape)
+
+        // Phone landscape: enables compact horizontal split
+        val phoneLandscape = computeFocusAdaptiveMetrics(
+            containerMaxWidthDp = 780,
+            windowWidthAtLeastExpanded = false,
+            windowHeightAtLeastMedium = false,
+            screenHeightDp = 390,
+            orientation = Configuration.ORIENTATION_LANDSCAPE,
+            smallestScreenWidthDp = 411
+        )
+        assertFalse(phoneLandscape.isTabletSplit)
+        assertTrue(phoneLandscape.isPhoneLandscape)
+    }
+
+    @Test
+    fun notificationProgressPalette_producesOpaqueDistinctMaterialTones() {
+        val palette = WorkSessionNotificationHelper.segmentPaletteFromColorScheme(ExpressiveDarkColorScheme)
+
+        val workActive = WorkSessionNotificationHelper.segmentColorForSlot(
+            PomodoroSlot(isBreak = false, index = 1, durationMinutes = 25L, state = PomodoroSlotState.ACTIVE),
+            palette
+        )
+        val workCompleted = WorkSessionNotificationHelper.segmentColorForSlot(
+            PomodoroSlot(isBreak = false, index = 1, durationMinutes = 25L, state = PomodoroSlotState.COMPLETED),
+            palette
+        )
+        val workUpcoming = WorkSessionNotificationHelper.segmentColorForSlot(
+            PomodoroSlot(isBreak = false, index = 2, durationMinutes = 25L, state = PomodoroSlotState.UPCOMING),
+            palette
+        )
+        val breakActive = WorkSessionNotificationHelper.segmentColorForSlot(
+            PomodoroSlot(isBreak = true, index = 1, durationMinutes = 5L, state = PomodoroSlotState.ACTIVE),
+            palette
+        )
+        val breakUpcoming = WorkSessionNotificationHelper.segmentColorForSlot(
+            PomodoroSlot(isBreak = true, index = 1, durationMinutes = 5L, state = PomodoroSlotState.UPCOMING),
+            palette
+        )
+
+        listOf(workActive, workCompleted, workUpcoming, breakActive, breakUpcoming).forEach { color ->
+            assertEquals(0xFF, AndroidColor.alpha(color))
+        }
+        assertNotEquals(workActive, workUpcoming)
+        assertNotEquals(workActive, breakActive)
+        assertNotEquals(breakActive, breakUpcoming)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun quickCaptureCard_hidesShowcaseJargonShowsHorizontalChipsAndClearsFocusOnEscape() {
+        val now = 1_796_000_000_000L
+        val mathProject = Project(
+            id = "math_1",
+            name = "Math Class",
+            colorKey = ProjectColor.CORAL.name,
+            iconKey = ProjectIcon.CLASS.name
+        )
+        val data = DashboardData(
+            projects = listOf(mathProject),
+            workItems = emptyList(),
+            projectsWithStats = listOf(
+                ProjectWithStats(mathProject, emptyList(), 0, 0, 0L, 0L, 0f)
+            ),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                QuickCaptureCard(
+                    data = data,
+                    nowMillis = now,
+                    autoFocus = false,
+                    onFocusConsumed = {},
+                    smartCaptureAiEnabled = false,
+                    onQuickCreate = {},
+                    onRefine = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Quick Capture").assertIsDisplayed()
+        composeRule.onNodeWithText("AICore").assertDoesNotExist()
+        composeRule.onNodeWithText("Instant NLP").assertDoesNotExist()
+
+        val input = composeRule.onNodeWithTag("quick_capture_input")
+        input.performClick()
+        input.performTextInput("Create slides tomorrow due Fri #mathclass for 1h")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("quick_capture_chips_row").assertIsDisplayed()
+        input.assertIsFocused()
+
+        input.performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+        input.assertIsNotFocused()
+    }
+
+    @Test
+    fun projectEditorSheet_displaysAllBadgeIconChipsWithoutTruncation() {
+        composeRule.setContent {
+            TaskPulseTheme {
+                ProjectEditorSheet(
+                    existingProject = null,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("project_badge_icon_flow")
+            .performScrollTo()
+            .assertIsDisplayed()
+        ProjectIcon.entries.forEach { icon ->
+            composeRule.onNodeWithTag("project_icon_${icon.name}")
+                .performScrollTo()
+                .assertIsDisplayed()
+            composeRule.onNodeWithText(icon.label).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun projectsScreen_rendersAddWorkItemToTheLeftOfDeadlineBadge() {
+        val now = 1_796_000_000_000L
+        val project = Project(
+            id = "proj_math",
+            name = "Math Class",
+            colorKey = ProjectColor.MINT.name,
+            iconKey = ProjectIcon.CLASS.name,
+            deadlineMillis = now + 72L * 3_600_000L
+        )
+        val data = DashboardData(
+            projects = listOf(project),
+            workItems = emptyList(),
+            projectsWithStats = listOf(
+                ProjectWithStats(project, emptyList(), 0, 0, 0L, 0L, 0f)
+            ),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                ProjectsScreen(
+                    data = data,
+                    nowMillis = now,
+                    onCreateProject = {},
+                    onEditProject = {},
+                    onDeleteProject = { _, _ -> },
+                    onAddWorkItemForProject = {},
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap project card on compact phone layout to open Project Detail view
+        composeRule.onNodeWithTag("project_card_proj_math").performClick()
+        composeRule.waitForIdle()
+
+        val addButtonBounds = composeRule.onNodeWithTag("add_item_in_project_button").getBoundsInRoot()
+        val deadlineBounds = composeRule.onNodeWithTag("project_detail_deadline_badge").getBoundsInRoot()
+        assertTrue(
+            "Expected Add Work Item button (${addButtonBounds.left}) to appear left of deadline badge (${deadlineBounds.left})",
+            addButtonBounds.left < deadlineBounds.left
+        )
+    }
+
+    @Test
+    fun settingsScreen_navigatesSubpagesChecksAiCoreUpdatesPrefsAndSignsOut() {
+        var currentPrefs = UserPreferences()
+        var signedOut = false
+        var recheckCount = 0
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                SettingsScreen(
+                    userDisplayName = "Uzair",
+                    userEmail = "uzair@example.com",
+                    preferences = currentPrefs,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    onClose = {},
+                    onSetDefaultWorkMinutes = { currentPrefs = currentPrefs.copy(defaultWorkMinutes = it) },
+                    onSetDefaultBreakMinutes = { currentPrefs = currentPrefs.copy(defaultBreakMinutes = it) },
+                    onSetDefaultWorkPeriods = { currentPrefs = currentPrefs.copy(defaultWorkPeriods = it) },
+                    onResetFocusDefaults = {
+                        currentPrefs = currentPrefs.copy(
+                            defaultWorkMinutes = 25,
+                            defaultBreakMinutes = 5,
+                            defaultWorkPeriods = 2
+                        )
+                    },
+                    onSetHapticsEnabled = { currentPrefs = currentPrefs.copy(hapticsEnabled = it) },
+                    onSetSmartCaptureAiEnabled = { currentPrefs = currentPrefs.copy(smartCaptureAiEnabled = it) },
+                    onSetLiveUpdateAlertsEnabled = { currentPrefs = currentPrefs.copy(liveUpdateAlertsEnabled = it) },
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onSignOut = { signedOut = true },
+                    checkAiCoreSupport = {
+                        recheckCount++
+                        AiCoreDiagnosticInfo(
+                            status = AiCoreSupportStatus.AVAILABLE,
+                            headline = "Android AICore Ready",
+                            summary = "Gemini Nano detected on device.",
+                            deviceModel = "Pixel 9",
+                            androidVersionLabel = "Android 16 (API 36)"
+                        )
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Main Settings sections visible
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Focus & Scheduling").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Live Updates & Alerts"))
+        composeRule.onNodeWithText("Live Updates & Alerts").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Smart Capture"))
+        composeRule.onNodeWithText("Smart Capture").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Account & Sync"))
+        composeRule.onNodeWithText("Account & Sync").assertIsDisplayed()
+
+        // Navigate into On-Device AI Status subpage
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_aicore_status_row"))
+        composeRule.onNodeWithTag("settings_aicore_status_row").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("On-Device AI Status").assertIsDisplayed()
+        composeRule.onNodeWithText("Android AICore Ready").assertIsDisplayed()
+        composeRule.onNodeWithText("Detected & Ready").assertIsDisplayed()
+        composeRule.onNodeWithText("Pixel 9").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("recheck_aicore_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(recheckCount >= 2)
+
+        // Back to Settings main
+        composeRule.onNodeWithTag("settings_back_button").performClick()
+        composeRule.waitForIdle()
+
+        // Navigate into Focus & Pomodoro subpage and tweak work minutes
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_focus_defaults_row"))
+        composeRule.onNodeWithTag("settings_focus_defaults_row").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("work_minutes_plus").performClick()
+        assertEquals(30, currentPrefs.defaultWorkMinutes)
+        composeRule.onNodeWithTag("focus_defaults_list").performScrollToNode(hasTestTag("reset_focus_defaults_button"))
+        composeRule.onNodeWithTag("reset_focus_defaults_button").performClick()
+        assertEquals(25, currentPrefs.defaultWorkMinutes)
+
+        // Back to Settings main and sign out
+        composeRule.onNodeWithTag("settings_back_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("sign_out_button"))
+        composeRule.onNodeWithTag("sign_out_button").performClick()
+        assertTrue(signedOut)
+    }
+}

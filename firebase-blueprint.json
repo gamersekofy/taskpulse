@@ -24,7 +24,7 @@
         },
         "iconKey": {
           "type": "string",
-          "enum": ["ROCKET", "PALETTE", "CODE", "BOOK", "BOLT", "HEART"],
+          "enum": ["ROCKET", "PALETTE", "CODE", "BOOK", "BOLT", "HEART", "CLASS"],
           "description": "Expressive project icon key."
         },
         "deadlineMillis": {
@@ -91,7 +91,11 @@
         },
         "scheduledStartMillis": {
           "type": "integer",
-          "description": "Planned work start time in UTC epoch milliseconds."
+          "description": "Planned work start time in UTC epoch milliseconds (11:59 PM anchor for day-only schedules)."
+        },
+        "scheduleHasTime": {
+          "type": "boolean",
+          "description": "True when scheduledStartMillis represents an explicit clock time; false for day-only scheduling."
         },
         "projectedDurationMinutes": {
           "type": "integer",

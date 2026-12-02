@@ -107,7 +107,12 @@ object WatchPomodoroNotificationHelper {
             }
         }
 
-        val deadlineInfo = SharedTimeFormatting.formatDeadlineCountdown(item.deadlineMillis, nowMillis, isDone = false)
+        val deadlineInfo = SharedTimeFormatting.formatDeadlineCountdown(
+            deadlineMillis = item.deadlineMillis,
+            nowMillis = nowMillis,
+            isDone = false,
+            is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+        )
         val statusBody = buildString {
             append(phaseShort)
             if (item.deadlineMillis > 0L) {

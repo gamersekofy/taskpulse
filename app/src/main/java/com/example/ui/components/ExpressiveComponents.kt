@@ -76,6 +76,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -816,12 +817,15 @@ fun WorkItemExpressiveCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (item.scheduledStartMillis > 0L) {
+                        val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
                         MetaPill(
                             icon = Icons.Rounded.Schedule,
                             text = TimeFormatting.formatScheduleWindow(
-                                item.scheduledStartMillis,
-                                item.totalPomodoroMinutes,
-                                nowMillis
+                                startMillis = item.scheduledStartMillis,
+                                durationMinutes = item.totalPomodoroMinutes,
+                                nowMillis = nowMillis,
+                                scheduleHasTime = item.scheduleHasTime,
+                                is24Hour = is24Hour
                             )
                         )
                     }
@@ -907,7 +911,8 @@ fun DeadlineBadge(
     nowMillis: Long,
     isDone: Boolean
 ) {
-    val display = TimeFormatting.formatDeadlineCountdown(deadlineMillis, nowMillis, isDone)
+    val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
+    val display = TimeFormatting.formatDeadlineCountdown(deadlineMillis, nowMillis, isDone, is24Hour = is24Hour)
     if (display.urgency == DeadlineUrgency.NONE) return
     val darkTheme = isSystemInDarkTheme()
 

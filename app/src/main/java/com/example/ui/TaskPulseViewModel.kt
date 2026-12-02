@@ -165,6 +165,7 @@ class TaskPulseViewModel(
         notes: String,
         priority: WorkPriority,
         scheduledStartMillis: Long,
+        scheduleHasTime: Boolean = true,
         pomodoroWorkMinutes: Long,
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
@@ -180,13 +181,14 @@ class TaskPulseViewModel(
                     notes = notes,
                     priority = priority,
                     scheduledStartMillis = scheduledStartMillis,
+                    scheduleHasTime = scheduleHasTime,
                     pomodoroWorkMinutes = pomodoroWorkMinutes,
                     pomodoroBreakMinutes = pomodoroBreakMinutes,
                     pomodoroWorkPeriods = pomodoroWorkPeriods,
                     pomodoroBreakCount = pomodoroBreakCount,
                     deadlineMillis = deadlineMillis
                 ).onSuccess {
-                    _events.tryEmit("Work item scheduled")
+                    _events.tryEmit("Added \"$title\"")
                     onComplete(true)
                 }.onFailure { e ->
                     _events.tryEmit(e.message ?: "Could not add work item")
@@ -200,6 +202,7 @@ class TaskPulseViewModel(
                     notes = notes,
                     priority = priority,
                     scheduledStartMillis = scheduledStartMillis,
+                    scheduleHasTime = scheduleHasTime,
                     pomodoroWorkMinutes = pomodoroWorkMinutes,
                     pomodoroBreakMinutes = pomodoroBreakMinutes,
                     pomodoroWorkPeriods = pomodoroWorkPeriods,
@@ -214,6 +217,114 @@ class TaskPulseViewModel(
                 }
             }
         }
+    }
+
+    fun quickCreateFromNlp(
+        parsed: com.example.shared.NlpParsedTask,
+        projects: List<Project>,
+        fallbackProjectId: String? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val cleanTitle = parsed.title.trim()
+        if (cleanTitle.isEmpty()) {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            var resolvedProjectId = parsed.matchedProjectId?.takeIf { id -> projects.any { it.id == id } }
+            var createdProjectName: String? = null
+
+            val suggestedName = parsed.suggestedProjectName?.trim().orEmpty()
+            if (resolvedProjectId == null && suggestedName.isNotEmpty()) {
+                val desiredName = suggestedName
+                val existingMatch = projects.firstOrNull { it.name.equals(desiredName, ignoreCase = true) }
+                if (existingMatch != null) {
+                    resolvedProjectId = existingMatch.id
+                } else {
+                    val isClassLike = isAcademicKeywordMatch(desiredName) || isAcademicKeywordMatch(cleanTitle)
+                    val icon = if (isClassLike) ProjectIcon.CLASS else ProjectIcon.ROCKET
+                    val color = ProjectColor.entries[kotlin.math.abs(desiredName.hashCode()) % ProjectColor.entries.size]
+                    val projRes = repository.createProject(
+                        name = desiredName,
+                        description = "",
+                        color = color,
+                        icon = icon,
+                        deadlineMillis = 0L
+                    )
+                    projRes.onSuccess { newId ->
+                        resolvedProjectId = newId
+                        createdProjectName = desiredName
+                    }.onFailure { e ->
+                        _events.tryEmit(e.message ?: "Could not create project #$desiredName")
+                        onComplete(false)
+                        return@launch
+                    }
+                }
+            }
+
+            if (resolvedProjectId == null) {
+                resolvedProjectId = fallbackProjectId?.takeIf { id -> projects.any { it.id == id } }
+                    ?: projects.firstOrNull()?.id
+            }
+
+            if (resolvedProjectId == null) {
+                val projRes = repository.createProject(
+                    name = "General",
+                    description = "Quick capture workspace",
+                    color = ProjectColor.CORAL,
+                    icon = ProjectIcon.BOLT,
+                    deadlineMillis = 0L
+                )
+                projRes.onSuccess { newId ->
+                    resolvedProjectId = newId
+                    createdProjectName = "General"
+                }.onFailure { e ->
+                    _events.tryEmit(e.message ?: "Could not create workspace")
+                    onComplete(false)
+                    return@launch
+                }
+            }
+
+            val finalProjectId = resolvedProjectId ?: run {
+                onComplete(false)
+                return@launch
+            }
+
+            repository.createWorkItem(
+                projectId = finalProjectId,
+                title = cleanTitle,
+                notes = "",
+                priority = WorkPriority.safeValueOf(parsed.priority),
+                scheduledStartMillis = parsed.scheduledStartMillis,
+                scheduleHasTime = parsed.scheduleHasTime,
+                pomodoroWorkMinutes = parsed.pomodoroWorkMinutes,
+                pomodoroBreakMinutes = parsed.pomodoroBreakMinutes,
+                pomodoroWorkPeriods = parsed.pomodoroWorkPeriods,
+                pomodoroBreakCount = parsed.pomodoroBreakCount,
+                deadlineMillis = parsed.deadlineMillis
+            ).onSuccess {
+                val msg = if (createdProjectName != null) {
+                    "Added \"$cleanTitle\" to #$createdProjectName"
+                } else {
+                    "Added \"$cleanTitle\""
+                }
+                _events.tryEmit(msg)
+                onComplete(true)
+            }.onFailure { e ->
+                _events.tryEmit(e.message ?: "Could not add work item")
+                onComplete(false)
+            }
+        }
+    }
+
+    private fun isAcademicKeywordMatch(text: String): Boolean {
+        val lower = text.lowercase()
+        val keywords = listOf(
+            "class", "course", "math", "calc", "bio", "chem", "phys", "cs",
+            "hist", "eng", "lecture", "exam", "midterm", "final", "homework",
+            "hw", "study", "lab", "semester", "quiz", "essay"
+        )
+        return keywords.any { lower.contains(it) }
     }
 
     fun startSession(targetItem: WorkItem, currentlyRunning: WorkItem?) {

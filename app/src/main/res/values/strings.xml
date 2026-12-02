@@ -17,4 +17,10 @@
     <string name="notif_action_done">Complete</string>
     <string name="widget_focus_name">TaskPulse Focus &amp; Timer</string>
     <string name="widget_focus_description">Track your active Pomodoro focus period, live countdown, and upcoming work items right on your home screen.</string>
+    <string name="widget_today_name">TaskPulse Today &amp; Progress</string>
+    <string name="widget_today_description">See Today\'s completion progress, planned focus time, and scheduled work items in one glance.</string>
+    <string name="widget_capture_name">TaskPulse Quick Capture</string>
+    <string name="widget_capture_description">Type a natural-language task or launch the work item editor straight from your home screen.</string>
+    <string name="widget_deadlines_name">TaskPulse Deadline Radar</string>
+    <string name="widget_deadlines_description">Keep overdue and upcoming work deadlines visible with instant Focus launch controls.</string>
 </resources>

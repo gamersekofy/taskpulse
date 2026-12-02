@@ -65,7 +65,17 @@ object SharedTimeFormatting {
         return "$prefix$core".take(6)
     }
 
-    fun formatDeadlineCountdown(deadlineMillis: Long, nowMillis: Long, isDone: Boolean): SharedDeadlineDisplay {
+    fun formatTimeOnly(millis: Long, is24Hour: Boolean = false): String {
+        val pattern = if (is24Hour) "HH:mm" else "h:mm a"
+        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
+    }
+
+    fun formatDeadlineCountdown(
+        deadlineMillis: Long,
+        nowMillis: Long,
+        isDone: Boolean,
+        is24Hour: Boolean = false
+    ): SharedDeadlineDisplay {
         if (deadlineMillis <= 0L) {
             return SharedDeadlineDisplay("No deadline", SharedDeadlineUrgency.NONE)
         }
@@ -101,25 +111,45 @@ object SharedTimeFormatting {
             }
             else -> {
                 val days = sec / 86400L
-                val dateFmt = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+                val dateFmt = SimpleDateFormat(
+                    if (is24Hour) "MMM d, HH:mm" else "MMM d, h:mm a",
+                    Locale.getDefault()
+                )
                 val urgency = if (days <= 2L) SharedDeadlineUrgency.UPCOMING else SharedDeadlineUrgency.COMFORTABLE
                 SharedDeadlineDisplay("Due ${dateFmt.format(Date(deadlineMillis))}", urgency)
             }
         }
     }
 
-    fun formatScheduleWindow(startMillis: Long, durationMinutes: Long, nowMillis: Long): String {
+    fun formatScheduleWindow(
+        startMillis: Long,
+        durationMinutes: Long,
+        nowMillis: Long,
+        scheduleHasTime: Boolean = true,
+        is24Hour: Boolean = false
+    ): String {
         if (startMillis <= 0L) return "Unscheduled • ${formatMinutesCompact(durationMinutes)}"
-        val endMillis = startMillis + durationMinutes * 60_000L
-        val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
         val dayLabel = formatRelativeDay(startMillis, nowMillis)
+        if (!scheduleHasTime) {
+            return "$dayLabel • Anytime"
+        }
+        val endMillis = startMillis + durationMinutes * 60_000L
+        val timeFmt = SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", Locale.getDefault())
         return "$dayLabel, ${timeFmt.format(Date(startMillis))} – ${timeFmt.format(Date(endMillis))}"
     }
 
-    fun formatDateTime(millis: Long): String {
+    fun formatDateTime(
+        millis: Long,
+        hasTime: Boolean = true,
+        is24Hour: Boolean = false
+    ): String {
         if (millis <= 0L) return "Not set"
-        val fmt = SimpleDateFormat("EEE, MMM d • h:mm a", Locale.getDefault())
-        return fmt.format(Date(millis))
+        val pattern = when {
+            !hasTime -> "EEE, MMM d • 'Anytime'"
+            is24Hour -> "EEE, MMM d • HH:mm"
+            else -> "EEE, MMM d • h:mm a"
+        }
+        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
     }
 
     fun formatRelativeDay(targetMillis: Long, nowMillis: Long): String {
@@ -154,13 +184,23 @@ object SharedTimeFormatting {
             calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
     }
 
+    fun endOfDayForMillis(dayMillis: Long): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = dayMillis
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
     fun endOfDayOffsetMillis(daysAhead: Int, nowMillis: Long = System.currentTimeMillis()): Long {
         return Calendar.getInstance().apply {
             timeInMillis = nowMillis
             add(Calendar.DAY_OF_YEAR, daysAhead)
             set(Calendar.HOUR_OF_DAY, 23)
             set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 0)
+            set(Calendar.SECOND, 59)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
     }

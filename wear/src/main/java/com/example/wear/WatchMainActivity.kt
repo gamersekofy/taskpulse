@@ -361,7 +361,7 @@ private fun WatchAppRoot(
                         existingItem = existing,
                         projects = dashboardData.projects,
                         initialProjectId = projectId,
-                        onSave = { projId, title, notes, priorityKey, startMillis, workMins, breakMins, workPeriods, breakCount, deadlineMillis ->
+                        onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis ->
                             watchViewModel.saveWorkItem(
                                 existingItem = existing,
                                 projectId = projId,
@@ -369,6 +369,7 @@ private fun WatchAppRoot(
                                 notes = notes,
                                 priorityKey = priorityKey,
                                 scheduledStartMillis = startMillis,
+                                scheduleHasTime = hasTime,
                                 pomodoroWorkMinutes = workMins,
                                 pomodoroBreakMinutes = breakMins,
                                 pomodoroWorkPeriods = workPeriods,

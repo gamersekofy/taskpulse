@@ -33,7 +33,7 @@ service cloud.firestore {
     }
 
     function isValidProjectIcon(iconKey) {
-      return iconKey in ['ROCKET', 'PALETTE', 'CODE', 'BOOK', 'BOLT', 'HEART'];
+      return iconKey in ['ROCKET', 'PALETTE', 'CODE', 'BOOK', 'BOLT', 'HEART', 'CLASS'];
     }
 
     function isValidProject(data, userId) {
@@ -70,6 +70,7 @@ service cloud.firestore {
              data.priority is string && isValidPriority(data.priority) &&
              data.status is string && isValidStatus(data.status) &&
              data.scheduledStartMillis is int && data.scheduledStartMillis >= 0 &&
+             (!('scheduleHasTime' in data) || data.scheduleHasTime is bool) &&
              data.projectedDurationMinutes is int && data.projectedDurationMinutes >= 1 && data.projectedDurationMinutes <= 1440 &&
              data.deadlineMillis is int && data.deadlineMillis >= 0 &&
              data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
@@ -133,7 +134,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'projectId', 'title', 'notes', 'priority', 'status',
-                         'scheduledStartMillis', 'projectedDurationMinutes', 'deadlineMillis',
+                         'scheduledStartMillis', 'scheduleHasTime', 'projectedDurationMinutes', 'deadlineMillis',
                          'progressPercent', 'elapsedSeconds', 'sessionStartedAtMillis',
                          'pomodoroWorkMinutes', 'pomodoroBreakMinutes', 'pomodoroWorkPeriods',
                          'pomodoroBreakCount', 'pomodoroPhase', 'currentPeriodIndex',
@@ -153,7 +154,7 @@ service cloud.firestore {
                            existing().status != 'DONE' &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'projectId', 'title', 'notes', 'priority',
-                             'scheduledStartMillis', 'projectedDurationMinutes', 'deadlineMillis',
+                             'scheduledStartMillis', 'scheduleHasTime', 'projectedDurationMinutes', 'deadlineMillis',
                              'pomodoroWorkMinutes', 'pomodoroBreakMinutes', 'pomodoroWorkPeriods',
                              'pomodoroBreakCount', 'pomodoroPhase', 'currentPeriodIndex',
                              'phaseElapsedSeconds', 'updatedAt'

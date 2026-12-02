@@ -550,6 +550,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         notes: String,
         priorityKey: String,
         scheduledStartMillis: Long,
+        scheduleHasTime: Boolean = true,
         pomodoroWorkMinutes: Long,
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
@@ -560,12 +561,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             if (auth.currentUser != null) {
                 val res = if (existingItem == null) {
                     firestoreRepo.createWorkItem(
-                        projectId, title, notes, priorityKey, scheduledStartMillis,
+                        projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
                         pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount, deadlineMillis
                     ).map { }
                 } else {
                     firestoreRepo.updateWorkItemDetails(
-                        existingItem, projectId, title, notes, priorityKey, scheduledStartMillis,
+                        existingItem, projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
                         pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount, deadlineMillis
                     )
                 }
@@ -581,6 +582,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     notes = notes,
                     priority = priorityKey,
                     scheduledStartMillis = scheduledStartMillis,
+                    scheduleHasTime = scheduleHasTime,
                     deadlineMillis = deadlineMillis,
                     pomodoroWorkMinutes = pomodoroWorkMinutes,
                     pomodoroBreakMinutes = pomodoroBreakMinutes,
@@ -598,6 +600,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                         priority = priorityKey,
                         status = WatchWorkStatus.TODO.name,
                         scheduledStartMillis = scheduledStartMillis,
+                        scheduleHasTime = scheduleHasTime,
                         projectedDurationMinutes = safeDuration,
                         deadlineMillis = deadlineMillis,
                         pomodoroWorkMinutes = pomodoroWorkMinutes,
@@ -616,6 +619,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                                     notes = notes,
                                     priority = priorityKey,
                                     scheduledStartMillis = scheduledStartMillis,
+                                    scheduleHasTime = scheduleHasTime,
                                     projectedDurationMinutes = safeDuration,
                                     deadlineMillis = deadlineMillis,
                                     pomodoroWorkMinutes = pomodoroWorkMinutes,

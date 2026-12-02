@@ -9,6 +9,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -151,7 +152,8 @@ enum class ProjectIcon(val label: String, val vector: ImageVector) {
     CODE("Build", Icons.Rounded.Code),
     BOOK("Study", Icons.AutoMirrored.Rounded.MenuBook),
     BOLT("Sprint", Icons.Rounded.Bolt),
-    HEART("Life", Icons.Rounded.Favorite);
+    HEART("Life", Icons.Rounded.Favorite),
+    CLASS("Class", Icons.Rounded.School);
 
     companion object {
         fun safeValueOf(raw: String): ProjectIcon =
@@ -253,6 +255,7 @@ data class WorkItem(
     val priority: String = WorkPriority.MEDIUM.name,
     val status: String = WorkStatus.TODO.name,
     val scheduledStartMillis: Long = 0L,
+    val scheduleHasTime: Boolean = true,
     val projectedDurationMinutes: Long = 50L,
     val deadlineMillis: Long = 0L,
     val progressPercent: Long = 0L,
@@ -421,4 +424,43 @@ data class ProjectWithStats(
     val totalProjectedMinutes: Long,
     val totalElapsedSeconds: Long,
     val completionFraction: Float
+)
+
+fun Project.toShared(): com.example.shared.SharedProject = com.example.shared.SharedProject(
+    id = id,
+    userId = userId,
+    name = name,
+    description = description,
+    colorKey = colorKey,
+    iconKey = iconKey,
+    deadlineMillis = deadlineMillis,
+    archived = archived,
+    createdAtMillis = createdAt?.toDate()?.time ?: 0L,
+    updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
+)
+
+fun WorkItem.toShared(): com.example.shared.SharedWorkItem = com.example.shared.SharedWorkItem(
+    id = id,
+    userId = userId,
+    projectId = projectId,
+    title = title,
+    notes = notes,
+    priority = priority,
+    status = status,
+    scheduledStartMillis = scheduledStartMillis,
+    scheduleHasTime = scheduleHasTime,
+    projectedDurationMinutes = projectedDurationMinutes,
+    deadlineMillis = deadlineMillis,
+    progressPercent = progressPercent,
+    elapsedSeconds = elapsedSeconds,
+    sessionStartedAtMillis = sessionStartedAtMillis,
+    pomodoroWorkMinutes = pomodoroWorkMinutes,
+    pomodoroBreakMinutes = pomodoroBreakMinutes,
+    pomodoroWorkPeriods = pomodoroWorkPeriods,
+    pomodoroBreakCount = pomodoroBreakCount,
+    pomodoroPhase = pomodoroPhase,
+    currentPeriodIndex = currentPeriodIndex,
+    phaseElapsedSeconds = phaseElapsedSeconds,
+    createdAtMillis = createdAt?.toDate()?.time ?: 0L,
+    updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
 )

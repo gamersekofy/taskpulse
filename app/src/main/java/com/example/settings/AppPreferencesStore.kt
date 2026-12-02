@@ -1,0 +1,100 @@
+package com.example.settings
+
+import android.content.Context
+import androidx.compose.runtime.Immutable
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+
+private val Context.taskPulseDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "taskpulse_settings"
+)
+
+@Immutable
+data class UserPreferences(
+    val defaultWorkMinutes: Int = 25,
+    val defaultBreakMinutes: Int = 5,
+    val defaultWorkPeriods: Int = 2,
+    val hapticsEnabled: Boolean = true,
+    val smartCaptureAiEnabled: Boolean = true,
+    val liveUpdateAlertsEnabled: Boolean = true
+)
+
+class AppPreferencesStore(private val context: Context) {
+
+    private object Keys {
+        val DEFAULT_WORK_MINUTES = intPreferencesKey("default_work_minutes")
+        val DEFAULT_BREAK_MINUTES = intPreferencesKey("default_break_minutes")
+        val DEFAULT_WORK_PERIODS = intPreferencesKey("default_work_periods")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val SMART_CAPTURE_AI_ENABLED = booleanPreferencesKey("smart_capture_ai_enabled")
+        val LIVE_UPDATE_ALERTS_ENABLED = booleanPreferencesKey("live_update_alerts_enabled")
+    }
+
+    val preferences: Flow<UserPreferences> = context.taskPulseDataStore.data
+        .catch { err ->
+            if (err is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw err
+            }
+        }
+        .map { prefs -> mapPreferences(prefs) }
+
+    suspend fun setDefaultWorkMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(5, 90)
+        context.taskPulseDataStore.edit { it[Keys.DEFAULT_WORK_MINUTES] = clamped }
+    }
+
+    suspend fun setDefaultBreakMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(1, 30)
+        context.taskPulseDataStore.edit { it[Keys.DEFAULT_BREAK_MINUTES] = clamped }
+    }
+
+    suspend fun setDefaultWorkPeriods(periods: Int) {
+        val clamped = periods.coerceIn(1, 12)
+        context.taskPulseDataStore.edit { it[Keys.DEFAULT_WORK_PERIODS] = clamped }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartCaptureAiEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.SMART_CAPTURE_AI_ENABLED] = enabled }
+    }
+
+    suspend fun setLiveUpdateAlertsEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.LIVE_UPDATE_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun resetFocusDefaults() {
+        context.taskPulseDataStore.edit {
+            it[Keys.DEFAULT_WORK_MINUTES] = 25
+            it[Keys.DEFAULT_BREAK_MINUTES] = 5
+            it[Keys.DEFAULT_WORK_PERIODS] = 2
+            it[Keys.HAPTICS_ENABLED] = true
+        }
+    }
+
+    companion object {
+        internal fun mapPreferences(prefs: Preferences): UserPreferences {
+            return UserPreferences(
+                defaultWorkMinutes = (prefs[Keys.DEFAULT_WORK_MINUTES] ?: 25).coerceIn(5, 90),
+                defaultBreakMinutes = (prefs[Keys.DEFAULT_BREAK_MINUTES] ?: 5).coerceIn(1, 30),
+                defaultWorkPeriods = (prefs[Keys.DEFAULT_WORK_PERIODS] ?: 2).coerceIn(1, 12),
+                hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+                smartCaptureAiEnabled = prefs[Keys.SMART_CAPTURE_AI_ENABLED] ?: true,
+                liveUpdateAlertsEnabled = prefs[Keys.LIVE_UPDATE_ALERTS_ENABLED] ?: true
+            )
+        }
+    }
+}

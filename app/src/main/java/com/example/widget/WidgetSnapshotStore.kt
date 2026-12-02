@@ -14,6 +14,8 @@ import com.example.data.ProjectColor
 import com.example.data.TaskPulseRepository
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.data.toShared
+import com.example.shared.TodayProgressCalculator
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +42,8 @@ data class WidgetFocusItemSnapshot(
     val phaseElapsedSeconds: Long,
     val elapsedSeconds: Long,
     val sessionStartedAtMillis: Long,
+    val scheduledStartMillis: Long = 0L,
+    val scheduleHasTime: Boolean = true,
     val deadlineMillis: Long,
     val overallFraction: Float,
     val totalMinutes: Long,
@@ -50,6 +54,9 @@ data class WidgetFocusItemSnapshot(
 
     val isPaused: Boolean
         get() = status == WorkStatus.PAUSED.name
+
+    val isDone: Boolean
+        get() = status == WorkStatus.DONE.name
 
     val isBreak: Boolean
         get() = phase == PomodoroPhase.BREAK.name
@@ -84,6 +91,11 @@ data class TaskPulseWidgetState(
     val upNextItems: List<WidgetFocusItemSnapshot> = emptyList(),
     val activeCount: Int = 0,
     val doneCount: Int = 0,
+    val todayDoneCount: Int = 0,
+    val todayTotalCount: Int = 0,
+    val todayPlannedMinutes: Long = 0L,
+    val todayAgendaItems: List<WidgetFocusItemSnapshot> = emptyList(),
+    val urgentDeadlineItems: List<WidgetFocusItemSnapshot> = emptyList(),
     val updatedAtMillis: Long = 0L
 )
 
@@ -100,6 +112,7 @@ object WidgetSnapshotCodec {
             return TaskPulseWidgetState(isSignedIn = false, updatedAtMillis = nowMillis)
         }
         val projectMap = projects.associateBy { it.id }
+        val itemMap = workItems.associateBy { it.id }
 
         val active = workItems.firstOrNull { it.statusEnum == WorkStatus.IN_PROGRESS }
         val paused = if (active == null) {
@@ -121,6 +134,23 @@ object WidgetSnapshotCodec {
             .take(4)
             .map { toItemSnapshot(it, projectMap[it.projectId], nowMillis) }
 
+        val todaySummary = TodayProgressCalculator.compute(
+            workItems = workItems.map { it.toShared() },
+            nowMillis = nowMillis
+        )
+        val todayAgendaSnapshots = todaySummary.todayItems
+            .take(6)
+            .mapNotNull { shared ->
+                val full = itemMap[shared.id] ?: return@mapNotNull null
+                toItemSnapshot(full, projectMap[full.projectId], nowMillis)
+            }
+
+        val urgentDeadlines = workItems
+            .filter { it.statusEnum != WorkStatus.DONE && it.deadlineMillis > 0L }
+            .sortedBy { it.deadlineMillis }
+            .take(6)
+            .map { toItemSnapshot(it, projectMap[it.projectId], nowMillis) }
+
         val activeCount = workItems.count { it.statusEnum != WorkStatus.DONE }
         val doneCount = workItems.count { it.statusEnum == WorkStatus.DONE }
 
@@ -131,6 +161,11 @@ object WidgetSnapshotCodec {
             upNextItems = remainingUpNext,
             activeCount = activeCount,
             doneCount = doneCount,
+            todayDoneCount = todaySummary.doneCount,
+            todayTotalCount = todaySummary.totalCount,
+            todayPlannedMinutes = todaySummary.plannedMinutesLeft,
+            todayAgendaItems = todayAgendaSnapshots,
+            urgentDeadlineItems = urgentDeadlines,
             updatedAtMillis = nowMillis
         )
     }
@@ -155,6 +190,8 @@ object WidgetSnapshotCodec {
             phaseElapsedSeconds = item.phaseElapsedSeconds.coerceAtLeast(0L),
             elapsedSeconds = item.elapsedSeconds.coerceAtLeast(0L),
             sessionStartedAtMillis = item.sessionStartedAtMillis.coerceAtLeast(0L),
+            scheduledStartMillis = item.scheduledStartMillis.coerceAtLeast(0L),
+            scheduleHasTime = item.scheduleHasTime,
             deadlineMillis = item.deadlineMillis.coerceAtLeast(0L),
             overallFraction = item.liveProgressFraction(nowMillis),
             totalMinutes = item.totalPomodoroMinutes,
@@ -168,13 +205,22 @@ object WidgetSnapshotCodec {
             put("userName", state.userName)
             put("activeCount", state.activeCount)
             put("doneCount", state.doneCount)
+            put("todayDoneCount", state.todayDoneCount)
+            put("todayTotalCount", state.todayTotalCount)
+            put("todayPlannedMinutes", state.todayPlannedMinutes)
             put("updatedAtMillis", state.updatedAtMillis)
             if (state.heroItem != null) {
                 put("heroItem", encodeItem(state.heroItem))
             }
-            val arr = JSONArray()
-            state.upNextItems.forEach { arr.put(encodeItem(it)) }
-            put("upNextItems", arr)
+            put("upNextItems", JSONArray().apply {
+                state.upNextItems.forEach { put(encodeItem(it)) }
+            })
+            put("todayAgendaItems", JSONArray().apply {
+                state.todayAgendaItems.forEach { put(encodeItem(it)) }
+            })
+            put("urgentDeadlineItems", JSONArray().apply {
+                state.urgentDeadlineItems.forEach { put(encodeItem(it)) }
+            })
         }
         return root.toString()
     }
@@ -184,25 +230,30 @@ object WidgetSnapshotCodec {
         return try {
             val root = JSONObject(raw)
             val heroObj = root.optJSONObject("heroItem")
-            val upNextArr = root.optJSONArray("upNextItems")
-            val upNext = buildList {
-                if (upNextArr != null) {
-                    for (i in 0 until upNextArr.length()) {
-                        upNextArr.optJSONObject(i)?.let { add(decodeItem(it)) }
-                    }
-                }
-            }
             TaskPulseWidgetState(
                 isSignedIn = root.optBoolean("isSignedIn", false),
                 userName = root.optString("userName", ""),
                 heroItem = heroObj?.let(::decodeItem),
-                upNextItems = upNext,
+                upNextItems = decodeItemArray(root.optJSONArray("upNextItems")),
                 activeCount = root.optInt("activeCount", 0),
                 doneCount = root.optInt("doneCount", 0),
+                todayDoneCount = root.optInt("todayDoneCount", 0),
+                todayTotalCount = root.optInt("todayTotalCount", 0),
+                todayPlannedMinutes = root.optLong("todayPlannedMinutes", 0L),
+                todayAgendaItems = decodeItemArray(root.optJSONArray("todayAgendaItems")),
+                urgentDeadlineItems = decodeItemArray(root.optJSONArray("urgentDeadlineItems")),
                 updatedAtMillis = root.optLong("updatedAtMillis", 0L)
             )
         } catch (_: Exception) {
             TaskPulseWidgetState()
+        }
+    }
+
+    private fun decodeItemArray(arr: JSONArray?): List<WidgetFocusItemSnapshot> = buildList {
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(decodeItem(it)) }
+            }
         }
     }
 
@@ -220,6 +271,8 @@ object WidgetSnapshotCodec {
         put("phaseElapsedSeconds", item.phaseElapsedSeconds)
         put("elapsedSeconds", item.elapsedSeconds)
         put("sessionStartedAtMillis", item.sessionStartedAtMillis)
+        put("scheduledStartMillis", item.scheduledStartMillis)
+        put("scheduleHasTime", item.scheduleHasTime)
         put("deadlineMillis", item.deadlineMillis)
         put("overallFraction", item.overallFraction.toDouble())
         put("totalMinutes", item.totalMinutes)
@@ -240,6 +293,8 @@ object WidgetSnapshotCodec {
         phaseElapsedSeconds = obj.optLong("phaseElapsedSeconds", 0L),
         elapsedSeconds = obj.optLong("elapsedSeconds", 0L),
         sessionStartedAtMillis = obj.optLong("sessionStartedAtMillis", 0L),
+        scheduledStartMillis = obj.optLong("scheduledStartMillis", 0L),
+        scheduleHasTime = obj.optBoolean("scheduleHasTime", true),
         deadlineMillis = obj.optLong("deadlineMillis", 0L),
         overallFraction = obj.optDouble("overallFraction", 0.0).toFloat().coerceIn(0f, 1f),
         totalMinutes = obj.optLong("totalMinutes", 25L),
@@ -286,6 +341,7 @@ object WidgetSnapshotStore {
         val existing = readState(appContext)
         val projectColorKey = existing.heroItem?.takeIf { it.id == activeItem.id }?.projectColorKey
             ?: existing.upNextItems.firstOrNull { it.id == activeItem.id }?.projectColorKey
+            ?: existing.todayAgendaItems.firstOrNull { it.id == activeItem.id }?.projectColorKey
             ?: ProjectColor.CORAL.name
         val now = System.currentTimeMillis()
         val snap = activeItem.computePomodoroSnapshot(now)
@@ -303,15 +359,25 @@ object WidgetSnapshotStore {
             phaseElapsedSeconds = activeItem.phaseElapsedSeconds.coerceAtLeast(0L),
             elapsedSeconds = activeItem.elapsedSeconds.coerceAtLeast(0L),
             sessionStartedAtMillis = activeItem.sessionStartedAtMillis.coerceAtLeast(0L),
+            scheduledStartMillis = activeItem.scheduledStartMillis.coerceAtLeast(0L),
+            scheduleHasTime = activeItem.scheduleHasTime,
             deadlineMillis = activeItem.deadlineMillis.coerceAtLeast(0L),
             overallFraction = activeItem.liveProgressFraction(now),
             totalMinutes = activeItem.totalPomodoroMinutes,
             hasNextSlot = snap.nextSlot != null
         )
+        val updatedToday = existing.todayAgendaItems.map { item ->
+            if (item.id == updatedHero.id) updatedHero else item
+        }
+        val updatedDeadlines = existing.urgentDeadlineItems.map { item ->
+            if (item.id == updatedHero.id) updatedHero else item
+        }
         val updated = existing.copy(
             isSignedIn = true,
             heroItem = updatedHero,
             upNextItems = existing.upNextItems.filterNot { it.id == updatedHero.id },
+            todayAgendaItems = updatedToday,
+            urgentDeadlineItems = updatedDeadlines,
             updatedAtMillis = now
         )
         writeAndRefreshIfChanged(appContext, updated)
@@ -332,7 +398,7 @@ object WidgetSnapshotStore {
             syncFromDashboard(appContext, displayName, projects, items)
         } catch (e: Exception) {
             Log.w(TAG, "Unable to sync widget snapshot from Firestore: ${e.message}")
-            TaskPulseGlanceWidget().updateAll(appContext)
+            updateAllWidgets(appContext)
         }
     }
 
@@ -341,15 +407,22 @@ object WidgetSnapshotStore {
         writeAndRefreshIfChanged(appContext, TaskPulseWidgetState(isSignedIn = false))
     }
 
+    suspend fun updateAllWidgets(appContext: Context) {
+        runCatching { TaskPulseGlanceWidget().updateAll(appContext) }
+            .onFailure { Log.w(TAG, "Failed updating Focus widget: ${it.message}") }
+        runCatching { TodayAgendaGlanceWidget().updateAll(appContext) }
+            .onFailure { Log.w(TAG, "Failed updating Today Agenda widget: ${it.message}") }
+        runCatching { QuickCaptureGlanceWidget().updateAll(appContext) }
+            .onFailure { Log.w(TAG, "Failed updating Quick Capture widget: ${it.message}") }
+        runCatching { DeadlineRadarGlanceWidget().updateAll(appContext) }
+            .onFailure { Log.w(TAG, "Failed updating Deadline Radar widget: ${it.message}") }
+    }
+
     private suspend fun writeAndRefreshIfChanged(appContext: Context, state: TaskPulseWidgetState) {
         val encoded = WidgetSnapshotCodec.encode(state)
         appContext.widgetSnapshotDataStore.edit { prefs ->
             prefs[KEY_SNAPSHOT_JSON] = encoded
         }
-        try {
-            TaskPulseGlanceWidget().updateAll(appContext)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to refresh Glance widgets: ${e.message}")
-        }
+        updateAllWidgets(appContext)
     }
 }

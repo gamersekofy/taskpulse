@@ -67,7 +67,7 @@ class StartOrPauseWidgetAction : ActionCallback {
             WidgetSnapshotStore.syncFromRepository(context)
         } catch (e: Exception) {
             Log.w("TaskPulseWidget", "Failed start/pause from widget: ${e.message}")
-            TaskPulseGlanceWidget().updateAll(context)
+            WidgetSnapshotStore.updateAllWidgets(context)
         }
     }
 }
@@ -115,7 +115,7 @@ class AdvancePhaseWidgetAction : ActionCallback {
             WidgetSnapshotStore.syncFromRepository(context)
         } catch (e: Exception) {
             Log.w("TaskPulseWidget", "Failed advancing phase from widget: ${e.message}")
-            TaskPulseGlanceWidget().updateAll(context)
+            WidgetSnapshotStore.updateAllWidgets(context)
         }
     }
 }
@@ -146,7 +146,7 @@ class CompleteItemWidgetAction : ActionCallback {
             WidgetSnapshotStore.syncFromRepository(context)
         } catch (e: Exception) {
             Log.w("TaskPulseWidget", "Failed completing item from widget: ${e.message}")
-            TaskPulseGlanceWidget().updateAll(context)
+            WidgetSnapshotStore.updateAllWidgets(context)
         }
     }
 }

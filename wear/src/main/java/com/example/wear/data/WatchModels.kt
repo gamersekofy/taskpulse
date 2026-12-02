@@ -8,6 +8,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.shared.SharedPomodoroSnapshot
@@ -43,7 +44,8 @@ enum class WatchProjectIcon(val label: String, val vector: ImageVector) {
     CODE("Build", Icons.Rounded.Code),
     BOOK("Study", Icons.AutoMirrored.Rounded.MenuBook),
     BOLT("Sprint", Icons.Rounded.Bolt),
-    HEART("Life", Icons.Rounded.Favorite);
+    HEART("Life", Icons.Rounded.Favorite),
+    CLASS("Class", Icons.Rounded.School);
 
     companion object {
         fun safeValueOf(raw: String): WatchProjectIcon =
@@ -121,6 +123,7 @@ data class FirestoreWorkItemDoc(
     val priority: String = "MEDIUM",
     val status: String = "TODO",
     val scheduledStartMillis: Long = 0L,
+    val scheduleHasTime: Boolean = true,
     val projectedDurationMinutes: Long = 50L,
     val deadlineMillis: Long = 0L,
     val progressPercent: Long = 0L,
@@ -145,6 +148,7 @@ data class FirestoreWorkItemDoc(
         priority = priority,
         status = status,
         scheduledStartMillis = scheduledStartMillis,
+        scheduleHasTime = scheduleHasTime,
         projectedDurationMinutes = projectedDurationMinutes,
         deadlineMillis = deadlineMillis,
         progressPercent = progressPercent,

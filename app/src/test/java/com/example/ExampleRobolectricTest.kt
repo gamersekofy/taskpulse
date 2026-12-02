@@ -135,4 +135,37 @@ class ExampleRobolectricTest {
         assertEquals(1, decoded.upNextItems.size)
         assertEquals("w2", decoded.upNextItems.first().id)
     }
+
+    @Test
+    fun `widget today cohort and urgent deadlines survive json round trip`() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 30, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val now = cal.timeInMillis
+        val project = Project(id = "p1", name = "Math Class", colorKey = ProjectColor.MINT.name)
+        val todayOpen = WorkItem(
+            id = "today_open",
+            projectId = "p1",
+            title = "Today Day-Only Task",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = TimeFormatting.endOfDayForMillis(now),
+            scheduleHasTime = false,
+            deadlineMillis = now + 7_200_000L
+        )
+        val state = WidgetSnapshotCodec.buildState(
+            isSignedIn = true,
+            userName = "Uzair",
+            projects = listOf(project),
+            workItems = listOf(todayOpen),
+            nowMillis = now
+        )
+        val decoded = WidgetSnapshotCodec.decode(WidgetSnapshotCodec.encode(state))
+        assertEquals(1, decoded.todayTotalCount)
+        assertEquals(0, decoded.todayDoneCount)
+        assertEquals(1, decoded.todayAgendaItems.size)
+        assertEquals(false, decoded.todayAgendaItems.first().scheduleHasTime)
+        assertEquals(1, decoded.urgentDeadlineItems.size)
+        assertEquals("today_open", decoded.urgentDeadlineItems.first().id)
+    }
 }

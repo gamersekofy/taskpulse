@@ -243,3 +243,39 @@ test("WorkItem creation, Pomodoro phase transitions, legacy v1 docs, and termina
     })
   );
 });
+
+test("Supports CLASS project icon and day-only scheduleHasTime flag on WorkItem", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const classProjRef = aliceDb.collection("users").doc(ALICE_UID).collection("projects").doc("proj_class");
+  const dayOnlyTaskRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_dayonly");
+
+  await assertSucceeds(
+    classProjRef.set({
+      ...sampleProject(),
+      name: "Math 240",
+      iconKey: "CLASS",
+    })
+  );
+
+  await assertSucceeds(
+    dayOnlyTaskRef.set({
+      ...sampleWorkItem(ALICE_UID, "proj_class"),
+      scheduleHasTime: false,
+    })
+  );
+
+  await assertSucceeds(
+    dayOnlyTaskRef.update({
+      scheduleHasTime: true,
+      scheduledStartMillis: Date.now() + 7200000,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+
+  await assertFails(
+    dayOnlyTaskRef.update({
+      scheduleHasTime: "nope",
+      updatedAt: new Date(Date.now() - 20),
+    })
+  );
+});

@@ -27,8 +27,10 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.text.format.DateFormat
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,7 +141,8 @@ fun WatchDeadlineChip(
     isDone: Boolean
 ) {
     if (deadlineMillis <= 0L && !isDone) return
-    val info = SharedTimeFormatting.formatDeadlineCountdown(deadlineMillis, nowMillis, isDone)
+    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val info = SharedTimeFormatting.formatDeadlineCountdown(deadlineMillis, nowMillis, isDone, is24Hour = is24Hour)
     val (bg, fg) = when (info.urgency) {
         SharedDeadlineUrgency.OVERDUE, SharedDeadlineUrgency.CRITICAL ->
             WatchUrgentCriticalColor.copy(alpha = 0.22f) to WatchUrgentCriticalColor

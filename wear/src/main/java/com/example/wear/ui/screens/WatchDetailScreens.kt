@@ -36,7 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.text.format.DateFormat
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -458,8 +460,15 @@ fun WatchWorkItemDetailScreen(
                             }
                         }
                         if (item.scheduledStartMillis > 0L) {
+                            val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
                             Text(
-                                text = SharedTimeFormatting.formatScheduleWindow(item.scheduledStartMillis, item.totalPomodoroMinutes, nowMillis),
+                                text = SharedTimeFormatting.formatScheduleWindow(
+                                    startMillis = item.scheduledStartMillis,
+                                    durationMinutes = item.totalPomodoroMinutes,
+                                    nowMillis = nowMillis,
+                                    scheduleHasTime = item.scheduleHasTime,
+                                    is24Hour = is24Hour
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

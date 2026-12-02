@@ -9,4 +9,15 @@
     <color name="white">#FFFFFFFF</color>
     <color name="widget_chronometer_text">#FF1B1924</color>
     <color name="widget_chronometer_break_text">#FF0E9F6E</color>
+    <color name="widget_preview_bg">#FFF9F7FC</color>
+    <color name="widget_preview_card">#FFEEEAF7</color>
+    <color name="widget_preview_primary">#FFFF5A47</color>
+    <color name="widget_preview_on_primary">#FFFFFFFF</color>
+    <color name="widget_preview_primary_container">#FFFFDAD5</color>
+    <color name="widget_preview_on_primary_container">#FF410002</color>
+    <color name="widget_preview_text_primary">#FF1B1924</color>
+    <color name="widget_preview_text_secondary">#FF5F5A6E</color>
+    <color name="widget_preview_mint">#FF0E9F6E</color>
+    <color name="widget_preview_error_container">#FFFFDAD6</color>
+    <color name="widget_preview_on_error_container">#FF410002</color>
 </resources>

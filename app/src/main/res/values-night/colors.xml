@@ -2,4 +2,15 @@
 <resources>
     <color name="widget_chronometer_text">#FFF4EFFA</color>
     <color name="widget_chronometer_break_text">#FF6EE7B7</color>
+    <color name="widget_preview_bg">#FF191722</color>
+    <color name="widget_preview_card">#FF272436</color>
+    <color name="widget_preview_primary">#FFFF897A</color>
+    <color name="widget_preview_on_primary">#FF3B0906</color>
+    <color name="widget_preview_primary_container">#FF681912</color>
+    <color name="widget_preview_on_primary_container">#FFFFDAD5</color>
+    <color name="widget_preview_text_primary">#FFF4EFFA</color>
+    <color name="widget_preview_text_secondary">#FFC6BFD6</color>
+    <color name="widget_preview_mint">#FF6EE7B7</color>
+    <color name="widget_preview_error_container">#FF93000A</color>
+    <color name="widget_preview_on_error_container">#FFFFDAD6</color>
 </resources>

@@ -10,15 +10,22 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 
+val LocalHapticsEnabled = compositionLocalOf { true }
+
 @Immutable
-class ExpressiveHaptics(private val view: View) {
+class ExpressiveHaptics(
+    private val view: View,
+    private val enabled: Boolean = true
+) {
     fun sliderStep() {
+        if (!enabled) return
         val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
         } else {
@@ -28,6 +35,7 @@ class ExpressiveHaptics(private val view: View) {
     }
 
     fun select() {
+        if (!enabled) return
         val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             HapticFeedbackConstants.SEGMENT_TICK
         } else {
@@ -37,6 +45,7 @@ class ExpressiveHaptics(private val view: View) {
     }
 
     fun confirm() {
+        if (!enabled) return
         val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.CONFIRM
         } else {
@@ -46,10 +55,12 @@ class ExpressiveHaptics(private val view: View) {
     }
 
     fun thud() {
+        if (!enabled) return
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
     fun reject() {
+        if (!enabled) return
         val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.REJECT
         } else {
@@ -62,7 +73,8 @@ class ExpressiveHaptics(private val view: View) {
 @Composable
 fun rememberExpressiveHaptics(): ExpressiveHaptics {
     val view = LocalView.current
-    return remember(view) { ExpressiveHaptics(view) }
+    val enabled = LocalHapticsEnabled.current
+    return remember(view, enabled) { ExpressiveHaptics(view, enabled) }
 }
 
 @Composable

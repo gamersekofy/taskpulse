@@ -12,6 +12,7 @@ import com.example.data.PomodoroPhase
 import com.example.data.TaskPulseRepository
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.settings.AppPreferencesStore
 import com.example.wearsync.PhoneWearSyncManager
 import com.example.widget.WidgetSnapshotStore
 import com.google.firebase.Firebase
@@ -30,6 +31,7 @@ class WorkSessionForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tickerJob: Job? = null
     private lateinit var repository: TaskPulseRepository
+    @Volatile private var alertsEnabled: Boolean = true
 
     private var activeItem: WorkItem? = null
     private var activeProjectName: String = ""
@@ -39,6 +41,11 @@ class WorkSessionForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         repository = TaskPulseRepository(applicationContext)
+        serviceScope.launch {
+            AppPreferencesStore(applicationContext).preferences.collect { prefs ->
+                alertsEnabled = prefs.liveUpdateAlertsEnabled
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -151,7 +158,7 @@ class WorkSessionForegroundService : Service() {
                 // Send "about to end" high-priority alert once per phase
                 val warningWindowSec = if (snap.phaseDurationSeconds >= 180L) 60L else 15L
                 val phaseKey = "${item.id}:${snap.currentPhase.name}:${snap.currentPeriodIndex}"
-                if (snap.phaseRemainingSeconds in 1L..warningWindowSec && lastEndingSoonAlertKey != phaseKey) {
+                if (alertsEnabled && snap.phaseRemainingSeconds in 1L..warningWindowSec && lastEndingSoonAlertKey != phaseKey) {
                     lastEndingSoonAlertKey = phaseKey
                     WorkSessionNotificationHelper.sendEndingSoonAlert(
                         context = this@WorkSessionForegroundService,
@@ -174,12 +181,14 @@ class WorkSessionForegroundService : Service() {
                             nowMillis = now
                         )
                         if (res.isSuccess) {
-                            WorkSessionNotificationHelper.sendPhaseTransitionAlert(
-                                context = this@WorkSessionForegroundService,
-                                itemId = expectedItem.id,
-                                title = expectedItem.title,
-                                nextSlot = nextSlot
-                            )
+                            if (alertsEnabled) {
+                                WorkSessionNotificationHelper.sendPhaseTransitionAlert(
+                                    context = this@WorkSessionForegroundService,
+                                    itemId = expectedItem.id,
+                                    title = expectedItem.title,
+                                    nextSlot = nextSlot
+                                )
+                            }
                             if (nextSlot == null) {
                                 WidgetSnapshotStore.syncFromRepository(applicationContext)
                                 PhoneWearSyncManager.publishFromRepository(applicationContext)

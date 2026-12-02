@@ -5,6 +5,10 @@ import android.content.res.Configuration
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +29,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Timer
@@ -34,7 +37,6 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -45,17 +47,17 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuite
@@ -63,6 +65,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaul
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldLayout
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +94,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.window.core.layout.WindowSizeClass
+import com.example.MainActivity
 import com.example.R
 import com.example.auth.AuthScreen
 import com.example.auth.signOutUser
@@ -101,15 +105,21 @@ import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.liveupdates.WorkSessionForegroundService
 import com.example.liveupdates.WorkSessionNotificationHelper
+import com.example.settings.AppPreferencesStore
+import com.example.settings.UserPreferences
+import com.example.ui.components.LocalHapticsEnabled
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.ScheduleScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.sheets.ProjectEditorSheet
 import com.example.ui.sheets.WorkItemDetailSheet
+import com.example.ui.sheets.WorkItemDraft
 import com.example.ui.sheets.WorkItemEditorSheet
 import com.example.wearsync.PhoneWearSyncManager
+import com.example.widget.WidgetPreviewCoordinator
 import com.example.widget.WidgetSnapshotStore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -117,6 +127,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -131,7 +142,11 @@ enum class PulseDestination(
 }
 
 @Composable
-fun TaskPulseRootApp(auth: FirebaseAuth = Firebase.auth) {
+fun TaskPulseRootApp(
+    auth: FirebaseAuth = Firebase.auth,
+    launchAction: String? = null,
+    onConsumeLaunchAction: () -> Unit = {}
+) {
     var currentUser by remember { mutableStateOf(auth.currentUser) }
     val context = LocalContext.current
 
@@ -141,6 +156,12 @@ fun TaskPulseRootApp(auth: FirebaseAuth = Firebase.auth) {
         }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            WidgetPreviewCoordinator.publishAllPreviewsIfNeeded(context)
+        }
     }
 
     val user = currentUser
@@ -155,18 +176,30 @@ fun TaskPulseRootApp(auth: FirebaseAuth = Firebase.auth) {
         AuthScreen(onAuthSuccess = { currentUser = auth.currentUser })
     } else {
         key(user.uid) {
-            AuthenticatedTaskPulse(user = user)
+            AuthenticatedTaskPulse(
+                user = user,
+                launchAction = launchAction,
+                onConsumeLaunchAction = onConsumeLaunchAction
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AuthenticatedTaskPulse(user: FirebaseUser) {
+private fun AuthenticatedTaskPulse(
+    user: FirebaseUser,
+    launchAction: String? = null,
+    onConsumeLaunchAction: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val haptics = rememberExpressiveHaptics()
+    val prefsStore = remember(context) { AppPreferencesStore(context.applicationContext) }
+    val userPrefs by prefsStore.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    CompositionLocalProvider(LocalHapticsEnabled provides userPrefs.hapticsEnabled) {
+        val haptics = rememberExpressiveHaptics()
 
     val viewModel: TaskPulseViewModel = viewModel(
         key = user.uid,
@@ -188,8 +221,16 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
+        var currentJob: Job? = null
         viewModel.events.collect { message ->
-            snackbarHostState.showSnackbar(message)
+            currentJob?.cancel()
+            snackbarHostState.currentSnackbarData?.dismiss()
+            currentJob = launch {
+                snackbarHostState.showSnackbar(
+                    message = message,
+                    duration = SnackbarDuration.Short
+                )
+            }
         }
     }
 
@@ -200,11 +241,37 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
 
     var showWorkItemEditor by remember { mutableStateOf(false) }
     var editingWorkItem by remember { mutableStateOf<WorkItem?>(null) }
+    var pendingWorkItemDraft by remember { mutableStateOf<WorkItemDraft?>(null) }
     var defaultProjectIdForNewItem by remember { mutableStateOf<String?>(null) }
+    var autoFocusQuickCapture by remember { mutableStateOf(false) }
 
     var inspectingWorkItemId by remember { mutableStateOf<String?>(null) }
     var pendingDeleteWorkItem by remember { mutableStateOf<WorkItem?>(null) }
-    var showAccountDialog by remember { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(launchAction, dashboardState) {
+        if (launchAction == null) return@LaunchedEffect
+        val readyData = (dashboardState as? UiState.Success<DashboardData>)?.data ?: return@LaunchedEffect
+        when (launchAction) {
+            MainActivity.ACTION_QUICK_CAPTURE -> {
+                currentDestination = PulseDestination.FOCUS
+                autoFocusQuickCapture = true
+                onConsumeLaunchAction()
+            }
+            MainActivity.ACTION_NEW_WORK_ITEM -> {
+                if (readyData.projects.isEmpty()) {
+                    editingProject = null
+                    showProjectEditor = true
+                } else {
+                    editingWorkItem = null
+                    pendingWorkItemDraft = null
+                    defaultProjectIdForNewItem = readyData.projects.firstOrNull()?.id
+                    showWorkItemEditor = true
+                }
+                onConsumeLaunchAction()
+            }
+        }
+    }
 
     var hasNotificationPermission by remember {
         mutableStateOf(WorkSessionNotificationHelper.hasNotificationPermission(context))
@@ -320,6 +387,7 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
 
     val openEditWorkItem: (WorkItem) -> Unit = { item ->
         editingWorkItem = item
+        pendingWorkItemDraft = null
         defaultProjectIdForNewItem = item.projectId
         showWorkItemEditor = true
     }
@@ -341,6 +409,7 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
         TopAppBarDefaults.windowInsets
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     NavigationSuiteScaffoldLayout(
         layoutType = layoutType,
         navigationSuite = {
@@ -397,7 +466,17 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
     ) {
         Scaffold(
             contentWindowInsets = contentWindowInsets,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .clickable { data.dismiss() }
+                            .testTag("dismissible_status_snackbar")
+                    )
+                }
+            },
             topBar = {
                 CenterAlignedTopAppBar(
                     windowInsets = topBarWindowInsets,
@@ -436,7 +515,7 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
                         IconButton(
                             onClick = {
                                 haptics.select()
-                                showAccountDialog = true
+                                showSettings = true
                             },
                             modifier = Modifier
                                 .size(48.dp)
@@ -468,6 +547,7 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
                                 showProjectEditor = true
                             } else {
                                 editingWorkItem = null
+                                pendingWorkItemDraft = null
                                 defaultProjectIdForNewItem = successData.projects.firstOrNull()?.id
                                 showWorkItemEditor = true
                             }
@@ -550,6 +630,7 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
                                 onDeleteItem = { pendingDeleteWorkItem = it },
                                 onCreateWorkItem = {
                                     editingWorkItem = null
+                                    pendingWorkItemDraft = null
                                     defaultProjectIdForNewItem = data.projects.firstOrNull()?.id
                                     showWorkItemEditor = true
                                 },
@@ -557,6 +638,25 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
                                     editingProject = null
                                     showProjectEditor = true
                                 },
+                                onQuickCreateParsed = { parsed ->
+                                    viewModel.quickCreateFromNlp(
+                                        parsed = parsed,
+                                        projects = data.projects,
+                                        fallbackProjectId = data.projects.firstOrNull()?.id
+                                    )
+                                },
+                                onRefineParsedDraft = { draft ->
+                                    editingWorkItem = null
+                                    pendingWorkItemDraft = draft
+                                    defaultProjectIdForNewItem = draft.projectId ?: data.projects.firstOrNull()?.id
+                                    showWorkItemEditor = true
+                                },
+                                autoFocusQuickCapture = autoFocusQuickCapture,
+                                onQuickCaptureFocusConsumed = { autoFocusQuickCapture = false },
+                                smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
+                                defaultWorkMinutes = userPrefs.defaultWorkMinutes,
+                                defaultBreakMinutes = userPrefs.defaultBreakMinutes,
+                                defaultWorkPeriods = userPrefs.defaultWorkPeriods,
                                 onFabExpandedChange = { isFabExpanded = it }
                             )
 
@@ -576,6 +676,7 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
                                 },
                                 onAddWorkItemForProject = { projId ->
                                     editingWorkItem = null
+                                    pendingWorkItemDraft = null
                                     defaultProjectIdForNewItem = projId
                                     showWorkItemEditor = true
                                 },
@@ -605,6 +706,7 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
                                 onDeleteItem = { pendingDeleteWorkItem = it },
                                 onAddWorkItem = {
                                     editingWorkItem = null
+                                    pendingWorkItemDraft = null
                                     defaultProjectIdForNewItem = data.projects.firstOrNull()?.id
                                     showWorkItemEditor = true
                                 },
@@ -643,10 +745,18 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
     if (showWorkItemEditor && successData != null) {
         WorkItemEditorSheet(
             projects = successData.projects,
+            allWorkItems = successData.workItems,
             defaultProjectId = defaultProjectIdForNewItem,
             existingItem = editingWorkItem,
-            onDismiss = { showWorkItemEditor = false },
-            onSave = { projId, title, notes, priority, startMillis, workMins, breakMins, workPeriods, breakCount, deadline ->
+            initialDraft = pendingWorkItemDraft,
+            defaultWorkMinutes = userPrefs.defaultWorkMinutes,
+            defaultBreakMinutes = userPrefs.defaultBreakMinutes,
+            defaultWorkPeriods = userPrefs.defaultWorkPeriods,
+            onDismiss = {
+                showWorkItemEditor = false
+                pendingWorkItemDraft = null
+            },
+            onSave = { projId, title, notes, priority, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadline ->
                 viewModel.saveWorkItem(
                     existingItem = editingWorkItem,
                     projectId = projId,
@@ -654,13 +764,17 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
                     notes = notes,
                     priority = priority,
                     scheduledStartMillis = startMillis,
+                    scheduleHasTime = hasTime,
                     pomodoroWorkMinutes = workMins,
                     pomodoroBreakMinutes = breakMins,
                     pomodoroWorkPeriods = workPeriods,
                     pomodoroBreakCount = breakCount,
                     deadlineMillis = deadline
                 ) { ok ->
-                    if (ok) showWorkItemEditor = false
+                    if (ok) {
+                        showWorkItemEditor = false
+                        pendingWorkItemDraft = null
+                    }
                 }
             }
         )
@@ -686,6 +800,7 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
             onEdit = {
                 inspectingWorkItemId = null
                 editingWorkItem = inspectedItem
+                pendingWorkItemDraft = null
                 defaultProjectIdForNewItem = inspectedItem.projectId
                 showWorkItemEditor = true
             },
@@ -711,71 +826,39 @@ private fun AuthenticatedTaskPulse(user: FirebaseUser) {
         )
     }
 
-    if (showAccountDialog) {
-        AlertDialog(
-            onDismissRequest = { showAccountDialog = false },
-            title = { Text("TaskPulse Account & Live Updates") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = user.displayName ?: user.email ?: "Signed-in User",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (!user.email.isNullOrBlank()) {
-                        Text(
-                            text = user.email!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    val liveLabel = when {
-                        !hasNotificationPermission -> "Notification permission is off. Tap below to enable Pomodoro alerts."
-                        Build.VERSION.SDK_INT >= 36 && !canPostPromoted -> "Android Live Updates promotion can be toggled in system settings."
-                        Build.VERSION.SDK_INT >= 36 -> "Android 16 Live Updates are active and promoted."
-                        else -> "Live ongoing Pomodoro notifications are enabled."
-                    }
-                    Text(text = liveLabel, style = MaterialTheme.typography.bodyMedium)
-
-                    FilledTonalButton(
-                        onClick = {
-                            if (!hasNotificationPermission) {
-                                requestNotificationPermission()
-                            } else {
-                                context.startActivity(
-                                    WorkSessionNotificationHelper.createLiveUpdatesSettingsIntent(context)
-                                )
-                            }
-                        },
-                        shapes = ButtonDefaults.shapes(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (!hasNotificationPermission) "Enable Notifications" else "Live Update Settings")
-                    }
-                }
+    AnimatedVisibility(
+        visible = showSettings,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        SettingsScreen(
+            userDisplayName = user.displayName,
+            userEmail = user.email,
+            preferences = userPrefs,
+            hasNotificationPermission = hasNotificationPermission,
+            canPostPromotedLiveUpdates = canPostPromoted,
+            onClose = { showSettings = false },
+            onSetDefaultWorkMinutes = { mins -> scope.launch { prefsStore.setDefaultWorkMinutes(mins) } },
+            onSetDefaultBreakMinutes = { mins -> scope.launch { prefsStore.setDefaultBreakMinutes(mins) } },
+            onSetDefaultWorkPeriods = { count -> scope.launch { prefsStore.setDefaultWorkPeriods(count) } },
+            onResetFocusDefaults = { scope.launch { prefsStore.resetFocusDefaults() } },
+            onSetHapticsEnabled = { enabled -> scope.launch { prefsStore.setHapticsEnabled(enabled) } },
+            onSetSmartCaptureAiEnabled = { enabled -> scope.launch { prefsStore.setSmartCaptureAiEnabled(enabled) } },
+            onSetLiveUpdateAlertsEnabled = { enabled -> scope.launch { prefsStore.setLiveUpdateAlertsEnabled(enabled) } },
+            onRequestNotificationPermission = requestNotificationPermission,
+            onOpenLiveUpdateSettings = {
+                context.startActivity(
+                    WorkSessionNotificationHelper.createLiveUpdatesSettingsIntent(context)
+                )
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showAccountDialog = false
-                        WorkSessionForegroundService.stop(context)
-                        signOutUser(credentialManager, scope)
-                    },
-                    modifier = Modifier.testTag("sign_out_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.action_sign_out))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAccountDialog = false }) {
-                    Text("Close")
-                }
+            onSignOut = {
+                showSettings = false
+                WorkSessionForegroundService.stop(context)
+                signOutUser(credentialManager, scope)
             }
         )
+    }
+    }
     }
 }
 

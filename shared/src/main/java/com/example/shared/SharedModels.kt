@@ -49,6 +49,7 @@ data class SharedWorkItem(
     val priority: String = "MEDIUM",
     val status: String = "TODO",
     val scheduledStartMillis: Long = 0L,
+    val scheduleHasTime: Boolean = true,
     val projectedDurationMinutes: Long = 50L,
     val deadlineMillis: Long = 0L,
     val progressPercent: Long = 0L,
@@ -64,6 +65,11 @@ data class SharedWorkItem(
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 ) {
+    val isScheduled: Boolean
+        get() = scheduledStartMillis > 0L
+
+    val isDayOnlySchedule: Boolean
+        get() = scheduledStartMillis > 0L && !scheduleHasTime
     val effectiveWorkPeriods: Long
         get() = if (pomodoroWorkPeriods > 0L) pomodoroWorkPeriods.coerceIn(1L, 12L) else 1L
 

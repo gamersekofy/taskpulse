@@ -6,9 +6,13 @@ import com.example.data.Project
 import com.example.data.ProjectColor
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import android.appwidget.AppWidgetProviderInfo
 import com.example.ui.TimeFormatting
+import com.example.widget.WidgetLayoutBucket
+import com.example.widget.WidgetLockOptionsParser
 import com.example.widget.WidgetSnapshotCodec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -127,5 +131,109 @@ class ExampleUnitTest {
         assertEquals(1440L, state.heroItem?.livePhaseRemainingSeconds(now))
         assertEquals(1, state.upNextItems.size)
         assertEquals("w2", state.upNextItems.first().id)
+    }
+
+    @Test
+    fun widgetTodayCohortAndDeadlinesRoundTrip() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 30, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val now = cal.timeInMillis
+        val yesterday = now - 86_400_000L
+        val nextMonth = now + 30L * 86_400_000L
+        val project = Project(id = "p1", name = "Math Class", colorKey = ProjectColor.MINT.name)
+
+        val oldDone = WorkItem(
+            id = "old",
+            projectId = "p1",
+            title = "Old Done",
+            status = WorkStatus.DONE.name,
+            scheduledStartMillis = yesterday,
+            deadlineMillis = yesterday
+        )
+        val todayOpen = WorkItem(
+            id = "today_open",
+            projectId = "p1",
+            title = "Today Day-Only Task",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = TimeFormatting.endOfDayForMillis(now),
+            scheduleHasTime = false,
+            deadlineMillis = now + 7_200_000L
+        )
+        val futureItem = WorkItem(
+            id = "future",
+            projectId = "p1",
+            title = "Next Month Task",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = nextMonth,
+            deadlineMillis = nextMonth
+        )
+
+        val state = WidgetSnapshotCodec.buildState(
+            isSignedIn = true,
+            userName = "Uzair",
+            projects = listOf(project),
+            workItems = listOf(oldDone, todayOpen, futureItem),
+            nowMillis = now
+        )
+
+        assertEquals(0, state.todayDoneCount)
+        assertEquals(1, state.todayTotalCount)
+        assertEquals(1, state.todayAgendaItems.size)
+        assertEquals("today_open", state.todayAgendaItems.first().id)
+        assertEquals(false, state.todayAgendaItems.first().scheduleHasTime)
+        assertEquals(2, state.urgentDeadlineItems.size)
+        assertEquals("today_open", state.urgentDeadlineItems.first().id)
+    }
+
+    @Test
+    fun lockScreenAndAodWidgetBucketsAndStylesResolveSafely() {
+        val homeCompact = WidgetLockOptionsParser.resolveFromMap(
+            options = emptyMap(),
+            widthDp = 140f,
+            heightDp = 128f
+        )
+        assertEquals(WidgetLayoutBucket.HOME_REGULAR, homeCompact.bucket)
+        assertFalse(homeCompact.isLockOrAod)
+        assertFalse(homeCompact.isMonotone)
+
+        val homeTodayMin = WidgetLockOptionsParser.resolveFromMap(
+            options = emptyMap(),
+            widthDp = 180f,
+            heightDp = 110f
+        )
+        assertEquals(WidgetLayoutBucket.HOME_REGULAR, homeTodayMin.bucket)
+        assertFalse(homeTodayMin.isLockOrAod)
+
+        val tinyColorful = WidgetLockOptionsParser.resolveFromMap(
+            options = mapOf("appWidgetCategory" to AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD),
+            widthDp = 60f,
+            heightDp = 60f
+        )
+        assertEquals(WidgetLayoutBucket.TINY_LOCK, tinyColorful.bucket)
+        assertTrue(tinyColorful.isLockOrAod)
+        assertFalse(tinyColorful.isMonotone)
+
+        val smallMonotone = WidgetLockOptionsParser.resolveFromMap(
+            options = mapOf("widgetStyle" to "monotone", "targetHost" to "lockAndAod"),
+            widthDp = 160f,
+            heightDp = 56f
+        )
+        assertEquals(WidgetLayoutBucket.SMALL_LOCK, smallMonotone.bucket)
+        assertTrue(smallMonotone.isLockOrAod)
+        assertTrue(smallMonotone.isMonotone)
+
+        val capabilityMaskNotForcedMonotone = WidgetLockOptionsParser.resolveFromMap(
+            options = mapOf("widgetStyle" to 3, "sem_is_aod" to false),
+            widthDp = 250f,
+            heightDp = 152f
+        )
+        assertEquals(WidgetLayoutBucket.HOME_REGULAR, capabilityMaskNotForcedMonotone.bucket)
+        assertFalse(capabilityMaskNotForcedMonotone.isMonotone)
+
+        assertEquals("2h", WidgetLockOptionsParser.formatTinyDeadlineBadge("Due in 2h", 1))
+        assertEquals("Late", WidgetLockOptionsParser.formatTinyDeadlineBadge("Overdue 1d", 2))
+        assertEquals("Clear", WidgetLockOptionsParser.formatTinyDeadlineBadge(null, 0))
     }
 }

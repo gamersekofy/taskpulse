@@ -1,12 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <dimen name="widget_corner_radius">24dp</dimen>
-    <dimen name="widget_focus_min_width">180dp</dimen>
-    <dimen name="widget_focus_min_height">110dp</dimen>
-    <dimen name="widget_focus_min_resize_width">110dp</dimen>
-    <dimen name="widget_focus_min_resize_height">110dp</dimen>
+    <dimen name="widget_focus_min_width">210dp</dimen>
+    <dimen name="widget_focus_min_height">136dp</dimen>
+    <dimen name="widget_focus_min_resize_width">120dp</dimen>
+    <dimen name="widget_focus_min_resize_height">128dp</dimen>
     <dimen name="widget_focus_max_resize_width">560dp</dimen>
     <dimen name="widget_focus_max_resize_height">480dp</dimen>
     <integer name="widget_focus_target_cell_width">4</integer>
     <integer name="widget_focus_target_cell_height">2</integer>
+
+    <dimen name="widget_today_min_width">250dp</dimen>
+    <dimen name="widget_today_min_height">140dp</dimen>
+    <dimen name="widget_today_min_resize_width">180dp</dimen>
+    <dimen name="widget_today_min_resize_height">110dp</dimen>
+    <integer name="widget_today_target_cell_width">4</integer>
+    <integer name="widget_today_target_cell_height">3</integer>
+
+    <dimen name="widget_capture_min_width">250dp</dimen>
+    <dimen name="widget_capture_min_height">56dp</dimen>
+    <dimen name="widget_capture_min_resize_width">180dp</dimen>
+    <dimen name="widget_capture_min_resize_height">56dp</dimen>
+    <dimen name="widget_capture_max_resize_width">560dp</dimen>
+    <dimen name="widget_capture_max_resize_height">120dp</dimen>
+    <integer name="widget_capture_target_cell_width">4</integer>
+    <integer name="widget_capture_target_cell_height">1</integer>
+
+    <dimen name="widget_deadlines_min_width">220dp</dimen>
+    <dimen name="widget_deadlines_min_height">140dp</dimen>
+    <dimen name="widget_deadlines_min_resize_width">180dp</dimen>
+    <dimen name="widget_deadlines_min_resize_height">110dp</dimen>
+    <integer name="widget_deadlines_target_cell_width">4</integer>
+    <integer name="widget_deadlines_target_cell_height">2</integer>
 </resources>

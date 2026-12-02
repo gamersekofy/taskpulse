@@ -7,6 +7,7 @@ import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,6 +26,7 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.LinearProgressIndicator
+import androidx.glance.appwidget.PreviewSizeMode
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
@@ -32,6 +34,7 @@ import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
+import androidx.glance.color.ColorProviders
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -53,52 +56,146 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.example.MainActivity
 import com.example.R
+import com.example.data.PomodoroPhase
+import com.example.data.ProjectColor
+import com.example.data.WorkStatus
 import com.example.ui.TimeFormatting
 import com.example.ui.theme.ExpressiveDarkColorScheme
 import com.example.ui.theme.ExpressiveLightColorScheme
 
-private object TaskPulseWidgetColors {
-    val fallbackColors = ColorProviders(
+internal object TaskPulseWidgetColors {
+    val fallbackColors = androidx.glance.material3.ColorProviders(
         light = ExpressiveLightColorScheme,
         dark = ExpressiveDarkColorScheme
     )
+
+    @Composable
+    fun activeThemeColors(): ColorProviders =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            GlanceTheme.colors
+        } else {
+            fallbackColors
+        }
 }
 
 class TaskPulseGlanceWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Responsive(RESPONSIVE_BUCKETS)
+    override val previewSizeMode: PreviewSizeMode = SizeMode.Responsive(RESPONSIVE_BUCKETS)
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val initialState = WidgetSnapshotStore.readState(context)
 
         provideContent {
             val state by WidgetSnapshotStore.observeState(context).collectAsState(initial = initialState)
-            val themeColors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                GlanceTheme.colors
-            } else {
-                TaskPulseWidgetColors.fallbackColors
+            GlanceTheme(colors = TaskPulseWidgetColors.activeThemeColors()) {
+                TaskPulseWidgetRoot(state = state, isPreview = false)
             }
-            GlanceTheme(colors = themeColors) {
-                TaskPulseWidgetRoot(state = state)
+        }
+    }
+
+    override suspend fun providePreview(context: Context, widgetCategory: Int) {
+        val now = System.currentTimeMillis()
+        val previewState = buildFocusPreviewState(now)
+        provideContent {
+            GlanceTheme(colors = TaskPulseWidgetColors.activeThemeColors()) {
+                TaskPulseWidgetRoot(
+                    state = previewState,
+                    isPreview = true,
+                    previewWidgetCategory = widgetCategory
+                )
             }
         }
     }
 
     companion object {
-        private val COMPACT_SIZE = DpSize(140.dp, 110.dp)
-        private val MEDIUM_SIZE = DpSize(250.dp, 110.dp)
-        private val LARGE_SIZE = DpSize(250.dp, 220.dp)
+        private val COMPACT_SIZE = DpSize(140.dp, 128.dp)
+        private val MEDIUM_SIZE = DpSize(250.dp, 152.dp)
+        private val LARGE_SIZE = DpSize(250.dp, 224.dp)
 
         private val RESPONSIVE_BUCKETS = setOf(
+            WidgetLockOptionsParser.TINY_LOCK_SIZE,
+            WidgetLockOptionsParser.SMALL_LOCK_SIZE,
             COMPACT_SIZE,
             MEDIUM_SIZE,
             LARGE_SIZE
         )
+
+        fun buildFocusPreviewState(nowMillis: Long): TaskPulseWidgetState {
+            val hero = WidgetFocusItemSnapshot(
+                id = "preview_focus_1",
+                title = "Project Presentation",
+                projectName = "Math Class",
+                projectColorKey = ProjectColor.INDIGO.name,
+                status = WorkStatus.PAUSED.name,
+                phase = PomodoroPhase.WORK.name,
+                currentPeriodIndex = 1L,
+                totalWorkPeriods = 3L,
+                totalBreakCount = 2L,
+                phaseDurationSeconds = 1500L,
+                phaseElapsedSeconds = 645L,
+                elapsedSeconds = 645L,
+                sessionStartedAtMillis = 0L,
+                scheduledStartMillis = nowMillis,
+                scheduleHasTime = true,
+                deadlineMillis = nowMillis + 28_800_000L,
+                overallFraction = 0.43f,
+                totalMinutes = 85L,
+                hasNextSlot = true
+            )
+            val next = WidgetFocusItemSnapshot(
+                id = "preview_focus_2",
+                title = "Revise Problem Set #7",
+                projectName = "Physics 201",
+                projectColorKey = ProjectColor.MINT.name,
+                status = WorkStatus.TODO.name,
+                phase = PomodoroPhase.WORK.name,
+                currentPeriodIndex = 1L,
+                totalWorkPeriods = 2L,
+                totalBreakCount = 1L,
+                phaseDurationSeconds = 1500L,
+                phaseElapsedSeconds = 0L,
+                elapsedSeconds = 0L,
+                sessionStartedAtMillis = 0L,
+                scheduledStartMillis = nowMillis + 7_200_000L,
+                scheduleHasTime = false,
+                deadlineMillis = nowMillis + 86_400_000L,
+                overallFraction = 0f,
+                totalMinutes = 55L,
+                hasNextSlot = true
+            )
+            return TaskPulseWidgetState(
+                isSignedIn = true,
+                userName = "Student",
+                heroItem = hero,
+                upNextItems = listOf(next),
+                activeCount = 2,
+                doneCount = 2,
+                todayDoneCount = 2,
+                todayTotalCount = 3,
+                todayPlannedMinutes = 85L,
+                updatedAtMillis = nowMillis
+            )
+        }
     }
 }
 
 @Composable
-private fun TaskPulseWidgetRoot(state: TaskPulseWidgetState) {
+private fun TaskPulseWidgetRoot(
+    state: TaskPulseWidgetState,
+    isPreview: Boolean,
+    previewWidgetCategory: Int? = null
+) {
+    val surfaceConfig = rememberWidgetSurfaceConfig(previewWidgetCategory)
+    if (surfaceConfig.bucket != WidgetLayoutBucket.HOME_REGULAR) {
+        FocusLockWidgetContent(
+            state = state,
+            config = surfaceConfig,
+            isPreview = isPreview
+        )
+        return
+    }
+
     val size = LocalSize.current
     val isCompact = size.width < 220.dp
     val isLarge = size.height >= 200.dp
@@ -108,26 +205,30 @@ private fun TaskPulseWidgetRoot(state: TaskPulseWidgetState) {
             .fillMaxSize()
             .background(GlanceTheme.colors.widgetBackground)
             .cornerRadius(R.dimen.widget_corner_radius)
-            .padding(if (isCompact) 12.dp else 14.dp)
+            .padding(horizontal = if (isCompact) 12.dp else 14.dp, vertical = 12.dp)
     ) {
         when {
             !state.isSignedIn -> SignedOutWidgetContent(isCompact = isCompact)
             state.heroItem == null -> AllCaughtUpWidgetContent(
-                doneCount = state.doneCount,
+                doneCount = state.todayDoneCount.takeIf { state.todayTotalCount > 0 } ?: state.doneCount,
                 isCompact = isCompact
             )
             else -> ActiveDashboardWidgetContent(
                 state = state,
                 hero = state.heroItem,
                 isCompact = isCompact,
-                isLarge = isLarge
+                isLarge = isLarge,
+                isPreview = isPreview
             )
         }
     }
 }
 
 @Composable
-private fun SignedOutWidgetContent(isCompact: Boolean) {
+internal fun SignedOutWidgetContent(
+    isCompact: Boolean,
+    subtitle: String = "Sign in to sync your Pomodoro timer & deadlines"
+) {
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
@@ -138,7 +239,7 @@ private fun SignedOutWidgetContent(isCompact: Boolean) {
         WidgetBrandRow(trailingChip = null, showRefresh = false)
         Spacer(modifier = GlanceModifier.height(8.dp))
         Text(
-            text = if (isCompact) "Sign in to Focus" else "Sign in to sync your Pomodoro timer & deadlines",
+            text = if (isCompact) "Sign in to Focus" else subtitle,
             style = TextStyle(
                 color = GlanceTheme.colors.onSurface,
                 fontSize = if (isCompact) 14.sp else 15.sp,
@@ -207,13 +308,21 @@ private fun ActiveDashboardWidgetContent(
     state: TaskPulseWidgetState,
     hero: WidgetFocusItemSnapshot,
     isCompact: Boolean,
-    isLarge: Boolean
+    isLarge: Boolean,
+    isPreview: Boolean
 ) {
+    val context = LocalContext.current
+    val is24Hour = TimeFormatting.is24Hour(context)
     val nowMillis = System.currentTimeMillis()
     val remainingSeconds = hero.livePhaseRemainingSeconds(nowMillis)
     val overtimeSeconds = hero.liveOvertimeSeconds(nowMillis)
     val phaseFraction = hero.livePhaseFraction(nowMillis)
-    val deadlineInfo = TimeFormatting.formatDeadlineCountdown(hero.deadlineMillis, nowMillis, isDone = false)
+    val deadlineInfo = TimeFormatting.formatDeadlineCountdown(
+        deadlineMillis = hero.deadlineMillis,
+        nowMillis = nowMillis,
+        isDone = false,
+        is24Hour = is24Hour
+    )
 
     val phaseTag = when {
         hero.isRunning && hero.isBreak -> "BREAK ${hero.currentPeriodIndex}"
@@ -224,6 +333,7 @@ private fun ActiveDashboardWidgetContent(
     }
 
     val statusChip = when {
+        state.todayTotalCount > 0 -> "${state.todayDoneCount}/${state.todayTotalCount} today"
         state.doneCount > 0 -> "${state.doneCount} done"
         state.activeCount > 1 -> "${state.activeCount} active"
         else -> null
@@ -243,22 +353,22 @@ private fun ActiveDashboardWidgetContent(
                 phaseFraction = phaseFraction,
                 accentTint = accentTint,
                 accentBg = accentBg,
-                accentOnBg = accentOnBg
+                accentOnBg = accentOnBg,
+                isPreview = isPreview
             )
         } else {
             WidgetBrandRow(
                 trailingChip = statusChip,
-                showRefresh = true
+                showRefresh = !isPreview
             )
-            Spacer(modifier = GlanceModifier.height(8.dp))
+            Spacer(modifier = GlanceModifier.height(6.dp))
 
-            // Hero Pomodoro Card
             Column(
                 modifier = GlanceModifier
                     .fillMaxWidth()
                     .background(GlanceTheme.colors.secondaryContainer)
                     .cornerRadius(18.dp)
-                    .padding(12.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(
                     modifier = GlanceModifier
@@ -292,24 +402,24 @@ private fun ActiveDashboardWidgetContent(
                         hero = hero,
                         remainingSeconds = remainingSeconds,
                         overtimeSeconds = overtimeSeconds,
-                        compact = false
+                        compact = false,
+                        isPreview = isPreview
                     )
                 }
 
-                Spacer(modifier = GlanceModifier.height(8.dp))
-                LinearProgressIndicator(
+                Spacer(modifier = GlanceModifier.height(6.dp))
+                WidgetOutlinedProgressBar(
                     progress = if (hero.isRunning || hero.isPaused) phaseFraction else hero.overallFraction,
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .cornerRadius(100.dp),
-                    color = accentTint,
-                    backgroundColor = GlanceTheme.colors.surfaceVariant
+                    accentColor = accentTint,
+                    outlineColor = accentTint,
+                    trackColor = GlanceTheme.colors.surface
                 )
 
                 Spacer(modifier = GlanceModifier.height(8.dp))
                 Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .height(38.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -342,7 +452,8 @@ private fun ActiveDashboardWidgetContent(
                                     actionParametersOf(KEY_WIDGET_ITEM_ID to hero.id)
                                 ),
                                 backgroundColor = GlanceTheme.colors.surface,
-                                iconColor = GlanceTheme.colors.onSurface
+                                iconColor = GlanceTheme.colors.onSurface,
+                                visualSize = 36.dp
                             )
                         }
                         Spacer(modifier = GlanceModifier.width(6.dp))
@@ -353,7 +464,8 @@ private fun ActiveDashboardWidgetContent(
                                 actionParametersOf(KEY_WIDGET_ITEM_ID to hero.id)
                             ),
                             backgroundColor = GlanceTheme.colors.tertiaryContainer,
-                            iconColor = GlanceTheme.colors.onTertiaryContainer
+                            iconColor = GlanceTheme.colors.onTertiaryContainer,
+                            visualSize = 36.dp
                         )
                     }
                 }
@@ -400,7 +512,7 @@ private fun ActiveDashboardWidgetContent(
                             items = state.upNextItems,
                             itemId = { item -> item.id.hashCode().toLong() }
                         ) { queueItem ->
-                            UpNextQueueRow(item = queueItem, nowMillis = nowMillis)
+                            UpNextQueueRow(item = queueItem, nowMillis = nowMillis, is24Hour = is24Hour)
                         }
                     }
                 }
@@ -418,7 +530,8 @@ private fun CompactWidgetContent(
     phaseFraction: Float,
     accentTint: ColorProvider,
     accentBg: ColorProvider,
-    accentOnBg: ColorProvider
+    accentOnBg: ColorProvider,
+    isPreview: Boolean
 ) {
     Column(
         modifier = GlanceModifier.fillMaxSize(),
@@ -468,18 +581,17 @@ private fun CompactWidgetContent(
             hero = hero,
             remainingSeconds = remainingSeconds,
             overtimeSeconds = overtimeSeconds,
-            compact = true
+            compact = true,
+            isPreview = isPreview
         )
 
         Spacer(modifier = GlanceModifier.height(6.dp))
-        LinearProgressIndicator(
+        WidgetOutlinedProgressBar(
             progress = if (hero.isRunning || hero.isPaused) phaseFraction else hero.overallFraction,
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .cornerRadius(100.dp),
-            color = accentTint,
-            backgroundColor = GlanceTheme.colors.surfaceVariant
+            accentColor = accentTint,
+            outlineColor = accentTint,
+            trackColor = GlanceTheme.colors.surface,
+            innerHeight = 6.dp
         )
 
         Spacer(modifier = GlanceModifier.height(6.dp))
@@ -499,10 +611,24 @@ private fun CompactWidgetContent(
 @Composable
 private fun UpNextQueueRow(
     item: WidgetFocusItemSnapshot,
-    nowMillis: Long
+    nowMillis: Long,
+    is24Hour: Boolean
 ) {
     val deadlineLabel = if (item.deadlineMillis > 0L) {
-        TimeFormatting.formatDeadlineCountdown(item.deadlineMillis, nowMillis, isDone = false).label
+        TimeFormatting.formatDeadlineCountdown(
+            deadlineMillis = item.deadlineMillis,
+            nowMillis = nowMillis,
+            isDone = false,
+            is24Hour = is24Hour
+        ).label
+    } else if (item.scheduledStartMillis > 0L) {
+        TimeFormatting.formatScheduleWindow(
+            startMillis = item.scheduledStartMillis,
+            durationMinutes = item.totalMinutes,
+            nowMillis = nowMillis,
+            scheduleHasTime = item.scheduleHasTime,
+            is24Hour = is24Hour
+        )
     } else {
         TimeFormatting.formatMinutesCompact(item.totalMinutes)
     }
@@ -555,10 +681,11 @@ private fun PomodoroTimerDisplay(
     hero: WidgetFocusItemSnapshot,
     remainingSeconds: Long,
     overtimeSeconds: Long,
-    compact: Boolean
+    compact: Boolean,
+    isPreview: Boolean
 ) {
     val context = LocalContext.current
-    if (hero.isRunning && remainingSeconds > 0L) {
+    if (!isPreview && hero.isRunning && remainingSeconds > 0L) {
         val baseElapsed = SystemClock.elapsedRealtime() + (remainingSeconds * 1000L)
         val layoutRes = if (compact) {
             R.layout.widget_pomodoro_chronometer_compact
@@ -573,7 +700,7 @@ private fun PomodoroTimerDisplay(
     } else {
         val display = when {
             overtimeSeconds > 0L -> "+${TimeFormatting.formatDurationClock(overtimeSeconds)}"
-            hero.isPaused -> TimeFormatting.formatDurationClock(remainingSeconds)
+            hero.isPaused || isPreview -> TimeFormatting.formatDurationClock(remainingSeconds)
             else -> TimeFormatting.formatDurationClock(hero.phaseDurationSeconds)
         }
         Text(
@@ -590,9 +717,11 @@ private fun PomodoroTimerDisplay(
 }
 
 @Composable
-private fun WidgetBrandRow(
+internal fun WidgetBrandRow(
+    title: String = "TaskPulse",
     trailingChip: String?,
-    showRefresh: Boolean
+    showRefresh: Boolean,
+    iconRes: Int = R.drawable.ic_widget_bolt
 ) {
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
@@ -612,7 +741,7 @@ private fun WidgetBrandRow(
                 contentAlignment = Alignment.Center
             ) {
                 Image(
-                    provider = ImageProvider(R.drawable.ic_widget_bolt),
+                    provider = ImageProvider(iconRes),
                     contentDescription = null,
                     colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimaryContainer),
                     modifier = GlanceModifier.size(15.dp)
@@ -620,7 +749,7 @@ private fun WidgetBrandRow(
             }
             Spacer(modifier = GlanceModifier.width(6.dp))
             Text(
-                text = "TaskPulse",
+                text = title,
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurface,
                     fontSize = 14.sp,
@@ -655,7 +784,34 @@ private fun WidgetBrandRow(
 }
 
 @Composable
-private fun WidgetPrimaryPillButton(
+internal fun WidgetOutlinedProgressBar(
+    progress: Float,
+    accentColor: ColorProvider,
+    outlineColor: ColorProvider,
+    trackColor: ColorProvider,
+    innerHeight: Dp = 6.dp
+) {
+    Box(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .height(innerHeight + 2.dp)
+            .background(outlineColor)
+            .cornerRadius(100.dp)
+            .padding(1.dp)
+    ) {
+        LinearProgressIndicator(
+            progress = progress.coerceIn(0f, 1f),
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .cornerRadius(100.dp),
+            color = accentColor,
+            backgroundColor = trackColor
+        )
+    }
+}
+
+@Composable
+internal fun WidgetPrimaryPillButton(
     label: String,
     iconRes: Int,
     onClick: Action,
@@ -665,9 +821,9 @@ private fun WidgetPrimaryPillButton(
 ) {
     Box(
         modifier = modifier
-            .height(34.dp)
+            .height(36.dp)
             .background(backgroundColor)
-            .cornerRadius(100.dp)
+            .cornerRadius(18.dp)
             .semantics { this.contentDescription = label }
             .clickable(onClick)
             .padding(horizontal = 12.dp),
@@ -695,19 +851,19 @@ private fun WidgetPrimaryPillButton(
 }
 
 @Composable
-private fun WidgetCircleIconButton(
+internal fun WidgetCircleIconButton(
     iconRes: Int,
     contentDescription: String,
     onClick: Action,
     backgroundColor: ColorProvider,
     iconColor: ColorProvider,
-    visualSize: androidx.compose.ui.unit.Dp = 34.dp
+    visualSize: Dp = 36.dp
 ) {
     Box(
         modifier = GlanceModifier
             .size(visualSize)
             .background(backgroundColor)
-            .cornerRadius(100.dp)
+            .cornerRadius(visualSize / 2)
             .semantics { this.contentDescription = contentDescription }
             .clickable(onClick),
         contentAlignment = Alignment.Center
