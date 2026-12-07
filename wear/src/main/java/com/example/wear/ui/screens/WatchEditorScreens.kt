@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Notes
@@ -70,7 +71,10 @@ import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.ui.components.WatchDateTimePicker
+import com.example.wear.ui.components.WatchPresetItem
+import com.example.wear.ui.components.WatchPresetOption
 import com.example.wear.ui.components.WatchPresetRow
+import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
@@ -113,6 +117,8 @@ fun WatchProjectEditorScreen(
     var iconKey by remember(existingProject?.id) { mutableStateOf(existingProject?.iconKey ?: WatchProjectIcon.ROCKET.name) }
     var deadlineMillis by remember(existingProject?.id) { mutableLongStateOf(existingProject?.deadlineMillis ?: 0L) }
     var showDeadlinePicker by remember(existingProject?.id) { mutableStateOf(false) }
+    // Hoisted so the date step survives to the time step while the picker is shown.
+    val deadlinePickerState = rememberWatchDateTimePickerState(initialMillis = deadlineMillis)
 
     val launchNameInput = rememberWatchTextInputLauncher(
         promptLabel = "Project Name",
@@ -128,7 +134,7 @@ fun WatchProjectEditorScreen(
     if (showDeadlinePicker) {
         // Wear has no combined date/time dialog, so WatchDateTimePicker steps through both.
         WatchDateTimePicker(
-            initialMillis = deadlineMillis,
+            state = deadlinePickerState,
             onPicked = { picked ->
                 deadlineMillis = picked
                 showDeadlinePicker = false
@@ -360,7 +366,7 @@ fun WatchProjectEditorScreen(
                     "+3d" to in3d,
                     "1 Wk" to nextWk,
                     "2 Wk" to in2Wk,
-                    "Custom" to CUSTOM_DEADLINE_SENTINEL
+                    null to CUSTOM_DEADLINE_SENTINEL
                 )
                 WatchPresetRow(
                     options = presets.map { (label, target) ->
@@ -370,7 +376,12 @@ fun WatchProjectEditorScreen(
                             else -> deadlineMillis > 0L &&
                                 SharedTimeFormatting.isSameDay(deadlineMillis, target)
                         }
-                        label to selected
+                        val option = if (label == null) {
+                            WatchPresetOption.Glyph(Icons.Rounded.Schedule, "Pick a custom deadline")
+                        } else {
+                            WatchPresetOption.Label(label)
+                        }
+                        WatchPresetItem(option = option, selected = selected)
                     },
                     onSelect = { index ->
                         haptics.select()
@@ -441,6 +452,7 @@ fun WatchWorkItemEditorScreen(
     var scheduleHasTime by remember(existingItem?.id) { mutableStateOf(existingItem?.scheduleHasTime ?: true) }
     var deadlineMillis by remember(existingItem?.id) { mutableLongStateOf(existingItem?.deadlineMillis ?: 0L) }
     var showDeadlinePicker by remember(existingItem?.id) { mutableStateOf(false) }
+    val deadlinePickerState = rememberWatchDateTimePickerState(initialMillis = deadlineMillis)
 
     var workPeriods by remember(existingItem?.id) {
         mutableIntStateOf((existingItem?.effectiveWorkPeriods ?: 2L).toInt().coerceIn(1, 12))
@@ -487,7 +499,7 @@ fun WatchWorkItemEditorScreen(
 
     if (showDeadlinePicker) {
         WatchDateTimePicker(
-            initialMillis = deadlineMillis,
+            state = deadlinePickerState,
             onPicked = { picked ->
                 deadlineMillis = picked
                 showDeadlinePicker = false
@@ -753,7 +765,7 @@ fun WatchWorkItemEditorScreen(
                     "Today" to todayEod,
                     "Tmrw" to tomorrowEod,
                     "+3d" to threeDaysEod,
-                    "Custom" to CUSTOM_DEADLINE_SENTINEL
+                    null to CUSTOM_DEADLINE_SENTINEL
                 )
                 WatchPresetRow(
                     options = deadlineOptions.map { (label, target) ->
@@ -763,7 +775,12 @@ fun WatchWorkItemEditorScreen(
                             else -> deadlineMillis > 0L &&
                                 SharedTimeFormatting.isSameDay(deadlineMillis, target)
                         }
-                        label to selected
+                        val option = if (label == null) {
+                            WatchPresetOption.Glyph(Icons.Rounded.Schedule, "Pick a custom deadline")
+                        } else {
+                            WatchPresetOption.Label(label)
+                        }
+                        WatchPresetItem(option = option, selected = selected)
                     },
                     onSelect = { index ->
                         haptics.select()

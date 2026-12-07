@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.hardware.type.watch" />
 
@@ -23,6 +24,19 @@
         <uses-library
             android:name="com.google.android.wearable"
             android:required="true" />
+
+        <!--
+            EmojiCompat (androidx.emoji2, pulled in transitively) downloads an emoji font during
+            startup via androidx.startup's InitializationProvider. A Perfetto trace showed
+            FontRequestEmojiCompatConfig.buildTypeface taking ~1.5s three times per cold start
+            (~4.6s total) on a watch, for a feature this app does not use. Removing these
+            provider entries opts out of that work.
+        -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="remove" />
 
         <meta-data
             android:name="com.google.android.wearable.standalone"

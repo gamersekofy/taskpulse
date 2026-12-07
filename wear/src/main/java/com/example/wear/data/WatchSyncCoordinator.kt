@@ -58,6 +58,19 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     private var dataClientListener: DataClient.OnDataChangedListener? = null
     private var capabilityListener: CapabilityClient.OnCapabilityChangedListener? = null
 
+    /**
+     * Cached pending-command count. Reading the queue parses a JSON array from SharedPreferences;
+     * doing that inside every dashboard rebuild was a needless hot-path cost. Invalidated whenever
+     * the queue is mutated.
+     *
+     * IMPORTANT: this field is deliberately declared BEFORE [_dashboardData]. Kotlin runs field
+     * initializers top-to-bottom, and `_dashboardData`'s initializer calls
+     * `buildDashboardFromSnapshot()` -> `pendingQueueCount()`, which reads this field. When it was
+     * declared further down the file the field was still uninitialized at that point and the
+     * constructor threw an NPE (crashing both Activity startup and WearableListenerService).
+     */
+    private var cachedQueueCount: Int? = null
+
     private val _dashboardData = MutableStateFlow(buildDashboardFromSnapshot(lastPhoneSnapshot))
     val dashboardData: StateFlow<WatchDashboardData> = _dashboardData.asStateFlow()
 
@@ -231,14 +244,6 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         auth.signOut()
         stopDirectFirestore()
     }
-
-    /**
-     * Cached pending-command count. Reading the queue parses a JSON array from SharedPreferences;
-     * doing that inside every dashboard rebuild was a needless hot-path cost. The cache is
-     * invalidated whenever the queue is mutated.
-     */
-    @Volatile
-    private var cachedQueueCount: Int? = null
 
     private fun pendingQueueCount(): Int =
         cachedQueueCount ?: localStore.readPendingCommands().size.also { cachedQueueCount = it }
