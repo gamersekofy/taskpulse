@@ -76,6 +76,8 @@ import com.example.wear.ui.components.WatchPresetOption
 import com.example.wear.ui.components.WatchPresetRow
 import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
+import com.example.wear.ui.DeadlinePresets
+import com.example.wear.ui.WatchDeadlineFormat
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
@@ -89,11 +91,7 @@ private enum class PomodoroTunerField(val title: String, val unit: String) {
     BREAK_MINUTES("Break Length", "min")
 }
 
-/**
- * Sentinel target for the "Custom" deadline chip. Using Long.MIN_VALUE keeps the preset list a
- * plain List<Pair<String, Long>> while making it unambiguous that no real deadline matches it.
- */
-private const val CUSTOM_DEADLINE_SENTINEL = Long.MIN_VALUE
+
 
 @Composable
 fun WatchProjectEditorScreen(
@@ -366,27 +364,23 @@ fun WatchProjectEditorScreen(
                     "+3d" to in3d,
                     "1 Wk" to nextWk,
                     "2 Wk" to in2Wk,
-                    null to CUSTOM_DEADLINE_SENTINEL
+                    null to DeadlinePresets.CUSTOM
                 )
+                val targets = presets.map { it.second }
+                val selection = DeadlinePresets.selection(targets, deadlineMillis)
                 WatchPresetRow(
-                    options = presets.map { (label, target) ->
-                        val selected = when {
-                            target == 0L -> deadlineMillis <= 0L
-                            target == CUSTOM_DEADLINE_SENTINEL -> false
-                            else -> deadlineMillis > 0L &&
-                                SharedTimeFormatting.isSameDay(deadlineMillis, target)
-                        }
+                    options = presets.mapIndexed { i, (label, _) ->
                         val option = if (label == null) {
                             WatchPresetOption.Glyph(Icons.Rounded.Schedule, "Pick a custom deadline")
                         } else {
                             WatchPresetOption.Label(label)
                         }
-                        WatchPresetItem(option = option, selected = selected)
+                        WatchPresetItem(option = option, selected = selection[i])
                     },
                     onSelect = { index ->
                         haptics.select()
                         val target = presets[index].second
-                        if (target == CUSTOM_DEADLINE_SENTINEL) {
+                        if (target == DeadlinePresets.CUSTOM) {
                             showDeadlinePicker = true
                         } else {
                             deadlineMillis = target
@@ -399,11 +393,9 @@ fun WatchProjectEditorScreen(
             if (deadlineMillis > 0L) {
                 item(key = "pe_deadline_value") {
                     Text(
-                        text = SharedTimeFormatting.formatDateTime(
-                            deadlineMillis,
-                            hasTime = false,
-                            is24Hour = DateFormat.is24HourFormat(LocalContext.current)
-                        ),
+                        // Include the year: a custom deadline set for next year was
+                        // indistinguishable from one this year without it.
+                        text = WatchDeadlineFormat.fullDate(deadlineMillis),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp)
@@ -765,27 +757,23 @@ fun WatchWorkItemEditorScreen(
                     "Today" to todayEod,
                     "Tmrw" to tomorrowEod,
                     "+3d" to threeDaysEod,
-                    null to CUSTOM_DEADLINE_SENTINEL
+                    null to DeadlinePresets.CUSTOM
                 )
+                val targets = deadlineOptions.map { it.second }
+                val selection = DeadlinePresets.selection(targets, deadlineMillis)
                 WatchPresetRow(
-                    options = deadlineOptions.map { (label, target) ->
-                        val selected = when {
-                            target == 0L -> deadlineMillis <= 0L
-                            target == CUSTOM_DEADLINE_SENTINEL -> false
-                            else -> deadlineMillis > 0L &&
-                                SharedTimeFormatting.isSameDay(deadlineMillis, target)
-                        }
+                    options = deadlineOptions.mapIndexed { i, (label, _) ->
                         val option = if (label == null) {
                             WatchPresetOption.Glyph(Icons.Rounded.Schedule, "Pick a custom deadline")
                         } else {
                             WatchPresetOption.Label(label)
                         }
-                        WatchPresetItem(option = option, selected = selected)
+                        WatchPresetItem(option = option, selected = selection[i])
                     },
                     onSelect = { index ->
                         haptics.select()
                         val target = deadlineOptions[index].second
-                        if (target == CUSTOM_DEADLINE_SENTINEL) {
+                        if (target == DeadlinePresets.CUSTOM) {
                             showDeadlinePicker = true
                         } else {
                             deadlineMillis = target
@@ -793,6 +781,17 @@ fun WatchWorkItemEditorScreen(
                     },
                     modifier = Modifier.transformedHeight(this, transformationSpec)
                 )
+            }
+
+            if (deadlineMillis > 0L) {
+                item(key = "wi_deadline_value") {
+                    Text(
+                        text = WatchDeadlineFormat.fullDate(deadlineMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
             }
 
             item(key = "wi_start_label") {

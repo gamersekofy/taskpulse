@@ -53,6 +53,7 @@ import com.example.wear.data.statusEnum
 import com.example.wear.liveupdates.WatchPomodoroForegroundService
 import com.example.wear.liveupdates.WatchPomodoroNotificationHelper
 import com.example.wear.ui.WatchViewModel
+import com.example.wear.ui.LazyPagerPage
 import com.example.wear.ui.LocalComposeClock
 import com.example.wear.ui.screens.WatchAccountSyncScreen
 import com.example.wear.ui.screens.WatchFocusPage
@@ -244,34 +245,40 @@ private fun WatchAppRoot(
                             rotaryScrollableBehavior = null
                         ) { page ->
                             AnimatedPage(pageIndex = page, pagerState = pagerState) {
-                                when (page) {
-                                    0 -> WatchFocusPage(
-                                        data = dashboardData,
-                                        isAmbient = isAmbient,
-                                        hasNotificationPermission = hasNotificationPermission,
-                                        onRequestNotificationPermission = requestNotificationPermission,
-                                        onStartSession = startFocusWithPermission,
-                                        onPauseSession = { watchViewModel.pauseSession(it) },
-                                        onAdvancePhase = { watchViewModel.advancePhase(it) },
-                                        onCompleteSession = { watchViewModel.completeSession(it) },
-                                        onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                        onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
-                                        onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
-                                    )
+                                // HorizontalPager composes neighbouring pages. Building all three
+                                // pages' TransformingLazyColumns at launch cost ~1.5s of Compose
+                                // time and ~1s of measuring on the Wear cold start. Render
+                                // off-screen pages lazily: they compose on first approach.
+                                LazyPagerPage(page = page, pagerState = pagerState) {
+                                    when (page) {
+                                        0 -> WatchFocusPage(
+                                            data = dashboardData,
+                                            isAmbient = isAmbient,
+                                            hasNotificationPermission = hasNotificationPermission,
+                                            onRequestNotificationPermission = requestNotificationPermission,
+                                            onStartSession = startFocusWithPermission,
+                                            onPauseSession = { watchViewModel.pauseSession(it) },
+                                            onAdvancePhase = { watchViewModel.advancePhase(it) },
+                                            onCompleteSession = { watchViewModel.completeSession(it) },
+                                            onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
+                                            onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
+                                            onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
+                                        )
 
-                                    1 -> WatchProjectsPage(
-                                        data = dashboardData,
-                                        onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) },
-                                        onAddProject = { navController.navigate(WatchRoutes.editProject()) },
-                                        onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
-                                    )
+                                        1 -> WatchProjectsPage(
+                                            data = dashboardData,
+                                            onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) },
+                                            onAddProject = { navController.navigate(WatchRoutes.editProject()) },
+                                            onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
+                                        )
 
-                                    else -> WatchSchedulePage(
-                                        data = dashboardData,
-                                        onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                        onToggleFocus = toggleFocusWithPermission,
-                                        onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) }
-                                    )
+                                        else -> WatchSchedulePage(
+                                            data = dashboardData,
+                                            onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
+                                            onToggleFocus = toggleFocusWithPermission,
+                                            onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) }
+                                        )
+                                    }
                                 }
                             }
                         }
