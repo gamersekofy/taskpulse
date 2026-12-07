@@ -24,6 +24,31 @@ TaskPulse is a multi-module Android productivity suite built with **Kotlin** and
 
 > `gradle/libs.versions.toml` is the authoritative source for every version above. This table is a convenience summary and historically drifted from the catalog — check the catalog when in doubt.
 
+## Getting Started
+
+This repository does **not** ship `google-services.json`. You must supply your own before the
+app can authenticate or reach Firestore.
+
+1. **Create/select a Firebase project** at <https://console.firebase.google.com>.
+2. **Register an Android app** with the package name `com.miaucorp.taskpulse`.
+3. **Enable** Authentication → Google, and create a Cloud Firestore database.
+4. **Download `google-services.json`** and place a copy in **both**:
+   - `app/google-services.json`
+   - `wear/google-services.json`
+5. **Point the app at your Firestore database.** The repository is configured for a specific
+   named database. Update the `firestore_database_id` string in:
+   - `app/src/main/res/values/firebase_applet_config.xml`
+   - `wear/src/main/res/values/firebase_applet_config.xml`
+   and the `firestore` block in `firebase.json`.
+6. **Build.** Both modules use `MissingGoogleServicesStrategy.WARN`, so the project compiles even
+   without the JSON file — but sign-in and Firestore will fail at runtime until it is present.
+
+> [!NOTE]
+> `google-services.json`, `.env*`, `*.jks`/`*.keystore` and build output are gitignored. Never commit
+> them. If you need a Gemini API key, copy `.env.example`-style variables into a local `.env`
+> (the Secrets Gradle Plugin reads it); the key is not required for smart capture, which runs
+> on-device via ML Kit GenAI.
+
 ## Documentation Index
 
 | Document | Scope |
@@ -36,7 +61,7 @@ TaskPulse is a multi-module Android productivity suite built with **Kotlin** and
 
 ## Developer & Agent Quickstart
 
-1. **Firebase Configuration**: Both `app/google-services.json` and `wear/google-services.json` must be present locally for Google Sign-In (`default_web_client_id`) and Firestore connections. Both modules configure `MissingGoogleServicesStrategy.WARN`, so compilation succeeds without them, while runtime auth fails.
+1. **Firebase Configuration**: Supply your own `app/google-services.json` and `wear/google-services.json` (see *Getting Started* above) for Google Sign-In (`default_web_client_id`) and Firestore. Both modules configure `MissingGoogleServicesStrategy.WARN`, so compilation succeeds without them, while runtime auth fails.
 2. **Shared Signing Keys**: Companion Wearable DataLayer communication requires `:app` and `:wear` to share both `applicationId` (`com.miaucorp.taskpulse`) and the signing certificate. Debug builds expect `${rootDir}/debug.keystore` (`androiddebugkey` / `android`).
 3. **Compile & Test Commands** (use system `gradle`, or `./gradlew` locally):
    - Compile all Kotlin sources: `gradle :shared:compileDebugKotlin :app:compileDebugKotlin :wear:compileDebugKotlin`

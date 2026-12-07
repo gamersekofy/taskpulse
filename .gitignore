@@ -19,9 +19,11 @@ google-services.json
 app/google-services.json
 wear/google-services.json
 
-# Secrets Gradle Plugin input (Gemini API key etc.).
+# Secrets Gradle Plugin input. `.env` holds real values and is ignored; `.env.example` is the
+# committed, secret-free template the plugin needs in order to configure the build.
 .env
 .env.*
+!.env.example
 
 # Signing material.
 debug.keystore

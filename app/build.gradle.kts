@@ -70,8 +70,12 @@ android {
   }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
+// Secrets Gradle Plugin.
+//
+// `.env` is gitignored and holds real values; `.env.example` is committed and contains only
+// commented-out placeholders. The plugin requires the default file to exist, so .env.example is
+// kept — but it documents that no secret is actually required to build. In particular
+// BuildConfig.GEMINI_API_KEY is unused: smart capture runs on-device via ML Kit GenAI.
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
