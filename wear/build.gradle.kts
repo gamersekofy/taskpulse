@@ -11,7 +11,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.taskpulse.qwkzmr"
+    applicationId = "com.miaucorp.taskpulse"
     minSdk = 30
     targetSdk = 36
     versionCode = 360010004
