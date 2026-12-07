@@ -64,6 +64,8 @@ import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
+import com.example.wear.ui.rememberRotaryFocusRequester
+import com.example.wear.ui.rotaryScrollableList
 import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.rememberWatchHaptics
 
@@ -88,6 +90,7 @@ fun WatchProjectEditorScreen(
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     var name by remember(existingProject?.id) { mutableStateOf(existingProject?.name.orEmpty()) }
     var description by remember(existingProject?.id) { mutableStateOf(existingProject?.description.orEmpty()) }
@@ -134,7 +137,9 @@ fun WatchProjectEditorScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "pe_header") {
                 Text(
@@ -400,6 +405,7 @@ fun WatchWorkItemEditorScreen(
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     val defaultProjectId = remember(existingItem?.projectId, initialProjectId, projects) {
         existingItem?.projectId?.takeIf { id -> projects.any { it.id == id } }
@@ -510,7 +516,9 @@ fun WatchWorkItemEditorScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "wi_header") {
                 Text(

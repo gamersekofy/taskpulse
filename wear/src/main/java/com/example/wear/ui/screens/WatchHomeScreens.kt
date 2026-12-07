@@ -76,6 +76,8 @@ import com.example.wear.data.snapshot
 import com.example.wear.data.statusEnum
 import com.example.wear.ui.components.WatchDeadlineChip
 import com.example.wear.ui.rememberNow
+import com.example.wear.ui.rememberRotaryFocusRequester
+import com.example.wear.ui.rotaryScrollableList
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
@@ -113,6 +115,7 @@ fun WatchFocusPage(
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     val openItems = remember(data.workItems) {
         data.workItems.filter { it.statusEnum() != WatchWorkStatus.DONE }
@@ -170,7 +173,9 @@ fun WatchFocusPage(
         TransformingLazyColumn(
             state = listState,
             contentPadding = if (activeItem != null) PaddingValues(horizontal = 10.dp, vertical = 14.dp) else contentPadding,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             if (activeItem != null) {
                 item(key = "active_ring_hero") {
@@ -680,6 +685,7 @@ fun WatchProjectsPage(
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     ScreenScaffold(
         scrollState = listState,
@@ -710,7 +716,9 @@ fun WatchProjectsPage(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "projects_title") {
                 Row(
@@ -871,6 +879,7 @@ fun WatchSchedulePage(
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     // Day buckets only change at midnight, so a minute-granularity clock is plenty. This keeps
     // the schedule list from recomputing its grouping once per second.

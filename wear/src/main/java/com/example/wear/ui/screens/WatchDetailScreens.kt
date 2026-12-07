@@ -82,6 +82,8 @@ import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.rememberWatchHaptics
 import com.example.wear.ui.rememberNow
+import com.example.wear.ui.rememberRotaryFocusRequester
+import com.example.wear.ui.rotaryScrollableList
 
 private enum class WatchProjectFilter(val label: String) {
     ALL("All"),
@@ -103,6 +105,7 @@ fun WatchProjectDetailScreen(
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     var filter by remember { mutableStateOf(WatchProjectFilter.ALL) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -150,7 +153,9 @@ fun WatchProjectDetailScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "proj_header") {
                 Card(
@@ -342,6 +347,7 @@ fun WatchWorkItemDetailScreen(
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     if (item == null) {
@@ -416,7 +422,9 @@ fun WatchWorkItemDetailScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "item_summary") {
                 Card(
@@ -670,12 +678,15 @@ fun WatchAccountSyncScreen(
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "acc_header") {
                 Text(
