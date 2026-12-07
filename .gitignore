@@ -2,28 +2,42 @@
 .gradle
 .kotlin
 /local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
 .DS_Store
 /build
 /captures
 .externalNativeBuild
 .cxx
 local.properties
-.env
-debug.keystore
 *-debug.log
 
-# Gradle/Android build output in every module (build/, not just the repository root).
+# ---------------------------------------------------------------------------
+# Secrets — never commit these
+# ---------------------------------------------------------------------------
+# Firebase config. Contains a Firebase API key and project number. Supply your
+# own copy in both app/ and wear/ before building; see README.md.
+google-services.json
+app/google-services.json
+wear/google-services.json
+
+# Secrets Gradle Plugin input (Gemini API key etc.).
+.env
+.env.*
+
+# Signing material.
+debug.keystore
+*.jks
+*.keystore
+keystore.properties
+
+# ---------------------------------------------------------------------------
+# Build output
+# ---------------------------------------------------------------------------
 build/
 app/build/
 wear/build/
 shared/build/
 
-# IDE and tooling state that should never be committed.
-.idea/appInsightsSettings.xml
-.idea/deploymentTargetSelector.xml
+# ---------------------------------------------------------------------------
+# IDE state
+# ---------------------------------------------------------------------------
+.idea/
