@@ -34,6 +34,8 @@ Package namespace: `com.example.shared` (`shared/build.gradle.kts`).
 | `SchedulingValidators.kt` | `SchedulingValidators`, `DeadlineWarning`, `SlotOverlapWarning` — deadline overrun & clock-slot overlap checks |
 | `TodayProgressCalculator.kt` | `TodayProgressCalculator`, `TodayProgressSummary` — daily cohort filtering & completion/remaining/focused totals |
 | `SharedTimeFormatting.kt` | `SharedTimeFormatting`, `SharedDeadlineUrgency`, `SharedDeadlineDisplay` — platform-independent date, window, countdown, and live chip formatting |
+| `ProjectStatsCalculator.kt` | `ProjectStatsCalculator`, `SharedProjectStats`, `SharedFocusSelection` — per-project rollups and running/paused focus selection shared by both dashboards |
+| `NlpProjectHeuristics.kt` | `NlpProjectHeuristics.isAcademicKeywordMatch` — coursework detection used to pick the `CLASS` project icon during quick capture |
 
 **Tests (`shared/src/test/java/com/example/shared/`)**:
 - `OfflineNlpTaskParserTest.kt`
@@ -41,6 +43,14 @@ Package namespace: `com.example.shared` (`shared/build.gradle.kts`).
 - `SharedPomodoroEngineTest.kt`
 - `SharedTimeFormattingTest.kt`
 - `TodayProgressCalculatorTest.kt`
+- `WearSyncCodecRoundTripTest.kt` — exhaustive codec round-trip + field-count coverage guards
+- `SessionTransitionsTest.kt` — start/pause/advance/complete/reopen transition rules
+- `ProjectStatsCalculatorTest.kt` — dashboard rollups & focus selection
+- `NlpProjectHeuristicsTest.kt` — coursework keyword detection
+
+> `:shared`'s unit tests include a real `org.json:json` dependency (`libs.json`). Without it the
+> Android framework's `org.json` stub is on the test classpath and every codec call throws
+> "Method not mocked".
 
 ---
 
@@ -89,6 +99,8 @@ Kotlin namespace: `com.example` | Application ID: `com.miaucorp.taskpulse` (`app
 - `ExampleUnitTest.kt`
 - `ExampleRobolectricTest.kt`
 - `UiFixesAndSettingsTest.kt`
+- `PomodoroEngineParityTest.kt` — asserts `:app`'s `WorkItem` engine matches `:shared`'s
+- `WidgetSnapshotCodecTest.kt` — widget snapshot round-trip (Robolectric, for `android.util.Log`)
 
 **Notable Resources (`app/src/main/res/`)**:
 - `values/`: `strings.xml`, `colors.xml`, `dimens.xml`, `themes.xml`, `firebase_applet_config.xml`, `samsung_widget_attrs.xml`, `wear.xml` (`taskpulse_phone_app`)
@@ -135,7 +147,10 @@ Kotlin namespace: `com.example.wear` | Application ID: `com.miaucorp.taskpulse` 
 
 | Need to Change or Debug... | Primary Files to Open |
 | :--- | :--- |
-| Pomodoro phase/slot/overtime calculation | `shared/.../SharedModels.kt` (`SharedPomodoroEngine`), plus `app/.../data/Models.kt` (`WorkItem.computePomodoroSnapshot`) |
+| Pomodoro phase/slot/overtime calculation | `shared/.../SharedModels.kt` (`SharedPomodoroEngine`) — the only implementation; `app/.../data/Models.kt` just adapts it |
+| Session start/pause/advance/complete/reopen rules | `shared/.../SharedModels.kt` (`SharedWorkItem.startedAt` / `pausedAt` / `advancedAt` / `completedAt` / `reopenedAt`) |
+| Dashboard project rollups & focus selection | `shared/.../ProjectStatsCalculator.kt` |
+| Deadline urgency thresholds & badge colors | `shared/.../SharedTimeFormatting.kt` (`SharedDeadlineUrgency`) + `app/.../ui/components/ExpressiveComponents.kt` |
 | Natural-language Quick Capture parsing | `shared/.../OfflineNlpTaskParser.kt` & `app/.../nlp/AiCoreTaskEnhancer.kt` |
 | Deadline / time-slot overlap validation | `shared/.../SchedulingValidators.kt` & `app/.../ui/sheets/EditorsAndDetailSheets.kt` |
 | Today's progress metrics & cohort rules | `shared/.../TodayProgressCalculator.kt` |

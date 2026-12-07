@@ -17,3 +17,13 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+
+# Gradle/Android build output in every module (build/, not just the repository root).
+build/
+app/build/
+wear/build/
+shared/build/
+
+# IDE and tooling state that should never be committed.
+.idea/appInsightsSettings.xml
+.idea/deploymentTargetSelector.xml

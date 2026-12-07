@@ -130,7 +130,122 @@ data class SharedWorkItem(
         val manualRatio = (progressPercent.coerceIn(0L, 100L) / 100f)
         return maxOf(snap.overallFraction, manualRatio).coerceIn(0f, 1f)
     }
+
+    // ---- Session state transitions -------------------------------------------------
+    //
+    // These are the single source of truth for how a work item's live-session fields change.
+    // They are consumed by the phone Firestore repository, the watch Firestore repository,
+    // and WatchSyncCoordinator's optimistic local mirror. Returning a typed [SessionUpdate]
+    // (rather than performing writes) keeps them pure and unit-testable, and guarantees the
+    // three persistence paths cannot drift in their phase/period reset rules.
+
+    /** Fields written by a session transition; `null` means "leave unchanged". */
+    data class SessionUpdate(
+        val status: String,
+        val progressPercent: Long,
+        val elapsedSeconds: Long,
+        val sessionStartedAtMillis: Long,
+        val pomodoroPhase: String,
+        val currentPeriodIndex: Long,
+        val phaseElapsedSeconds: Long
+    ) {
+        /** Firestore field map (excludes `updatedAt`, which callers add as a server timestamp). */
+        fun toFirestoreFields(): Map<String, Any> = mapOf(
+            "status" to status,
+            "progressPercent" to progressPercent,
+            "elapsedSeconds" to elapsedSeconds,
+            "sessionStartedAtMillis" to sessionStartedAtMillis,
+            "pomodoroPhase" to pomodoroPhase,
+            "currentPeriodIndex" to currentPeriodIndex,
+            "phaseElapsedSeconds" to phaseElapsedSeconds
+        )
+    }
+
+    /**
+     * Starting a session. A fresh `TODO` restarts the timeline from Work 1; resuming a
+     * `PAUSED` item continues its existing phase/period cursor.
+     */
+    fun startedAt(nowMillis: Long): SessionUpdate {
+        val freshTodo = status == "TODO"
+        return SessionUpdate(
+            status = "IN_PROGRESS",
+            progressPercent = progressPercent.coerceIn(0L, 100L),
+            elapsedSeconds = elapsedSeconds.coerceIn(0L, 8_640_000L),
+            sessionStartedAtMillis = nowMillis.coerceAtLeast(1L),
+            pomodoroPhase = if (freshTodo) "WORK" else pomodoroPhase,
+            currentPeriodIndex = if (freshTodo) 1L else currentPeriodIndex.coerceIn(1L, 12L),
+            phaseElapsedSeconds = if (freshTodo) 0L else phaseElapsedSeconds.coerceIn(0L, 86_400L)
+        )
+    }
+
+    /** Pausing captures the live cursor so the countdown freezes at the right value. */
+    fun pausedAt(nowMillis: Long): SessionUpdate {
+        val snap = computePomodoroSnapshot(nowMillis)
+        return SessionUpdate(
+            status = "PAUSED",
+            progressPercent = (snap.overallFraction * 100f).toLong().coerceIn(progressPercent, 99L),
+            elapsedSeconds = liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L),
+            sessionStartedAtMillis = 0L,
+            pomodoroPhase = snap.currentPhase,
+            currentPeriodIndex = snap.currentPeriodIndex.coerceIn(1L, 12L),
+            phaseElapsedSeconds = snap.phaseElapsedSeconds.coerceIn(0L, 86_400L)
+        )
+    }
+
+    /**
+     * Advancing to [nextSlot], or completing the item when it is `null` (the timeline ended).
+     * [keepRunning] is false when a paused item is stepped manually, which lands on PAUSED.
+     */
+    fun advancedAt(nowMillis: Long, nextSlot: SharedPomodoroSlot?, keepRunning: Boolean): SessionUpdate {
+        if (nextSlot == null) return completedAt(nowMillis)
+        val snap = computePomodoroSnapshot(nowMillis)
+        return SessionUpdate(
+            status = if (keepRunning) "IN_PROGRESS" else "PAUSED",
+            progressPercent = ((snap.activeSlotIndex + 1).toFloat() / snap.slots.size.toFloat() * 100f)
+                .toLong()
+                .coerceIn(progressPercent, 99L),
+            elapsedSeconds = liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L),
+            sessionStartedAtMillis = if (keepRunning) nowMillis.coerceAtLeast(1L) else 0L,
+            pomodoroPhase = if (nextSlot.isBreak) "BREAK" else "WORK",
+            currentPeriodIndex = nextSlot.index.toLong().coerceIn(1L, 12L),
+            phaseElapsedSeconds = 0L
+        )
+    }
+
+    fun completedAt(nowMillis: Long): SessionUpdate = SessionUpdate(
+        status = "DONE",
+        progressPercent = 100L,
+        elapsedSeconds = liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L),
+        sessionStartedAtMillis = 0L,
+        pomodoroPhase = pomodoroPhase,
+        currentPeriodIndex = currentPeriodIndex.coerceIn(1L, 12L),
+        phaseElapsedSeconds = 0L
+    )
+
+    /** Reopening resets the timeline to Work 1 and restores progress from logged time. */
+    fun reopenedAt(): SessionUpdate = SessionUpdate(
+        status = "TODO",
+        progressPercent = ((elapsedSeconds.toFloat() / projectedSeconds) * 100f)
+            .toLong()
+            .coerceIn(0L, 95L),
+        elapsedSeconds = elapsedSeconds.coerceIn(0L, 8_640_000L),
+        sessionStartedAtMillis = 0L,
+        pomodoroPhase = "WORK",
+        currentPeriodIndex = 1L,
+        phaseElapsedSeconds = 0L
+    )
 }
+
+/** Applies a [SharedWorkItem.SessionUpdate] to this item, for optimistic in-memory mirrors. */
+fun SharedWorkItem.applySessionUpdate(update: SharedWorkItem.SessionUpdate): SharedWorkItem = copy(
+    status = update.status,
+    progressPercent = update.progressPercent,
+    elapsedSeconds = update.elapsedSeconds,
+    sessionStartedAtMillis = update.sessionStartedAtMillis,
+    pomodoroPhase = update.pomodoroPhase,
+    currentPeriodIndex = update.currentPeriodIndex,
+    phaseElapsedSeconds = update.phaseElapsedSeconds
+)
 
 object SharedPomodoroEngine {
 

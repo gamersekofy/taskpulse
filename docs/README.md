@@ -16,11 +16,13 @@ TaskPulse is a multi-module Android productivity suite built with **Kotlin** and
 | :--- | :--- |
 | Application ID | `com.miaucorp.taskpulse` (`:app` and `:wear`) |
 | Android SDK | `compileSdk = 36` (`minorApiLevel = 1`), `targetSdk = 36`, `minSdk = 24` (`:app` / `:shared`), `minSdk = 30` (`:wear`) |
-| Toolchain | AGP `9.1.1`, Kotlin `2.4.21`, KSP `2.3.5`, Java 11 bytecode |
+| Toolchain | AGP `9.5.3`, Kotlin `2.4.21`, KSP `2.3.6`, Java 11 bytecode |
 | Phone UI | Compose BOM `2025.09.00`, Material 3 `1.5.0-alpha08`, `NavigationSuite`, Adaptive `1.2.0`, Glance `1.2.0` |
 | Watch UI | Wear Compose Material 3 / Foundation / Navigation `1.5.5`, Wear Ongoing `1.1.0`, Play Services Wearable `19.0.0` |
 | Backend & Auth | Firebase BOM `35.1.0` (Firestore + Auth), Jetpack Credential Manager `1.5.0` (Google ID) |
 | Named Firestore DB | `ai-studio-android-flowstat-58062aad-a218-4bca-a22e-cc1d0e59acd1` |
+
+> `gradle/libs.versions.toml` is the authoritative source for every version above. This table is a convenience summary and historically drifted from the catalog — check the catalog when in doubt.
 
 ## Documentation Index
 
@@ -47,6 +49,8 @@ TaskPulse is a multi-module Android productivity suite built with **Kotlin** and
 Future debugging passes—especially on Wear OS—should keep these verified codebase behaviors in mind:
 
 - **Duplicate Model Layers**: `:app` maintains Firestore-annotated `Project` / `WorkItem` models in `app/src/main/java/com/example/data/Models.kt` alongside `:shared`'s `SharedProject` / `SharedWorkItem`, whereas `:wear` binds directly to `:shared` models via thin DTOs (`FirestoreProjectDoc` / `FirestoreWorkItemDoc`). Field additions must be mirrored across both model sets, DataLayer codecs, repositories, and `firestore.rules`.
+  - **Already deduplicated (do not re-copy these)**: all Pomodoro math (`WorkItem` delegates to `SharedPomodoroEngine`), session state transitions (`startedAt`/`pausedAt`/`advancedAt`/`completedAt`/`reopenedAt` on `SharedWorkItem`), dashboard stat rollups (`ProjectStatsCalculator`), deadline urgency formatting (`SharedTimeFormatting` / `SharedDeadlineUrgency`), and the quick-capture icon heuristic (`NlpProjectHeuristics`). Reuse these rather than reimplementing them per module.
+  - **Guarded by tests**: `PomodoroEngineParityTest` asserts the `:app` and `:shared` engines agree; `WearSyncCodecRoundTripTest` and `WidgetSnapshotCodecTest` assert every model field survives encode/decode and fail if a model gains a field the codec does not handle.
 - **Asymmetric Wear Auth & Queue Routing**:
   - When the watch is **not** signed into Firebase (`PHONE_BRIDGED`), mutations mutate `WatchLocalStore` optimistically and send a `WearCommand` over `MessageClient` to `PhoneWearListenerService` -> `PhoneWearSyncManager`. If the phone has no active `Firebase.auth.currentUser`, incoming watch commands are dropped silently.
   - When the watch **is** signed into Firebase (`DIRECT_CLOUD` / `HYBRID_CLOUD_AND_PHONE`), failed Firestore writes fall back to `enqueueOrWarn()`, queueing a `WearCommand` into the phone DataLayer queue rather than retrying direct Firestore later.

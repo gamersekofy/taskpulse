@@ -172,6 +172,8 @@ object WearSyncCodec {
                             progressPercent = obj.optLong("progressPercent", 0L),
                             elapsedSeconds = obj.optLong("elapsedSeconds", 0L),
                             sessionStartedAtMillis = obj.optLong("sessionStartedAtMillis", 0L),
+                            // Defaults mirror SharedWorkItem's own so legacy payloads decode
+                            // identically on phone and watch.
                             pomodoroWorkMinutes = obj.optLong("pomodoroWorkMinutes", 0L),
                             pomodoroBreakMinutes = obj.optLong("pomodoroBreakMinutes", 5L),
                             pomodoroWorkPeriods = obj.optLong("pomodoroWorkPeriods", 0L),
@@ -250,6 +252,8 @@ object WearSyncCodec {
                 scheduledStartMillis = obj.optLong("scheduledStartMillis", 0L),
                 scheduleHasTime = obj.optBoolean("scheduleHasTime", true),
                 deadlineMillis = obj.optLong("deadlineMillis", 0L),
+                // Defaults mirror WearCommand's own so a partial command decodes to the same
+                // values a locally-constructed WearCommand would have.
                 pomodoroWorkMinutes = obj.optLong("pomodoroWorkMinutes", 25L),
                 pomodoroBreakMinutes = obj.optLong("pomodoroBreakMinutes", 5L),
                 pomodoroWorkPeriods = obj.optLong("pomodoroWorkPeriods", 1L),

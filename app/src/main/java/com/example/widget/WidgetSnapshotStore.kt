@@ -244,7 +244,10 @@ object WidgetSnapshotCodec {
                 urgentDeadlineItems = decodeItemArray(root.optJSONArray("urgentDeadlineItems")),
                 updatedAtMillis = root.optLong("updatedAtMillis", 0L)
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // Previously swallowed silently, which made a codec/field mismatch look like
+            // "the widget just shows nothing". Surface it instead of failing invisibly.
+            Log.w("WidgetSnapshotCodec", "Failed to decode widget snapshot; falling back to empty state", e)
             TaskPulseWidgetState()
         }
     }
@@ -420,6 +423,11 @@ object WidgetSnapshotStore {
 
     private suspend fun writeAndRefreshIfChanged(appContext: Context, state: TaskPulseWidgetState) {
         val encoded = WidgetSnapshotCodec.encode(state)
+        // Skip both the write and the four Glance `updateAll` passes when nothing changed.
+        // Dashboard snapshots are recomputed frequently (every tick of the 1s ticker's
+        // consumers), so the redundant work was real.
+        val current = appContext.widgetSnapshotDataStore.data.first()[KEY_SNAPSHOT_JSON]
+        if (current == encoded) return
         appContext.widgetSnapshotDataStore.edit { prefs ->
             prefs[KEY_SNAPSHOT_JSON] = encoded
         }

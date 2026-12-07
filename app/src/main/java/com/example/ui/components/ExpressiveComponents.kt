@@ -91,7 +91,7 @@ import com.example.data.Project
 import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
-import com.example.ui.DeadlineUrgency
+import com.example.shared.SharedDeadlineUrgency
 import com.example.ui.TimeFormatting
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CountdownCondensedLargeStyle
@@ -913,17 +913,19 @@ fun DeadlineBadge(
 ) {
     val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
     val display = TimeFormatting.formatDeadlineCountdown(deadlineMillis, nowMillis, isDone, is24Hour = is24Hour)
-    if (display.urgency == DeadlineUrgency.NONE) return
+    if (display.urgency == SharedDeadlineUrgency.NONE) return
     val darkTheme = isSystemInDarkTheme()
 
+    // The `when` is exhaustive over SharedDeadlineUrgency, so a future enum addition is a
+    // compile error here instead of a silent fall-through.
     val (bg, fg) = when (display.urgency) {
-        DeadlineUrgency.OVERDUE -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-        DeadlineUrgency.CRITICAL -> (if (darkTheme) DarkAmberContainer else AmberContainer) to (if (darkTheme) DarkOnAmberContainer else OnAmberContainer)
-        DeadlineUrgency.SOON -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-        DeadlineUrgency.UPCOMING -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-        DeadlineUrgency.COMFORTABLE -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
-        DeadlineUrgency.DONE -> (if (darkTheme) DarkMintContainer else MintContainer) to (if (darkTheme) DarkOnMintContainer else OnMintContainer)
-        DeadlineUrgency.NONE -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+        SharedDeadlineUrgency.OVERDUE -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        SharedDeadlineUrgency.CRITICAL -> (if (darkTheme) DarkAmberContainer else AmberContainer) to (if (darkTheme) DarkOnAmberContainer else OnAmberContainer)
+        SharedDeadlineUrgency.SOON -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        SharedDeadlineUrgency.UPCOMING -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        SharedDeadlineUrgency.COMFORTABLE -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+        SharedDeadlineUrgency.DONE -> (if (darkTheme) DarkMintContainer else MintContainer) to (if (darkTheme) DarkOnMintContainer else OnMintContainer)
+        SharedDeadlineUrgency.NONE -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(

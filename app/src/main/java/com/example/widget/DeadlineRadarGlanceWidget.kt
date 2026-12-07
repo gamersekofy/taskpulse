@@ -43,7 +43,7 @@ import com.example.R
 import com.example.data.PomodoroPhase
 import com.example.data.ProjectColor
 import com.example.data.WorkStatus
-import com.example.ui.DeadlineUrgency
+import com.example.shared.SharedDeadlineUrgency
 import com.example.ui.TimeFormatting
 
 class DeadlineRadarWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -239,8 +239,8 @@ private fun DeadlineRadarRow(
         isDone = false,
         is24Hour = is24Hour
     )
-    val isUrgent = countdown.urgency == DeadlineUrgency.OVERDUE ||
-        countdown.urgency == DeadlineUrgency.CRITICAL
+    val isUrgent = countdown.urgency == SharedDeadlineUrgency.OVERDUE ||
+        countdown.urgency == SharedDeadlineUrgency.CRITICAL
 
     val rowBg = if (isUrgent) GlanceTheme.colors.errorContainer else GlanceTheme.colors.secondaryContainer
     val titleColor = if (isUrgent) GlanceTheme.colors.onErrorContainer else GlanceTheme.colors.onSecondaryContainer

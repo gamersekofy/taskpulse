@@ -277,41 +277,18 @@ class WatchFirestoreRepository(
         val batch = db.batch()
 
         if (currentlyRunningItem != null && currentlyRunningItem.id != targetItem.id && currentlyRunningItem.id.isNotBlank()) {
-            val runningSnap = currentlyRunningItem.computePomodoroSnapshot(nowMillis)
-            val pausedWorkElapsed = currentlyRunningItem.liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L)
-            val pausedPct = (runningSnap.overallFraction * 100f)
-                .toLong()
-                .coerceIn(currentlyRunningItem.progressPercent, 99L)
+            // Shared transition rule — identical to the phone repository's behavior.
             batch.update(
                 collection.document(currentlyRunningItem.id),
-                mapOf(
-                    "status" to WatchWorkStatus.PAUSED.name,
-                    "elapsedSeconds" to pausedWorkElapsed,
-                    "phaseElapsedSeconds" to runningSnap.phaseElapsedSeconds.coerceIn(0L, 86_400L),
-                    "pomodoroPhase" to runningSnap.currentPhase,
-                    "currentPeriodIndex" to runningSnap.currentPeriodIndex.coerceIn(1L, 12L),
-                    "sessionStartedAtMillis" to 0L,
-                    "progressPercent" to pausedPct,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                currentlyRunningItem.pausedAt(nowMillis).toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
             )
         }
 
-        val freshTodo = targetItem.status == WatchWorkStatus.TODO.name
-        val phaseName = if (freshTodo) "WORK" else targetItem.pomodoroPhase
-        val periodIdx = if (freshTodo) 1L else targetItem.currentPeriodIndex.coerceIn(1L, 12L)
-        val phaseElapsed = if (freshTodo) 0L else targetItem.phaseElapsedSeconds.coerceIn(0L, 86_400L)
-
         batch.update(
             collection.document(targetItem.id),
-            mapOf(
-                "status" to WatchWorkStatus.IN_PROGRESS.name,
-                "pomodoroPhase" to phaseName,
-                "currentPeriodIndex" to periodIdx,
-                "phaseElapsedSeconds" to phaseElapsed,
-                "sessionStartedAtMillis" to nowMillis.coerceAtLeast(1L),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+            targetItem.startedAt(nowMillis).toFirestoreFields() +
+                ("updatedAt" to FieldValue.serverTimestamp())
         )
         batch.commit().await()
         Unit
@@ -323,21 +300,10 @@ class WatchFirestoreRepository(
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         require(item.id.isNotBlank())
-        val snap = item.computePomodoroSnapshot(nowMillis)
-        val newElapsed = item.liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L)
-        val computedPct = (snap.overallFraction * 100f).toLong().coerceIn(item.progressPercent, 99L)
         db.collection("users").document(uid).collection("workItems").document(item.id)
             .update(
-                mapOf(
-                    "status" to WatchWorkStatus.PAUSED.name,
-                    "elapsedSeconds" to newElapsed,
-                    "phaseElapsedSeconds" to snap.phaseElapsedSeconds.coerceIn(0L, 86_400L),
-                    "pomodoroPhase" to snap.currentPhase,
-                    "currentPeriodIndex" to snap.currentPeriodIndex.coerceIn(1L, 12L),
-                    "sessionStartedAtMillis" to 0L,
-                    "progressPercent" to computedPct,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                item.pausedAt(nowMillis).toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
         Unit
     }
@@ -360,43 +326,15 @@ class WatchFirestoreRepository(
                 return@runTransaction null
             }
 
-            val snap = currentDoc.computePomodoroSnapshot(nowMillis)
-            val newElapsed = currentDoc.liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L)
-            val nextSlot = snap.nextSlot
-
-            if (nextSlot == null) {
-                tx.update(
-                    docRef,
-                    mapOf(
-                        "status" to WatchWorkStatus.DONE.name,
-                        "progressPercent" to 100L,
-                        "elapsedSeconds" to newElapsed,
-                        "phaseElapsedSeconds" to 0L,
-                        "sessionStartedAtMillis" to 0L,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                null
-            } else {
-                val keepRunning = autoContinue || currentDoc.status == WatchWorkStatus.IN_PROGRESS.name
-                val computedPct = ((snap.activeSlotIndex + 1).toFloat() / snap.slots.size.toFloat() * 100f)
-                    .toLong()
-                    .coerceIn(currentDoc.progressPercent, 99L)
-                tx.update(
-                    docRef,
-                    mapOf(
-                        "status" to if (keepRunning) WatchWorkStatus.IN_PROGRESS.name else WatchWorkStatus.PAUSED.name,
-                        "elapsedSeconds" to newElapsed,
-                        "progressPercent" to computedPct,
-                        "pomodoroPhase" to if (nextSlot.isBreak) "BREAK" else "WORK",
-                        "currentPeriodIndex" to nextSlot.index.toLong().coerceIn(1L, 12L),
-                        "phaseElapsedSeconds" to 0L,
-                        "sessionStartedAtMillis" to if (keepRunning) nowMillis.coerceAtLeast(1L) else 0L,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                nextSlot
-            }
+            val nextSlot = currentDoc.computePomodoroSnapshot(nowMillis).nextSlot
+            val keepRunning = autoContinue || currentDoc.status == WatchWorkStatus.IN_PROGRESS.name
+            // Shared transition rule — same clamping and terminal-slot handling as phone.
+            tx.update(
+                docRef,
+                currentDoc.advancedAt(nowMillis, nextSlot, keepRunning).toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
+            )
+            nextSlot
         }.await()
     }
 
@@ -406,17 +344,10 @@ class WatchFirestoreRepository(
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         require(item.id.isNotBlank())
-        val finalElapsed = item.liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L)
         db.collection("users").document(uid).collection("workItems").document(item.id)
             .update(
-                mapOf(
-                    "status" to WatchWorkStatus.DONE.name,
-                    "progressPercent" to 100L,
-                    "elapsedSeconds" to finalElapsed,
-                    "phaseElapsedSeconds" to 0L,
-                    "sessionStartedAtMillis" to 0L,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                item.completedAt(nowMillis).toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
         Unit
     }
@@ -424,20 +355,10 @@ class WatchFirestoreRepository(
     suspend fun reopenWorkItem(item: SharedWorkItem): Result<Unit> = runCatching {
         val uid = requireUserId()
         require(item.id.isNotBlank())
-        val restoredPct = ((item.elapsedSeconds.toFloat() / item.projectedSeconds) * 100f)
-            .toLong()
-            .coerceIn(0L, 95L)
         db.collection("users").document(uid).collection("workItems").document(item.id)
             .update(
-                mapOf(
-                    "status" to WatchWorkStatus.TODO.name,
-                    "progressPercent" to restoredPct,
-                    "pomodoroPhase" to "WORK",
-                    "currentPeriodIndex" to 1L,
-                    "phaseElapsedSeconds" to 0L,
-                    "sessionStartedAtMillis" to 0L,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                item.reopenedAt().toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
         Unit
     }

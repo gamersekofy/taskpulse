@@ -365,43 +365,20 @@ class TaskPulseRepository(
             val batch = db.batch()
 
             if (currentlyRunningItem != null && currentlyRunningItem.id != targetItem.id && currentlyRunningItem.id.isNotBlank()) {
-                val runningSnap = currentlyRunningItem.computePomodoroSnapshot(nowMillis)
-                val pausedWorkElapsed = currentlyRunningItem.liveElapsedSeconds(nowMillis).coerceIn(0L, 8640000L)
-                val pausedPct = (runningSnap.overallFraction * 100f)
-                    .toLong()
-                    .coerceIn(currentlyRunningItem.progressPercent, 99L)
+                // Pause the prior item using the same shared transition rule the watch uses.
+                val pauseUpdate = currentlyRunningItem.toShared().pausedAt(nowMillis)
                 batch.update(
                     collection.document(currentlyRunningItem.id),
-                    mapOf(
-                        "status" to WorkStatus.PAUSED.name,
-                        "elapsedSeconds" to pausedWorkElapsed,
-                        "phaseElapsedSeconds" to runningSnap.phaseElapsedSeconds.coerceIn(0L, 86400L),
-                        "pomodoroPhase" to runningSnap.currentPhase.name,
-                        "currentPeriodIndex" to runningSnap.currentPeriodIndex.coerceIn(1L, 12L),
-                        "sessionStartedAtMillis" to 0L,
-                        "progressPercent" to pausedPct,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                    pauseUpdate.toFirestoreFields() + ("updatedAt" to FieldValue.serverTimestamp())
                 )
             }
 
-            val freshTodo = targetItem.statusEnum == WorkStatus.TODO
-            val phaseName = if (freshTodo) PomodoroPhase.WORK.name else targetItem.phaseEnum.name
-            val periodIdx = if (freshTodo) 1L else targetItem.currentPeriodIndex.coerceIn(1L, 12L)
-            val phaseElapsed = if (freshTodo) 0L else targetItem.phaseElapsedSeconds.coerceIn(0L, 86400L)
-
+            val startUpdate = targetItem.toShared().startedAt(nowMillis)
             val targetRef = collection.document(targetItem.id)
             docPath = targetRef.path
             batch.update(
                 targetRef,
-                mapOf(
-                    "status" to WorkStatus.IN_PROGRESS.name,
-                    "pomodoroPhase" to phaseName,
-                    "currentPeriodIndex" to periodIdx,
-                    "phaseElapsedSeconds" to phaseElapsed,
-                    "sessionStartedAtMillis" to nowMillis.coerceAtLeast(1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                startUpdate.toFirestoreFields() + ("updatedAt" to FieldValue.serverTimestamp())
             )
             batch.commit().await()
             Result.success(Unit)
@@ -421,25 +398,11 @@ class TaskPulseRepository(
         return try {
             val uid = requireUserId()
             require(item.id.isNotBlank()) { "Work item ID is required." }
-            val snap = item.computePomodoroSnapshot(nowMillis)
-            val newElapsed = item.liveElapsedSeconds(nowMillis).coerceIn(0L, 8640000L)
-            val computedPct = (snap.overallFraction * 100f)
-                .toLong()
-                .coerceIn(item.progressPercent, 99L)
-
             val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
             docPath = docRef.path
             docRef.update(
-                mapOf(
-                    "status" to WorkStatus.PAUSED.name,
-                    "elapsedSeconds" to newElapsed,
-                    "phaseElapsedSeconds" to snap.phaseElapsedSeconds.coerceIn(0L, 86400L),
-                    "pomodoroPhase" to snap.currentPhase.name,
-                    "currentPeriodIndex" to snap.currentPeriodIndex.coerceIn(1L, 12L),
-                    "sessionStartedAtMillis" to 0L,
-                    "progressPercent" to computedPct,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                item.toShared().pausedAt(nowMillis).toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -463,43 +426,19 @@ class TaskPulseRepository(
         return try {
             val uid = requireUserId()
             require(item.id.isNotBlank()) { "Work item ID is required." }
-            val snap = item.computePomodoroSnapshot(nowMillis)
-            val newElapsed = item.liveElapsedSeconds(nowMillis).coerceIn(0L, 8640000L)
-            val nextSlot = snap.nextSlot
+            val shared = item.toShared()
+            val sharedNextSlot = shared.computePomodoroSnapshot(nowMillis).nextSlot
+            val keepRunning = autoContinue || item.statusEnum == WorkStatus.IN_PROGRESS
+            val update = shared.advancedAt(nowMillis, sharedNextSlot, keepRunning)
             val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
             docPath = docRef.path
 
-            if (nextSlot == null) {
-                docRef.update(
-                    mapOf(
-                        "status" to WorkStatus.DONE.name,
-                        "progressPercent" to 100L,
-                        "elapsedSeconds" to newElapsed,
-                        "phaseElapsedSeconds" to 0L,
-                        "sessionStartedAtMillis" to 0L,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                Result.success(null)
-            } else {
-                val keepRunning = autoContinue || item.statusEnum == WorkStatus.IN_PROGRESS
-                val computedPct = ((snap.activeSlotIndex + 1).toFloat() / snap.slots.size.toFloat() * 100f)
-                    .toLong()
-                    .coerceIn(item.progressPercent, 99L)
-                docRef.update(
-                    mapOf(
-                        "status" to if (keepRunning) WorkStatus.IN_PROGRESS.name else WorkStatus.PAUSED.name,
-                        "elapsedSeconds" to newElapsed,
-                        "progressPercent" to computedPct,
-                        "pomodoroPhase" to if (nextSlot.isBreak) PomodoroPhase.BREAK.name else PomodoroPhase.WORK.name,
-                        "currentPeriodIndex" to nextSlot.index.toLong().coerceIn(1L, 12L),
-                        "phaseElapsedSeconds" to 0L,
-                        "sessionStartedAtMillis" to if (keepRunning) nowMillis.coerceAtLeast(1L) else 0L,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                Result.success(nextSlot)
-            }
+            docRef.update(
+                update.toFirestoreFields() + ("updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+
+            // Callers expect the app-typed slot describing the phase we just moved into.
+            Result.success(item.computePomodoroSnapshot(nowMillis).nextSlot)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -516,18 +455,11 @@ class TaskPulseRepository(
         return try {
             val uid = requireUserId()
             require(item.id.isNotBlank()) { "Work item ID is required." }
-            val finalElapsed = item.liveElapsedSeconds(nowMillis).coerceIn(0L, 8640000L)
             val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
             docPath = docRef.path
             docRef.update(
-                mapOf(
-                    "status" to WorkStatus.DONE.name,
-                    "progressPercent" to 100L,
-                    "elapsedSeconds" to finalElapsed,
-                    "phaseElapsedSeconds" to 0L,
-                    "sessionStartedAtMillis" to 0L,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                item.toShared().completedAt(nowMillis).toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -543,21 +475,11 @@ class TaskPulseRepository(
         return try {
             val uid = requireUserId()
             require(item.id.isNotBlank()) { "Work item ID is required." }
-            val restoredPct = ((item.elapsedSeconds.toFloat() / item.projectedSeconds) * 100f)
-                .toLong()
-                .coerceIn(0L, 95L)
             val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
             docPath = docRef.path
             docRef.update(
-                mapOf(
-                    "status" to WorkStatus.TODO.name,
-                    "progressPercent" to restoredPct,
-                    "pomodoroPhase" to PomodoroPhase.WORK.name,
-                    "currentPeriodIndex" to 1L,
-                    "phaseElapsedSeconds" to 0L,
-                    "sessionStartedAtMillis" to 0L,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                item.toShared().reopenedAt().toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

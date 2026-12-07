@@ -13,6 +13,9 @@ import com.example.data.UiState
 import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
+import com.example.data.toShared
+import com.example.shared.NlpProjectHeuristics
+import com.example.shared.ProjectStatsCalculator
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -64,34 +67,30 @@ class TaskPulseViewModel(
         repository.observeProjects(currentUserId),
         repository.observeWorkItems(currentUserId)
     ) { projects, items ->
+        // Stat rollups come from :shared so the phone and watch dashboards agree.
+        val sharedStats = ProjectStatsCalculator.compute(
+            projects = projects.map { it.toShared() },
+            workItems = items.map { it.toShared() }
+        )
+        val statsById = sharedStats.associateBy { it.project.id }
         val stats = projects.map { project ->
-            val projectItems = items.filter { it.projectId == project.id }
-            val doneCount = projectItems.count { it.statusEnum == WorkStatus.DONE }
-            val totalCount = projectItems.size
-            val totalProjected = projectItems.sumOf { it.totalWorkMinutes }
-            val totalElapsed = projectItems.sumOf { it.elapsedSeconds }
-            val completionFraction = if (totalCount == 0) {
-                0f
-            } else {
-                projectItems.sumOf {
-                    if (it.statusEnum == WorkStatus.DONE) 100L else it.progressPercent.coerceIn(0L, 100L)
-                }.toFloat() / (totalCount * 100f)
-            }
+            val shared = statsById.getValue(project.id)
             ProjectWithStats(
                 project = project,
-                items = projectItems,
-                doneCount = doneCount,
-                totalCount = totalCount,
-                totalProjectedMinutes = totalProjected,
-                totalElapsedSeconds = totalElapsed,
-                completionFraction = completionFraction.coerceIn(0f, 1f)
+                items = items.filter { it.projectId == project.id },
+                doneCount = shared.doneCount,
+                totalCount = shared.totalCount,
+                totalProjectedMinutes = shared.totalProjectedMinutes,
+                // Elapsed seconds is a phone-only concern (not part of the shared rollup).
+                totalElapsedSeconds = items.filter { it.projectId == project.id }.sumOf { it.elapsedSeconds },
+                completionFraction = shared.completionFraction
             )
         }
 
-        val active = items.firstOrNull { it.statusEnum == WorkStatus.IN_PROGRESS }
-        val paused = if (active == null) {
-            items.firstOrNull { it.statusEnum == WorkStatus.PAUSED }
-        } else null
+        val focus = ProjectStatsCalculator.selectFocus(items.map { it.toShared() })
+        // Map the shared selection back onto the phone model instances.
+        val active = focus.activeRunningItem?.let { selected -> items.firstOrNull { it.id == selected.id } }
+        val paused = focus.pausedItem?.let { selected -> items.firstOrNull { it.id == selected.id } }
 
         UiState.Success(
             DashboardData(
@@ -317,15 +316,7 @@ class TaskPulseViewModel(
         }
     }
 
-    private fun isAcademicKeywordMatch(text: String): Boolean {
-        val lower = text.lowercase()
-        val keywords = listOf(
-            "class", "course", "math", "calc", "bio", "chem", "phys", "cs",
-            "hist", "eng", "lecture", "exam", "midterm", "final", "homework",
-            "hw", "study", "lab", "semester", "quiz", "essay"
-        )
-        return keywords.any { lower.contains(it) }
-    }
+    private fun isAcademicKeywordMatch(text: String): Boolean = NlpProjectHeuristics.isAcademicKeywordMatch(text)
 
     fun startSession(targetItem: WorkItem, currentlyRunning: WorkItem?) {
         viewModelScope.launch {

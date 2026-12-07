@@ -49,6 +49,11 @@ import com.example.ui.theme.OnMintContainer
 import com.example.ui.theme.OnSkyContainer
 import com.example.ui.theme.SkyAccent
 import com.example.ui.theme.SkyContainer
+import com.example.shared.SharedPomodoroEngine
+import com.example.shared.SharedPomodoroSlot
+import com.example.shared.SharedPomodoroSnapshot
+import com.example.shared.SharedProject
+import com.example.shared.SharedWorkItem
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -275,132 +280,57 @@ data class WorkItem(
     val statusEnum: WorkStatus get() = WorkStatus.safeValueOf(status)
     val phaseEnum: PomodoroPhase get() = PomodoroPhase.safeValueOf(pomodoroPhase)
 
-    val effectiveWorkPeriods: Long
-        get() = if (pomodoroWorkPeriods > 0L) pomodoroWorkPeriods.coerceIn(1L, 12L) else 1L
+    // All Pomodoro math lives in :shared (`SharedPomodoroEngine`) so the phone, the watch,
+    // the Live Updates notification, and the Glance widgets cannot silently diverge.
+    // `PomodoroEngineParityTest` locks this delegation against the shared implementation.
+    val effectiveWorkPeriods: Long get() = sharedProjection.effectiveWorkPeriods
+    val effectiveWorkMinutes: Long get() = sharedProjection.effectiveWorkMinutes
+    val effectiveBreakCount: Long get() = sharedProjection.effectiveBreakCount
+    val effectiveBreakMinutes: Long get() = sharedProjection.effectiveBreakMinutes
+    val totalWorkMinutes: Long get() = sharedProjection.totalWorkMinutes
+    val totalBreakMinutes: Long get() = sharedProjection.totalBreakMinutes
+    val totalPomodoroMinutes: Long get() = sharedProjection.totalPomodoroMinutes
+    val projectedSeconds: Long get() = sharedProjection.projectedSeconds
 
-    val effectiveWorkMinutes: Long
-        get() = if (pomodoroWorkMinutes > 0L) {
-            pomodoroWorkMinutes.coerceIn(1L, 120L)
-        } else {
-            projectedDurationMinutes.coerceIn(1L, 120L)
-        }
-
-    val effectiveBreakCount: Long
-        get() = if (pomodoroBreakCount >= 0L) {
-            pomodoroBreakCount.coerceIn(0L, effectiveWorkPeriods)
-        } else {
-            (effectiveWorkPeriods - 1L).coerceAtLeast(0L)
-        }
-
-    val effectiveBreakMinutes: Long
-        get() = if (pomodoroBreakMinutes > 0L) pomodoroBreakMinutes.coerceIn(1L, 60L) else 5L
-
-    val totalWorkMinutes: Long
-        get() = (effectiveWorkPeriods * effectiveWorkMinutes).coerceIn(1L, 1440L)
-
-    val totalBreakMinutes: Long
-        get() = effectiveBreakCount * effectiveBreakMinutes
-
-    val totalPomodoroMinutes: Long
-        get() = totalWorkMinutes + totalBreakMinutes
-
-    val projectedSeconds: Long
-        get() = totalWorkMinutes * 60L
-
-    fun buildPomodoroTimeline(): List<PomodoroSlot> {
-        val workCount = effectiveWorkPeriods.toInt()
-        val breakCount = effectiveBreakCount.toInt()
-        val result = ArrayList<PomodoroSlot>(workCount + breakCount)
-        for (w in 1..workCount) {
-            result += PomodoroSlot(
-                isBreak = false,
-                index = w,
-                durationMinutes = effectiveWorkMinutes,
-                state = PomodoroSlotState.UPCOMING
-            )
-            if (w <= breakCount) {
-                result += PomodoroSlot(
-                    isBreak = true,
-                    index = w,
-                    durationMinutes = effectiveBreakMinutes,
-                    state = PomodoroSlotState.UPCOMING
-                )
-            }
-        }
-        return result
-    }
-
-    fun computePomodoroSnapshot(nowMillis: Long): PomodoroSnapshot {
-        val rawSlots = buildPomodoroTimeline()
-        val isDone = statusEnum == WorkStatus.DONE
-        val isRunning = statusEnum == WorkStatus.IN_PROGRESS && sessionStartedAtMillis > 0L
-
-        val desiredIsBreak = phaseEnum == PomodoroPhase.BREAK && effectiveBreakCount > 0L
-        val targetIndex = currentPeriodIndex.toInt().coerceAtLeast(1)
-        var activeIdx = rawSlots.indexOfFirst { it.isBreak == desiredIsBreak && it.index == targetIndex }
-        if (activeIdx < 0) {
-            activeIdx = rawSlots.indexOfFirst { it.isBreak == desiredIsBreak }
-        }
-        if (activeIdx < 0) {
-            activeIdx = 0
-        }
-
-        val activeSlot = rawSlots[activeIdx]
-        val activePhase = if (activeSlot.isBreak) PomodoroPhase.BREAK else PomodoroPhase.WORK
-        val phaseDurSec = (activeSlot.durationMinutes.coerceAtLeast(1L)) * 60L
-
-        val deltaSec = if (isRunning) ((nowMillis - sessionStartedAtMillis) / 1000L).coerceAtLeast(0L) else 0L
-        val curPhaseElapsed = (phaseElapsedSeconds.coerceAtLeast(0L) + deltaSec).coerceAtMost(86400L)
-        val curPhaseRemaining = (phaseDurSec - curPhaseElapsed).coerceAtLeast(0L)
-        val overtime = (curPhaseElapsed - phaseDurSec).coerceAtLeast(0L)
-        val curPhaseFraction = if (isDone) 1f else (curPhaseElapsed.toFloat() / phaseDurSec.toFloat()).coerceIn(0f, 1f)
-
-        val statefulSlots = rawSlots.mapIndexed { idx, slot ->
-            val st = when {
-                isDone -> PomodoroSlotState.COMPLETED
-                idx < activeIdx -> PomodoroSlotState.COMPLETED
-                idx == activeIdx -> PomodoroSlotState.ACTIVE
-                else -> PomodoroSlotState.UPCOMING
-            }
-            slot.copy(state = st)
-        }
-
-        val totalTimelineSec = (rawSlots.sumOf { it.durationMinutes }.coerceAtLeast(1L)) * 60L
-        val priorCompletedSec = rawSlots.take(activeIdx).sumOf { it.durationMinutes * 60L }
-        val completedWithinActive = curPhaseElapsed.coerceAtMost(phaseDurSec)
-        val timelineFraction = if (isDone) {
-            1f
-        } else {
-            ((priorCompletedSec + completedWithinActive).toFloat() / totalTimelineSec.toFloat()).coerceIn(0f, 1f)
-        }
-
-        return PomodoroSnapshot(
-            currentPhase = activePhase,
-            currentPeriodIndex = activeSlot.index.toLong(),
-            totalWorkPeriods = effectiveWorkPeriods,
-            totalBreakCount = effectiveBreakCount,
-            phaseDurationSeconds = phaseDurSec,
-            phaseElapsedSeconds = curPhaseElapsed,
-            phaseRemainingSeconds = curPhaseRemaining,
-            overtimeSeconds = overtime,
-            phaseFraction = curPhaseFraction,
-            overallFraction = timelineFraction,
-            slots = statefulSlots,
-            activeSlotIndex = activeIdx,
-            nextSlot = rawSlots.getOrNull(activeIdx + 1)
+    /** Config-only projection; deliberately excludes timestamps so it is cheap to build. */
+    private val sharedProjection: SharedWorkItem
+        get() = SharedWorkItem(
+            id = id,
+            projectId = projectId,
+            status = status,
+            projectedDurationMinutes = projectedDurationMinutes,
+            pomodoroWorkMinutes = pomodoroWorkMinutes,
+            pomodoroBreakMinutes = pomodoroBreakMinutes,
+            pomodoroWorkPeriods = pomodoroWorkPeriods,
+            pomodoroBreakCount = pomodoroBreakCount
         )
-    }
+
+    /** Projection carrying the live-session cursor fields needed to compute a snapshot. */
+    private fun sharedLiveProjection(): SharedWorkItem = sharedProjection.copy(
+        pomodoroPhase = pomodoroPhase,
+        currentPeriodIndex = currentPeriodIndex,
+        phaseElapsedSeconds = phaseElapsedSeconds,
+        sessionStartedAtMillis = sessionStartedAtMillis,
+        elapsedSeconds = elapsedSeconds,
+        progressPercent = progressPercent
+    )
+
+    fun buildPomodoroTimeline(): List<PomodoroSlot> =
+        SharedPomodoroEngine.buildTimeline(
+            effectiveWorkPeriods = effectiveWorkPeriods,
+            effectiveWorkMinutes = effectiveWorkMinutes,
+            effectiveBreakCount = effectiveBreakCount,
+            effectiveBreakMinutes = effectiveBreakMinutes
+        ).map { it.toAppSlot(PomodoroSlotState.UPCOMING) }
+
+    fun computePomodoroSnapshot(nowMillis: Long): PomodoroSnapshot =
+        sharedLiveProjection().computePomodoroSnapshot(nowMillis).toAppSnapshot()
 
     fun livePhaseElapsedSeconds(nowMillis: Long): Long =
         computePomodoroSnapshot(nowMillis).phaseElapsedSeconds
 
-    fun liveElapsedSeconds(nowMillis: Long): Long {
-        if (statusEnum == WorkStatus.IN_PROGRESS && sessionStartedAtMillis > 0L && phaseEnum == PomodoroPhase.WORK) {
-            val delta = ((nowMillis - sessionStartedAtMillis) / 1000L).coerceAtLeast(0L)
-            return (elapsedSeconds + delta).coerceAtMost(8640000L)
-        }
-        return elapsedSeconds.coerceAtLeast(0L)
-    }
+    fun liveElapsedSeconds(nowMillis: Long): Long =
+        sharedLiveProjection().liveElapsedSeconds(nowMillis)
 
     fun remainingSessionSeconds(nowMillis: Long): Long =
         computePomodoroSnapshot(nowMillis).phaseRemainingSeconds
@@ -408,13 +338,39 @@ data class WorkItem(
     fun overtimeSeconds(nowMillis: Long): Long =
         computePomodoroSnapshot(nowMillis).overtimeSeconds
 
-    fun liveProgressFraction(nowMillis: Long): Float {
-        if (statusEnum == WorkStatus.DONE) return 1f
-        val snap = computePomodoroSnapshot(nowMillis)
-        val manualRatio = (progressPercent.coerceIn(0L, 100L) / 100f)
-        return maxOf(snap.overallFraction, manualRatio).coerceIn(0f, 1f)
-    }
+    fun liveProgressFraction(nowMillis: Long): Float =
+        sharedLiveProjection().liveProgressFraction(nowMillis)
 }
+
+private fun SharedPomodoroSlot.toAppSlot(state: PomodoroSlotState): PomodoroSlot = PomodoroSlot(
+    isBreak = isBreak,
+    index = index,
+    durationMinutes = durationMinutes,
+    state = state
+)
+
+private fun SharedPomodoroSnapshot.toAppSnapshot(): PomodoroSnapshot = PomodoroSnapshot(
+    currentPhase = PomodoroPhase.safeValueOf(currentPhase),
+    currentPeriodIndex = currentPeriodIndex,
+    totalWorkPeriods = totalWorkPeriods,
+    totalBreakCount = totalBreakCount,
+    phaseDurationSeconds = phaseDurationSeconds,
+    phaseElapsedSeconds = phaseElapsedSeconds,
+    phaseRemainingSeconds = phaseRemainingSeconds,
+    overtimeSeconds = overtimeSeconds,
+    phaseFraction = phaseFraction,
+    overallFraction = overallFraction,
+    slots = slots.map { slot ->
+        val state = when {
+            slot.isCompleted -> PomodoroSlotState.COMPLETED
+            slot.isActive -> PomodoroSlotState.ACTIVE
+            else -> PomodoroSlotState.UPCOMING
+        }
+        slot.toAppSlot(state)
+    },
+    activeSlotIndex = activeSlotIndex,
+    nextSlot = nextSlot?.toAppSlot(PomodoroSlotState.UPCOMING)
+)
 
 data class ProjectWithStats(
     val project: Project,
@@ -426,7 +382,7 @@ data class ProjectWithStats(
     val completionFraction: Float
 )
 
-fun Project.toShared(): com.example.shared.SharedProject = com.example.shared.SharedProject(
+fun Project.toShared(): SharedProject = SharedProject(
     id = id,
     userId = userId,
     name = name,
@@ -439,7 +395,7 @@ fun Project.toShared(): com.example.shared.SharedProject = com.example.shared.Sh
     updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
 )
 
-fun WorkItem.toShared(): com.example.shared.SharedWorkItem = com.example.shared.SharedWorkItem(
+fun WorkItem.toShared(): SharedWorkItem = SharedWorkItem(
     id = id,
     userId = userId,
     projectId = projectId,

@@ -20,4 +20,8 @@ android {
 dependencies {
   implementation(libs.androidx.core.ktx)
   testImplementation(libs.junit)
+  // Real org.json implementation for JVM unit tests. Without this, the Android framework's
+  // `org.json` stub is on the test classpath and every JSONObject/JSONArray call throws
+  // "Method not mocked" — which is why WearSyncCodec had no round-trip coverage.
+  testImplementation(libs.json)
 }

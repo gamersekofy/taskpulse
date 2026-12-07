@@ -40,7 +40,12 @@
 
 ## Pomodoro Engine (`SharedPomodoroEngine`)
 
-Both `SharedWorkItem.computePomodoroSnapshot(nowMillis)` (`SharedModels.kt`) and `WorkItem.computePomodoroSnapshot(nowMillis)` (`Models.kt`) implement the same interleaved work/break model:
+There is exactly **one** Pomodoro implementation: `SharedPomodoroEngine` in `shared/.../SharedModels.kt`.
+`:app`'s `WorkItem.computePomodoroSnapshot` is a thin adapter that projects onto a `SharedWorkItem`,
+calls the shared engine, and maps the result back into the app-typed `PomodoroSnapshot`. `:wear` calls
+the shared engine directly. `PomodoroEngineParityTest` (in `:app`) asserts the two remain identical.
+
+`:shared`'s `SharedWorkItem.computePomodoroSnapshot(nowMillis)` and the app adapter implement the same interleaved work/break model:
 
 1. **Legacy v1 Normalization**: If `pomodoroWorkPeriods <= 0`, `effectiveWorkPeriods = 1`. If `pomodoroWorkMinutes <= 0`, `effectiveWorkMinutes` falls back to `projectedDurationMinutes.coerceIn(1L, 120L)`. If `pomodoroBreakCount < 0`, it defaults to `(effectiveWorkPeriods - 1).coerceAtLeast(0)`.
 2. **Timeline Construction (`buildTimeline`)**: Generates `1..workCount` `Work` slots; after each work period `w <= breakCount`, appends a `Break` slot (`Break w`). Note that if `breakCount == workCount`, a trailing cooldown break is included after the final work period.
@@ -63,6 +68,36 @@ Both `SharedWorkItem.computePomodoroSnapshot(nowMillis)` (`SharedModels.kt`) and
 
 ---
 
+## Dashboard Stats (`ProjectStatsCalculator`)
+
+`ProjectStatsCalculator.compute(projects, workItems)` in `shared/.../ProjectStatsCalculator.kt` is the
+single source of truth for per-project rollups (`SharedProjectStats`: `doneCount`, `totalCount`,
+`totalProjectedMinutes`, `completionFraction`) and for focus selection
+(`selectFocus` → `SharedFocusSelection`: the running item, falling back to a paused one only when
+nothing is running). Both `:app`'s `TaskPulseViewModel` and `:wear`'s `WatchSyncCoordinator`
+delegate here, so the phone and watch dashboards cannot disagree about progress percentages.
+
+`:app` additionally sums `totalElapsedSeconds` per project, which is a phone-only field absent from
+the shared rollup.
+
+## Session Transitions (`SharedWorkItem.SessionUpdate`)
+
+`SharedWorkItem` exposes pure transition helpers used by all three persistence paths
+(phone Firestore repository, watch Firestore repository, and the watch's optimistic local mirror):
+
+| Helper | Rule |
+| :--- | :--- |
+| `startedAt(now)` | `TODO` restarts at Work 1 (phase `WORK`, period `1`, elapsed `0`); `PAUSED` resumes its existing cursor |
+| `pausedAt(now)` | Freezes the live cursor; `progressPercent` uses `coerceIn(current, 99)` so pause never reports completion |
+| `advancedAt(now, nextSlot, keepRunning)` | Moves to `nextSlot`; a `null` slot means the timeline ended → delegates to `completedAt` |
+| `completedAt(now)` | `DONE`, `progressPercent = 100`, clears the session cursor |
+| `reopenedAt()` | Back to `TODO` / Work 1; progress restored from logged time, capped at `95` |
+
+Each returns a `SessionUpdate`, whose `toFirestoreFields()` emits exactly the keys
+`firestore.rules` permits on the live-transition update branch — **`updatedAt` is deliberately excluded**
+and added by each repository as `FieldValue.serverTimestamp()`. `SharedWorkItem.applySessionUpdate(...)`
+applies the same update to an in-memory copy for optimistic mirrors.
+
 ## Scheduling Validators (`SchedulingValidators`)
 
 Used inside `WorkItemEditorSheet` (`shared/.../SchedulingValidators.kt`) to surface non-blocking warnings:
@@ -76,7 +111,25 @@ Used inside `WorkItemEditorSheet` (`shared/.../SchedulingValidators.kt`) to surf
 
 `SharedTimeFormatting` (`shared/.../SharedTimeFormatting.kt`) formats:
 - **Day-only anchors**: `endOfDayForMillis` sets `23:59:59.000`, formatted via `formatScheduleWindow` as `"Today (Anytime)"`, `"Tomorrow (Anytime)"`, or `"EEE, MMM d"` instead of showing `11:59 PM`.
-- **Urgency Buckets (`SharedDeadlineUrgency`)**: `OVERDUE`, `CRITICAL` (`<= 24h` remaining), `SOON` (`<= 72h` remaining), `NORMAL`, `DONE`, `NONE`.
+### Urgency Buckets (`SharedDeadlineUrgency`)
+
+The buckets are defined by `SharedTimeFormatting.formatDeadlineCountdown` and are purely cosmetic —
+they drive badge/chip colors on the phone, the watch, and the Deadline Radar widget.
+
+| Remaining before `deadlineMillis` | Urgency |
+| :--- | :--- |
+| Already past | `OVERDUE` |
+| `< 1h` | `CRITICAL` |
+| `1h – 24h` | `SOON` |
+| `1d – 2d` (label switches to an absolute date) | `UPCOMING` |
+| `> 2d` | `COMFORTABLE` |
+| Item is `DONE` | `DONE` |
+| No deadline set | `NONE` |
+
+> `SharedDeadlineUrgency` contains exactly these seven values. An earlier `:app`-local duplicate
+> named `DeadlineUrgency` has been removed; all consumers now reference the shared enum directly.
+> The code is the source of truth for these thresholds — the docs previously described a different
+> (aspirational) set of buckets that the implementation never matched.
 - **Live Chips (`formatLiveChipText`)**: Produces compact strings (`<= 7` chars, e.g., `"24m"`, `"45s"`, `"+2m"`, `"Paused"`, `"Brk 5m"`) for Android 16 status-bar chips and lock-screen tiny widgets.
 
 `:app`'s `TimeFormatting` (`app/.../ui/TimeFormatting.kt`) delegates cleanly to `SharedTimeFormatting` while wrapping `DateFormat.is24HourFormat(context)`.

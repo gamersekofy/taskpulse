@@ -2,9 +2,11 @@ package com.example.wear.data
 
 import android.content.Context
 import android.util.Log
+import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
 import com.example.shared.SharedWorkItem
+import com.example.shared.applySessionUpdate
 import com.example.shared.WearCommand
 import com.example.shared.WearCommandType
 import com.example.shared.WearSyncCodec
@@ -221,30 +223,22 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     private fun buildDashboardFromSnapshot(snap: WearSyncSnapshot): WatchDashboardData {
         val projects = snap.projects.filter { !it.archived }
         val items = snap.workItems
-        val stats = projects.map { proj ->
-            val projItems = items.filter { it.projectId == proj.id }
-            val doneCount = projItems.count { it.status == WatchWorkStatus.DONE.name }
-            val totalCount = projItems.size
-            val totalProjected = projItems.sumOf { it.totalWorkMinutes }
-            val completionFraction = if (totalCount == 0) {
-                0f
-            } else {
-                projItems.sumOf {
-                    if (it.status == WatchWorkStatus.DONE.name) 100L else it.progressPercent.coerceIn(0L, 100L)
-                }.toFloat() / (totalCount * 100f)
-            }
+        // Stat rollups come from :shared so the phone and watch dashboards agree.
+        val sharedStats = ProjectStatsCalculator.compute(projects = projects, workItems = items)
+        val stats = sharedStats.map { shared ->
             WatchProjectStats(
-                project = proj,
-                items = projItems,
-                doneCount = doneCount,
-                totalCount = totalCount,
-                totalProjectedMinutes = totalProjected,
-                completionFraction = completionFraction.coerceIn(0f, 1f)
+                project = shared.project,
+                items = shared.items,
+                doneCount = shared.doneCount,
+                totalCount = shared.totalCount,
+                totalProjectedMinutes = shared.totalProjectedMinutes,
+                completionFraction = shared.completionFraction
             )
         }
 
-        val running = items.firstOrNull { it.status == WatchWorkStatus.IN_PROGRESS.name }
-        val paused = if (running == null) items.firstOrNull { it.status == WatchWorkStatus.PAUSED.name } else null
+        val focus = ProjectStatsCalculator.selectFocus(items)
+        val running = focus.activeRunningItem
+        val paused = focus.pausedItem
         val queueCount = localStore.readPendingCommands().size
         val phoneConnected = phoneNodeIds.isNotEmpty()
         val directSignedIn = auth.currentUser != null
@@ -661,28 +655,10 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             snap.copy(
                 workItems = snap.workItems.map { item ->
                     when {
-                        item.id == itemId -> {
-                            val fresh = item.status == WatchWorkStatus.TODO.name
-                            item.copy(
-                                status = WatchWorkStatus.IN_PROGRESS.name,
-                                pomodoroPhase = if (fresh) "WORK" else item.pomodoroPhase,
-                                currentPeriodIndex = if (fresh) 1L else item.currentPeriodIndex,
-                                phaseElapsedSeconds = if (fresh) 0L else item.phaseElapsedSeconds,
-                                sessionStartedAtMillis = now
-                            )
-                        }
-                        item.status == WatchWorkStatus.IN_PROGRESS.name -> {
-                            val itemSnap = item.computePomodoroSnapshot(now)
-                            item.copy(
-                                status = WatchWorkStatus.PAUSED.name,
-                                elapsedSeconds = item.liveElapsedSeconds(now),
-                                phaseElapsedSeconds = itemSnap.phaseElapsedSeconds,
-                                pomodoroPhase = itemSnap.currentPhase,
-                                currentPeriodIndex = itemSnap.currentPeriodIndex,
-                                sessionStartedAtMillis = 0L,
-                                progressPercent = (itemSnap.overallFraction * 100f).toLong().coerceIn(item.progressPercent, 99L)
-                            )
-                        }
+                        // Shared transition rule — identical to both Firestore repositories.
+                        item.id == itemId -> item.applySessionUpdate(item.startedAt(now))
+                        item.status == WatchWorkStatus.IN_PROGRESS.name ->
+                            item.applySessionUpdate(item.pausedAt(now))
                         else -> item
                     }
                 }
@@ -694,18 +670,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         updateLocalSnapshot { snap ->
             snap.copy(
                 workItems = snap.workItems.map { item ->
-                    if (item.id == itemId) {
-                        val s = item.computePomodoroSnapshot(now)
-                        item.copy(
-                            status = WatchWorkStatus.PAUSED.name,
-                            elapsedSeconds = item.liveElapsedSeconds(now),
-                            phaseElapsedSeconds = s.phaseElapsedSeconds,
-                            pomodoroPhase = s.currentPhase,
-                            currentPeriodIndex = s.currentPeriodIndex,
-                            sessionStartedAtMillis = 0L,
-                            progressPercent = (s.overallFraction * 100f).toLong().coerceIn(item.progressPercent, 99L)
-                        )
-                    } else item
+                    if (item.id == itemId) item.applySessionUpdate(item.pausedAt(now)) else item
                 }
             )
         }
@@ -717,29 +682,10 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             snap.copy(
                 workItems = snap.workItems.map { item ->
                     if (item.id == itemId) {
-                        val pSnap = item.computePomodoroSnapshot(now)
-                        val nextSlot = pSnap.nextSlot
+                        val nextSlot = item.computePomodoroSnapshot(now).nextSlot
                         nextResult = nextSlot
-                        if (nextSlot == null) {
-                            item.copy(
-                                status = WatchWorkStatus.DONE.name,
-                                progressPercent = 100L,
-                                elapsedSeconds = item.liveElapsedSeconds(now),
-                                phaseElapsedSeconds = 0L,
-                                sessionStartedAtMillis = 0L
-                            )
-                        } else {
-                            val keepRunning = item.status == WatchWorkStatus.IN_PROGRESS.name
-                            item.copy(
-                                status = if (keepRunning) WatchWorkStatus.IN_PROGRESS.name else WatchWorkStatus.PAUSED.name,
-                                elapsedSeconds = item.liveElapsedSeconds(now),
-                                progressPercent = ((pSnap.activeSlotIndex + 1).toFloat() / pSnap.slots.size * 100f).toLong().coerceIn(item.progressPercent, 99L),
-                                pomodoroPhase = if (nextSlot.isBreak) "BREAK" else "WORK",
-                                currentPeriodIndex = nextSlot.index.toLong(),
-                                phaseElapsedSeconds = 0L,
-                                sessionStartedAtMillis = if (keepRunning) now else 0L
-                            )
-                        }
+                        val keepRunning = item.status == WatchWorkStatus.IN_PROGRESS.name
+                        item.applySessionUpdate(item.advancedAt(now, nextSlot, keepRunning))
                     } else item
                 }
             )
@@ -752,13 +698,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             snap.copy(
                 workItems = snap.workItems.map { item ->
                     if (item.id == itemId) {
-                        item.copy(
-                            status = WatchWorkStatus.DONE.name,
-                            progressPercent = 100L,
-                            elapsedSeconds = item.liveElapsedSeconds(now),
-                            phaseElapsedSeconds = 0L,
-                            sessionStartedAtMillis = 0L
-                        )
+                        item.applySessionUpdate(item.completedAt(now))
                     } else item
                 }
             )

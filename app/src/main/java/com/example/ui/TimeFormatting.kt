@@ -2,7 +2,7 @@ package com.example.ui
 
 import android.content.Context
 import android.text.format.DateFormat
-import com.example.shared.SharedDeadlineUrgency
+import com.example.shared.SharedDeadlineDisplay
 import com.example.shared.SharedTimeFormatting
 
 object TimeFormatting {
@@ -35,18 +35,12 @@ object TimeFormatting {
         nowMillis: Long,
         isDone: Boolean,
         is24Hour: Boolean = false
-    ): DeadlineDisplay {
-        val shared = SharedTimeFormatting.formatDeadlineCountdown(
-            deadlineMillis = deadlineMillis,
-            nowMillis = nowMillis,
-            isDone = isDone,
-            is24Hour = is24Hour
-        )
-        return DeadlineDisplay(
-            label = shared.label,
-            urgency = DeadlineUrgency.valueOf(shared.urgency.name)
-        )
-    }
+    ): SharedDeadlineDisplay = SharedTimeFormatting.formatDeadlineCountdown(
+        deadlineMillis = deadlineMillis,
+        nowMillis = nowMillis,
+        isDone = isDone,
+        is24Hour = is24Hour
+    )
 
     fun formatScheduleWindow(
         startMillis: Long,
@@ -86,18 +80,3 @@ object TimeFormatting {
     fun endOfDayForMillis(dayMillis: Long): Long =
         SharedTimeFormatting.endOfDayForMillis(dayMillis)
 }
-
-enum class DeadlineUrgency {
-    NONE,
-    DONE,
-    COMFORTABLE,
-    UPCOMING,
-    SOON,
-    CRITICAL,
-    OVERDUE
-}
-
-data class DeadlineDisplay(
-    val label: String,
-    val urgency: DeadlineUrgency
-)
