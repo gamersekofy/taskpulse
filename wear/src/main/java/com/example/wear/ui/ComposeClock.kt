@@ -3,38 +3,56 @@ package com.example.wear.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
 
 /**
- * A ticking "now" that is read only where the current time is genuinely needed.
- *
- * The Wear UI previously threaded a `nowMillis: Long` parameter from `WatchAppRoot` down
- * through every page and every card. Because a raw `Long` is a changed parameter, a 1 Hz
- * timer invalidated the entire composable tree once per second — each tick recomposing the
- * whole pager, every list, and every card (each of which also rebuilt a Pomodoro snapshot).
- *
- * These helpers invert that: callers pass stable values (the item, its config) and only the
- * smallest possible leaf reads the ticking clock. Everything above the read site is skipped.
+ * Shared wall-clock tickers & UI locals read only by leaf composables that genuinely need them.
  */
 val LocalComposeClock = compositionLocalOf<State<Long>?> { null }
+val LocalIs24HourFormat = compositionLocalOf<Boolean?> { null }
+
+private object SharedTickerRegistry {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val lock = Any()
+    private val flows = HashMap<Long, StateFlow<Long>>()
+
+    fun flowFor(periodMillis: Long): StateFlow<Long> {
+        val safePeriod = periodMillis.coerceAtLeast(100L)
+        synchronized(lock) {
+            return flows.getOrPut(safePeriod) {
+                flow {
+                    emit(System.currentTimeMillis())
+                    while (true) {
+                        delay(safePeriod)
+                        emit(System.currentTimeMillis())
+                    }
+                }.stateIn(
+                    scope = appScope,
+                    started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0L),
+                    initialValue = System.currentTimeMillis()
+                )
+            }
+        }
+    }
+}
 
 /**
- * Emits the current wall-clock time roughly once per [periodMillis].
- *
- * Kept internal to leaf composables (countdown text, deadline chips). Prefer [rememberNow]
- * over reading [System.currentTimeMillis] directly so the ticking is lifecycle-scoped and
- * pauses when the composition leaves the tree.
+ * Collects a shared wall-clock ticker roughly once per [periodMillis], lifecycle-scoped to
+ * `STARTED` so ticking pauses automatically when backgrounded or off-screen.
  */
 @Composable
 fun rememberNow(periodMillis: Long = 1_000L): State<Long> {
-    // In ambient mode the host supplies minute-granularity updates instead of a 1 Hz tick.
     val ambientClock = LocalComposeClock.current
     if (ambientClock != null) return ambientClock
-    return produceState(initialValue = System.currentTimeMillis(), periodMillis) {
-        while (true) {
-            kotlinx.coroutines.delay(periodMillis)
-            value = System.currentTimeMillis()
-        }
-    }
+    val tickerFlow = remember(periodMillis) { SharedTickerRegistry.flowFor(periodMillis) }
+    return tickerFlow.collectAsStateWithLifecycle()
 }

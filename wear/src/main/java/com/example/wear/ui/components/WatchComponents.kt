@@ -6,24 +6,23 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import com.example.wear.ui.LocalIs24HourFormat
+import com.example.wear.ui.icons.WatchSyncAndEditorIcons
+import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -31,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import android.text.format.DateFormat
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Card
@@ -68,6 +70,13 @@ import com.example.wear.ui.theme.WatchUrgentSoonColor
 import com.example.wear.ui.rememberNow
 
 private const val REMOTE_INPUT_KEY = "wear_text_input"
+
+@Composable
+fun TransformingLazyColumnItemScope.rememberSurfaceTransformation(
+    transformationSpec: TransformationSpec
+): SurfaceTransformation = remember(this, transformationSpec) {
+    SurfaceTransformation(transformationSpec)
+}
 
 @Composable
 fun rememberWatchTextInputLauncher(
@@ -144,17 +153,13 @@ fun WatchDeadlineChip(
     isDone: Boolean
 ) {
     if (deadlineMillis <= 0L && !isDone) return
-    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val is24Hour = LocalIs24HourFormat.current ?: DateFormat.is24HourFormat(LocalContext.current)
 
-    // Chip colors depend on the urgency bucket, which only changes at minute granularity at
-    // worst; the ticking countdown label is the only thing that truly needs frequent updates.
-    val now by rememberNow(
-        periodMillis = remember(deadlineMillis) {
-            if (deadlineMillis <= 0L) return@remember 60_000L
-            val remaining = deadlineMillis - System.currentTimeMillis()
-            if (remaining < 24L * 60L * 60L * 1000L) 30_000L else 60_000L
-        }
-    )
+    val periodMillis = remember(deadlineMillis) {
+        if (deadlineMillis <= 0L) 60_000L
+        else if (deadlineMillis - System.currentTimeMillis() < 86_400_000L) 30_000L else 60_000L
+    }
+    val now by rememberNow(periodMillis = periodMillis)
     val info = SharedTimeFormatting.formatDeadlineCountdown(deadlineMillis, now, isDone, is24Hour = is24Hour)
     val (bg, fg) = deadlineChipColors(info.urgency)
 
@@ -170,6 +175,33 @@ fun WatchDeadlineChip(
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun WatchLinearProgressBar(
+    fraction: Float,
+    fillColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val clamped = fraction.coerceIn(0.03f, 1f)
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(4.dp)
+    ) {
+        val radius = CornerRadius(size.height / 2f, size.height / 2f)
+        drawRoundRect(
+            color = trackColor,
+            size = size,
+            cornerRadius = radius
+        )
+        drawRoundRect(
+            color = fillColor,
+            size = Size(width = size.width * clamped, height = size.height),
+            cornerRadius = radius
         )
     }
 }
@@ -231,21 +263,14 @@ fun WatchWorkItemCard(
     val icon = WatchProjectIcon.safeValueOf(project?.iconKey ?: "ROCKET")
     val status = item.statusEnum()
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
+    val isPaused = status == WatchWorkStatus.PAUSED
     val isDone = status == WatchWorkStatus.DONE
-    // Only a live item's countdown/progress moves. Static cards use the stored values so this
-    // composable produces identical parameters (and is skipped) between ticks.
-    val isLive = isRunning || status == WatchWorkStatus.PAUSED
-    val now by rememberNow(periodMillis = if (isLive && isRunning) 1_000L else 60_000L)
-    val pSnap = if (isLive) item.snapshot(now) else null
-    val progress = if (isLive) item.liveProgressFraction(now) else (item.progressPercent.coerceIn(0L, 100L) / 100f)
 
     Card(
         onClick = onInspect,
         transformation = transformation,
         colors = CardDefaults.cardColors(
-            // Opaque container: a translucent accent fill let the parent tint bleed through the
-            // antialiased rounded corners while the card is scaled by the list transformation,
-            // which read as a jagged colour fringe. Blend toward the surface instead.
+            // Opaque container avoids jagged alpha-blended edges under scaling transformations.
             containerColor = if (isRunning) {
                 lerp(MaterialTheme.colorScheme.surfaceContainer, accent.badgeBg, 0.42f)
             } else {
@@ -306,7 +331,7 @@ fun WatchWorkItemCard(
                         modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
-                            imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            imageVector = if (isRunning) WatchTimerAndNotificationIcons.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isRunning) "Pause" else "Start focus",
                             modifier = Modifier.size(18.dp)
                         )
@@ -319,41 +344,88 @@ fun WatchWorkItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val periodText = if (isLive && pSnap != null) {
-                    val phaseTag = if (pSnap.currentPhase == "BREAK") "Break" else "Work ${pSnap.currentPeriodIndex}/${pSnap.totalWorkPeriods}"
-                    "$phaseTag • ${SharedTimeFormatting.formatDurationClock(pSnap.phaseRemainingSeconds)}"
-                } else {
-                    "${item.effectiveWorkPeriods}×${item.effectiveWorkMinutes}m"
+                when {
+                    isRunning -> LiveWorkItemPeriodLabel(
+                        item = item,
+                        textColor = accent.accent
+                    )
+                    isPaused -> {
+                        val snap = remember(item) { item.snapshot(0L) }
+                        val phaseTag = if (snap.currentPhase == "BREAK") "Break" else "Work ${snap.currentPeriodIndex}/${snap.totalWorkPeriods}"
+                        Text(
+                            text = "$phaseTag • ${SharedTimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    else -> Text(
+                        text = "${item.effectiveWorkPeriods}×${item.effectiveWorkMinutes}m",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
-                Text(
-                    text = periodText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (isRunning) accent.accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
 
                 if (item.deadlineMillis > 0L || isDone) {
                     WatchDeadlineChip(item.deadlineMillis, isDone)
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0.03f, 1f))
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(if (isDone) WatchBreakMintColor else accent.accent)
+            val fillColor = if (isDone) WatchBreakMintColor else accent.accent
+            val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            if (isRunning) {
+                LiveWorkItemProgressBar(
+                    item = item,
+                    fillColor = fillColor,
+                    trackColor = trackColor
+                )
+            } else {
+                val staticFraction = remember(item, isDone, isPaused) {
+                    when {
+                        isDone -> 1f
+                        isPaused -> item.liveProgressFraction(0L)
+                        else -> (item.progressPercent.coerceIn(0L, 100L) / 100f)
+                    }
+                }
+                WatchLinearProgressBar(
+                    fraction = staticFraction,
+                    fillColor = fillColor,
+                    trackColor = trackColor
                 )
             }
         }
     }
+}
+
+@Composable
+private fun LiveWorkItemPeriodLabel(
+    item: SharedWorkItem,
+    textColor: Color
+) {
+    val now by rememberNow(periodMillis = 1_000L)
+    val snap = item.snapshot(now)
+    val phaseTag = if (snap.currentPhase == "BREAK") "Break" else "Work ${snap.currentPeriodIndex}/${snap.totalWorkPeriods}"
+    Text(
+        text = "$phaseTag • ${SharedTimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)}",
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = textColor,
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun LiveWorkItemProgressBar(
+    item: SharedWorkItem,
+    fillColor: Color,
+    trackColor: Color
+) {
+    val now by rememberNow(periodMillis = 1_000L)
+    WatchLinearProgressBar(
+        fraction = item.liveProgressFraction(now),
+        fillColor = fillColor,
+        trackColor = trackColor
+    )
 }
 
 @Composable
@@ -370,7 +442,7 @@ fun WatchDeleteConfirmDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                imageVector = Icons.Rounded.DeleteForever,
+                imageVector = WatchSyncAndEditorIcons.DeleteForever,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(28.dp)

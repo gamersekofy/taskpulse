@@ -11,18 +11,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.wear.compose.foundation.pager.PagerState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Defers building a pager page until it is the current page or immediately adjacent.
+ * Defers building an off-screen pager page so Frame 1 only composes and lays out the visible
+ * page (`pagerState.currentPage == page`).
  *
- * `HorizontalPager` composes neighbouring pages, so every page's `TransformingLazyColumn` was
- * built during cold start.
- *
- * Implementation note: `PagerState.currentPage` is a snapshot-backed value that changes
- * continuously while the pager is dragged. Reading it directly in composition would recompose
- * every LazyPagerPage on every scroll frame, so it is observed with `snapshotFlow` and only
- * persisted once — after which the page is permanently composed and never re-evaluated.
+ * Neighboring pages pre-warm immediately when the user begins dragging toward them, or after a
+ * brief idle settle delay once the initial screen has finished cold-start rendering.
  */
 @Composable
 fun LazyPagerPage(
@@ -30,16 +29,27 @@ fun LazyPagerPage(
     pagerState: PagerState,
     content: @Composable () -> Unit
 ) {
-    // Latch: once a page comes within one page of the viewport it stays composed, so paging
-    // back and forth never rebuilds it.
     var hasBeenReachable by remember(page) {
-        mutableStateOf(abs(pagerState.currentPage - page) <= 1)
+        mutableStateOf(pagerState.currentPage == page)
     }
 
-    LaunchedEffect(pagerState, page) {
+    LaunchedEffect(pagerState, page, hasBeenReachable) {
         if (hasBeenReachable) return@LaunchedEffect
-        snapshotFlow { abs(pagerState.currentPage - page) <= 1 }
-            .collect { nearby -> if (nearby) hasBeenReachable = true }
+        val prewarmJob = if (abs(pagerState.currentPage - page) <= 1) {
+            launch {
+                delay(600L)
+                hasBeenReachable = true
+            }
+        } else {
+            null
+        }
+        snapshotFlow {
+            pagerState.currentPage == page ||
+                (abs(pagerState.currentPage - page) <= 1 &&
+                    (pagerState.isScrollInProgress || pagerState.currentPageOffsetFraction != 0f))
+        }.first { it }
+        prewarmJob?.cancel()
+        hasBeenReachable = true
     }
 
     if (hasBeenReachable) {

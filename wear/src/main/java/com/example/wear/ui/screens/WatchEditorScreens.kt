@@ -20,12 +20,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Notes
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Timer
+import com.example.wear.ui.icons.WatchSyncAndEditorIcons
+import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,7 +57,6 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Stepper
 import androidx.wear.compose.material3.StepperDefaults
 import androidx.wear.compose.material3.StepperLevelIndicator
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -74,6 +70,7 @@ import com.example.wear.ui.components.WatchDateTimePicker
 import com.example.wear.ui.components.WatchPresetItem
 import com.example.wear.ui.components.WatchPresetOption
 import com.example.wear.ui.components.WatchPresetRow
+import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
 import com.example.wear.ui.DeadlinePresets
@@ -189,7 +186,7 @@ fun WatchProjectEditorScreen(
                         haptics.select()
                         launchNameInput()
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
@@ -218,12 +215,12 @@ fun WatchProjectEditorScreen(
                         haptics.select()
                         launchDescInput()
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_project_desc_input"),
-                    icon = { Icon(Icons.Rounded.Notes, contentDescription = null) },
+                    icon = { Icon(WatchSyncAndEditorIcons.Notes, contentDescription = null) },
                     label = {
                         Text(
                             text = description.ifBlank { "Add description" },
@@ -354,7 +351,7 @@ fun WatchProjectEditorScreen(
             }
 
             item(key = "pe_deadline_row1") {
-                val now = System.currentTimeMillis()
+                val now = remember { System.currentTimeMillis() }
                 val in3d = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(3, now) }
                 val nextWk = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(7, now) }
                 val in2Wk = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(14, now) }
@@ -371,7 +368,7 @@ fun WatchProjectEditorScreen(
                 WatchPresetRow(
                     options = presets.mapIndexed { i, (label, _) ->
                         val option = if (label == null) {
-                            WatchPresetOption.Glyph(Icons.Rounded.Schedule, "Pick a custom deadline")
+                            WatchPresetOption.Glyph(WatchTimerAndNotificationIcons.Schedule, "Pick a custom deadline")
                         } else {
                             WatchPresetOption.Label(label)
                         }
@@ -572,7 +569,7 @@ fun WatchWorkItemEditorScreen(
                         haptics.select()
                         launchTitleInput()
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
@@ -598,12 +595,12 @@ fun WatchWorkItemEditorScreen(
                             val nextIdx = (curIdx + 1) % projects.size
                             projectId = projects[nextIdx].id
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
                             .testTag("watch_item_project_cycle"),
-                        icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                        icon = { Icon(WatchSyncAndEditorIcons.Folder, contentDescription = null) },
                         label = { Text(selectedProject?.name ?: "Select project") },
                         secondaryLabel = { Text("Tap to switch project") }
                     )
@@ -616,12 +613,12 @@ fun WatchWorkItemEditorScreen(
                         haptics.select()
                         launchNotesInput()
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_item_notes_input"),
-                    icon = { Icon(Icons.Rounded.Notes, contentDescription = null) },
+                    icon = { Icon(WatchSyncAndEditorIcons.Notes, contentDescription = null) },
                     label = { Text(notes.ifBlank { "Add notes (optional)" }, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
             }
@@ -679,12 +676,12 @@ fun WatchWorkItemEditorScreen(
                         haptics.select()
                         activeStepperField = PomodoroTunerField.WORK_PERIODS
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_tune_work_periods"),
-                    icon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
+                    icon = { Icon(WatchTimerAndNotificationIcons.Timer, contentDescription = null) },
                     label = { Text("$workPeriods Work Period${if (workPeriods == 1) "" else "s"}") },
                     secondaryLabel = { Text("Tap to tune with Stepper") }
                 )
@@ -696,7 +693,7 @@ fun WatchWorkItemEditorScreen(
                         haptics.select()
                         activeStepperField = PomodoroTunerField.WORK_MINUTES
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
@@ -711,7 +708,7 @@ fun WatchWorkItemEditorScreen(
                         haptics.select()
                         activeStepperField = PomodoroTunerField.BREAK_COUNT
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
@@ -728,7 +725,7 @@ fun WatchWorkItemEditorScreen(
                             haptics.select()
                             activeStepperField = PomodoroTunerField.BREAK_MINUTES
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
@@ -764,7 +761,7 @@ fun WatchWorkItemEditorScreen(
                 WatchPresetRow(
                     options = deadlineOptions.mapIndexed { i, (label, _) ->
                         val option = if (label == null) {
-                            WatchPresetOption.Glyph(Icons.Rounded.Schedule, "Pick a custom deadline")
+                            WatchPresetOption.Glyph(WatchTimerAndNotificationIcons.Schedule, "Pick a custom deadline")
                         } else {
                             WatchPresetOption.Label(label)
                         }
@@ -877,7 +874,7 @@ private fun PomodoroStepperSubScreen(
             valueProgression = progression,
             decreaseIcon = {
                 Icon(
-                    imageVector = Icons.Rounded.Remove,
+                    imageVector = WatchTimerAndNotificationIcons.Remove,
                     contentDescription = "Decrease",
                     modifier = Modifier.size(StepperDefaults.IconSize)
                 )

@@ -37,12 +37,19 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+    create("benchmark") {
+      initWith(getByName("release"))
+      isDebuggable = false
+      signingConfig = signingConfigs.getByName("debugConfig")
+      matchingFallbacks += listOf("release")
     }
   }
 
@@ -96,15 +103,15 @@ dependencies {
   implementation(libs.androidx.wear.remote.interactions)
 
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
 
-  // Emits named "Compose:<ComposableName>" slices into Perfetto traces so startup/jank can be
-  // attributed to specific composables instead of one opaque Compose:recompose slice.
-  // Debug-only: it is instrumentation, not a runtime feature.
-  debugImplementation(libs.compose.runtime.tracing)
+  // Opt-in Perfetto composition tracer (pass -PenableComposeTracing=true when profiling) so
+  // day-to-day debug installs do not pay per-composable instrumentation overhead.
+  if (providers.gradleProperty("enableComposeTracing").orNull == "true") {
+    debugImplementation(libs.compose.runtime.tracing)
+  }
 
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)

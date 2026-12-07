@@ -43,8 +43,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val localStore = WatchLocalStore(appContext)
-    private val firestoreRepo = WatchFirestoreRepository(appContext)
-    private val auth: FirebaseAuth = Firebase.auth
+    private val firestoreRepo by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        WatchFirestoreRepository(appContext)
+    }
+
+    @Volatile
+    private var authInstance: FirebaseAuth? = null
 
     private var directFirestoreJob: Job? = null
     private var phoneNodeIds: Set<String> = emptySet()
@@ -60,14 +64,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     /**
      * Cached pending-command count. Reading the queue parses a JSON array from SharedPreferences;
-     * doing that inside every dashboard rebuild was a needless hot-path cost. Invalidated whenever
-     * the queue is mutated.
+     * doing that inside every dashboard rebuild was a needless hot-path cost. Refreshed on the IO
+     * scope during startup and whenever the queue is mutated.
      *
      * IMPORTANT: this field is deliberately declared BEFORE [_dashboardData]. Kotlin runs field
      * initializers top-to-bottom, and `_dashboardData`'s initializer calls
-     * `buildDashboardFromSnapshot()` -> `pendingQueueCount()`, which reads this field. When it was
-     * declared further down the file the field was still uninitialized at that point and the
-     * constructor threw an NPE (crashing both Activity startup and WearableListenerService).
+     * `buildDashboardFromSnapshot()` -> `pendingQueueCount()`, which reads this field.
      */
     private var cachedQueueCount: Int? = null
 
@@ -88,24 +90,26 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     init {
         // Startup must stay cheap: `WatchSyncCoordinator` is constructed from the Activity's
-        // composition, so anything blocking here lands directly on the cold-start critical path.
-        // `isGooglePlayServicesAvailable` and capability registration are binder IPC, so all of
-        // it is deferred onto the IO scope instead of running inline.
-        auth.addAuthStateListener(authListener)
+        // composition, so anything blocking (SharedPreferences/JSON, FirebaseAuth, Firestore,
+        // GoogleApiAvailability, Wearable listeners) is deferred onto the IO scope.
         scope.launch {
-            // Hydrate from the on-disk cache first so the UI shows last-known data immediately,
-            // then start cloud/listener work. All of it is off the main thread.
+            refreshQueueCountCache()
             val cached = localStore.readSnapshot()
-            if (cached.projects.isNotEmpty() || cached.workItems.isNotEmpty()) {
+            if (cached.projects.isNotEmpty() || cached.workItems.isNotEmpty() || (cachedQueueCount ?: 0) > 0) {
                 lastPhoneSnapshot = cached
                 recomputeDashboard()
             }
-            auth.currentUser?.let { u ->
+            val firebaseAuth = getOrInitAuth()
+            firebaseAuth.addAuthStateListener(authListener)
+            firebaseAuth.currentUser?.let { u ->
                 startDirectFirestore(u.uid, u.displayName.orEmpty(), u.email.orEmpty())
             }
             initializeWearableListeners()
         }
     }
+
+    private fun getOrInitAuth(): FirebaseAuth =
+        authInstance ?: Firebase.auth.also { authInstance = it }
 
     private fun isWearApiAvailable(): Boolean =
         GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(appContext) == ConnectionResult.SUCCESS
@@ -241,15 +245,18 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     fun onDirectSignOut() {
-        auth.signOut()
+        getOrInitAuth().signOut()
         stopDirectFirestore()
     }
 
-    private fun pendingQueueCount(): Int =
-        cachedQueueCount ?: localStore.readPendingCommands().size.also { cachedQueueCount = it }
+    private fun pendingQueueCount(): Int = cachedQueueCount ?: 0
+
+    private fun refreshQueueCountCache() {
+        cachedQueueCount = localStore.readPendingCommands().size
+    }
 
     private fun invalidateQueueCountCache() {
-        cachedQueueCount = null
+        refreshQueueCountCache()
     }
 
     private fun recomputeDashboard() {
@@ -281,7 +288,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         val paused = focus.pausedItem
         val queueCount = pendingQueueCount()
         val phoneConnected = phoneNodeIds.isNotEmpty()
-        val directSignedIn = auth.currentUser != null
+        val currentUser = authInstance?.currentUser
+        val directSignedIn = currentUser != null
 
         val mode = when {
             directSignedIn && phoneConnected -> SyncConnectionMode.HYBRID_CLOUD_AND_PHONE
@@ -292,9 +300,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         }
 
         return WatchDashboardData(
-            userId = auth.currentUser?.uid ?: snap.userId,
-            userName = auth.currentUser?.displayName ?: snap.userName,
-            userEmail = auth.currentUser?.email ?: snap.userEmail,
+            userId = currentUser?.uid ?: snap.userId,
+            userName = currentUser?.displayName ?: snap.userName,
+            userEmail = currentUser?.email ?: snap.userEmail,
             projects = projects,
             workItems = items,
             projectsWithStats = stats,
@@ -314,7 +322,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         val currentRunning = _dashboardData.value.activeRunningItem
         val now = System.currentTimeMillis()
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.startWorkSession(target, currentRunning, now)
                     .onSuccess { _events.tryEmit("Focus started") }
                     .onFailure { enqueueOrWarn(makeStartCommand(target.id), it.message) }
@@ -329,7 +337,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     fun pauseSession(item: SharedWorkItem) {
         val now = System.currentTimeMillis()
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.pauseWorkSession(item, now)
                     .onSuccess { _events.tryEmit("Session paused") }
                     .onFailure { enqueueOrWarn(makePauseCommand(item.id), it.message) }
@@ -350,7 +358,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             expectedPhase = item.pomodoroPhase,
             expectedPeriodIndex = item.currentPeriodIndex
         )
-        if (auth.currentUser != null) {
+        if (getOrInitAuth().currentUser != null) {
             firestoreRepo.advancePomodoroPhase(item, autoContinue = item.status == WatchWorkStatus.IN_PROGRESS.name, nowMillis = now)
                 .onSuccess { next ->
                     _events.tryEmit(next?.let { "Moved to ${it.label}" } ?: "Work item completed!")
@@ -371,7 +379,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             itemId = item.id
         )
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.completeWorkSession(item, now)
                     .onSuccess { _events.tryEmit("Completed \"${item.title}\"") }
                     .onFailure { enqueueOrWarn(cmd, it.message) }
@@ -390,7 +398,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             itemId = item.id
         )
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.reopenWorkItem(item)
                     .onSuccess { _events.tryEmit("Reopened") }
                     .onFailure { enqueueOrWarn(cmd, it.message) }
@@ -413,7 +421,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             itemId = item.id
         )
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.postponeWorkItem(item)
                     .onSuccess { _events.tryEmit("Moved +1 day") }
                     .onFailure { enqueueOrWarn(cmd, it.message) }
@@ -439,7 +447,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             itemId = item.id
         )
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.duplicateWorkItem(item)
                     .onSuccess { _events.tryEmit("Duplicated") }
                     .onFailure { enqueueOrWarn(cmd, it.message) }
@@ -459,7 +467,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             progressPercent = clamped
         )
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.updateProgressPercent(item, clamped)
                     .onFailure { enqueueOrWarn(cmd, it.message) }
             } else {
@@ -486,7 +494,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             itemId = item.id
         )
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.deleteWorkItem(item.id)
                     .onSuccess { _events.tryEmit("Deleted") }
                     .onFailure { enqueueOrWarn(cmd, it.message) }
@@ -509,7 +517,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         deadlineMillis: Long
     ) {
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 val res = if (existingProjectId.isNullOrBlank()) {
                     firestoreRepo.createProject(name, description, colorKey, iconKey, deadlineMillis).map { }
                 } else {
@@ -560,7 +568,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             projectId = project.id
         )
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.deleteProjectAndWorkItems(project.id, childItems.map { it.id })
                     .onSuccess { _events.tryEmit("Project deleted") }
                     .onFailure { enqueueOrWarn(cmd, it.message) }
@@ -592,7 +600,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         deadlineMillis: Long
     ) {
         scope.launch {
-            if (auth.currentUser != null) {
+            if (getOrInitAuth().currentUser != null) {
                 val res = if (existingItem == null) {
                     firestoreRepo.createWorkItem(
                         projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,

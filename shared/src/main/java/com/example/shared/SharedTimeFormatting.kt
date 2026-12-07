@@ -4,6 +4,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 enum class SharedDeadlineUrgency {
     NONE,
@@ -21,6 +22,22 @@ data class SharedDeadlineDisplay(
 )
 
 object SharedTimeFormatting {
+
+    private val dateFormatCache = object : ThreadLocal<HashMap<Pair<String, Locale>, SimpleDateFormat>>() {
+        override fun initialValue(): HashMap<Pair<String, Locale>, SimpleDateFormat> = HashMap(8)
+    }
+
+    private val scratchCalA = ThreadLocal.withInitial { Calendar.getInstance() }
+    private val scratchCalB = ThreadLocal.withInitial { Calendar.getInstance() }
+
+    private fun cachedFormat(pattern: String): SimpleDateFormat {
+        val locale = Locale.getDefault()
+        val map = dateFormatCache.get()!!
+        val key = pattern to locale
+        val fmt = map[key] ?: SimpleDateFormat(pattern, locale).also { map[key] = it }
+        fmt.timeZone = TimeZone.getDefault()
+        return fmt
+    }
 
     fun formatDurationClock(totalSeconds: Long): String {
         val safe = totalSeconds.coerceAtLeast(0L)
@@ -67,7 +84,7 @@ object SharedTimeFormatting {
 
     fun formatTimeOnly(millis: Long, is24Hour: Boolean = false): String {
         val pattern = if (is24Hour) "HH:mm" else "h:mm a"
-        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
+        return cachedFormat(pattern).format(Date(millis))
     }
 
     fun formatDeadlineCountdown(
@@ -111,10 +128,7 @@ object SharedTimeFormatting {
             }
             else -> {
                 val days = sec / 86400L
-                val dateFmt = SimpleDateFormat(
-                    if (is24Hour) "MMM d, HH:mm" else "MMM d, h:mm a",
-                    Locale.getDefault()
-                )
+                val dateFmt = cachedFormat(if (is24Hour) "MMM d, HH:mm" else "MMM d, h:mm a")
                 val urgency = if (days <= 2L) SharedDeadlineUrgency.UPCOMING else SharedDeadlineUrgency.COMFORTABLE
                 SharedDeadlineDisplay("Due ${dateFmt.format(Date(deadlineMillis))}", urgency)
             }
@@ -134,7 +148,7 @@ object SharedTimeFormatting {
             return "$dayLabel • Anytime"
         }
         val endMillis = startMillis + durationMinutes * 60_000L
-        val timeFmt = SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", Locale.getDefault())
+        val timeFmt = cachedFormat(if (is24Hour) "HH:mm" else "h:mm a")
         return "$dayLabel, ${timeFmt.format(Date(startMillis))} – ${timeFmt.format(Date(endMillis))}"
     }
 
@@ -155,12 +169,19 @@ object SharedTimeFormatting {
             is24Hour -> "EEE, MMM d, yyyy • HH:mm"
             else -> "EEE, MMM d, yyyy • h:mm a"
         }
-        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
+        return cachedFormat(pattern).format(Date(millis))
     }
 
     fun formatRelativeDay(targetMillis: Long, nowMillis: Long): String {
-        val targetCal = Calendar.getInstance().apply { timeInMillis = targetMillis }
-        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val tz = TimeZone.getDefault()
+        val targetCal = scratchCalA.get()!!.apply {
+            timeZone = tz
+            timeInMillis = targetMillis
+        }
+        val nowCal = scratchCalB.get()!!.apply {
+            timeZone = tz
+            timeInMillis = nowMillis
+        }
 
         val targetDay = targetCal.get(Calendar.DAY_OF_YEAR)
         val targetYear = targetCal.get(Calendar.YEAR)
@@ -169,29 +190,49 @@ object SharedTimeFormatting {
 
         if (targetYear == nowYear && targetDay == nowDay) return "Today"
 
-        val tomorrowCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-        if (targetYear == tomorrowCal.get(Calendar.YEAR) && targetDay == tomorrowCal.get(Calendar.DAY_OF_YEAR)) {
+        nowCal.add(Calendar.DAY_OF_YEAR, 1)
+        if (targetYear == nowCal.get(Calendar.YEAR) && targetDay == nowCal.get(Calendar.DAY_OF_YEAR)) {
             return "Tomorrow"
         }
 
-        val yesterdayCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-        if (targetYear == yesterdayCal.get(Calendar.YEAR) && targetDay == yesterdayCal.get(Calendar.DAY_OF_YEAR)) {
+        nowCal.add(Calendar.DAY_OF_YEAR, -2)
+        if (targetYear == nowCal.get(Calendar.YEAR) && targetDay == nowCal.get(Calendar.DAY_OF_YEAR)) {
             return "Yesterday"
         }
 
-        return SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(targetMillis))
+        return cachedFormat("EEE, MMM d").format(Date(targetMillis))
     }
 
     fun isSameDay(aMillis: Long, bMillis: Long): Boolean {
         if (aMillis <= 0L || bMillis <= 0L) return false
-        val calA = Calendar.getInstance().apply { timeInMillis = aMillis }
-        val calB = Calendar.getInstance().apply { timeInMillis = bMillis }
+        val tz = TimeZone.getDefault()
+        val calA = scratchCalA.get()!!.apply {
+            timeZone = tz
+            timeInMillis = aMillis
+        }
+        val calB = scratchCalB.get()!!.apply {
+            timeZone = tz
+            timeInMillis = bMillis
+        }
         return calA.get(Calendar.YEAR) == calB.get(Calendar.YEAR) &&
             calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
     }
 
+    fun startOfDayOffsetMillis(daysAhead: Int, nowMillis: Long = System.currentTimeMillis()): Long {
+        return scratchCalA.get()!!.apply {
+            timeZone = TimeZone.getDefault()
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, daysAhead)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
     fun endOfDayForMillis(dayMillis: Long): Long {
-        return Calendar.getInstance().apply {
+        return scratchCalA.get()!!.apply {
+            timeZone = TimeZone.getDefault()
             timeInMillis = dayMillis
             set(Calendar.HOUR_OF_DAY, 23)
             set(Calendar.MINUTE, 59)
@@ -201,7 +242,8 @@ object SharedTimeFormatting {
     }
 
     fun endOfDayOffsetMillis(daysAhead: Int, nowMillis: Long = System.currentTimeMillis()): Long {
-        return Calendar.getInstance().apply {
+        return scratchCalA.get()!!.apply {
+            timeZone = TimeZone.getDefault()
             timeInMillis = nowMillis
             add(Calendar.DAY_OF_YEAR, daysAhead)
             set(Calendar.HOUR_OF_DAY, 23)
@@ -212,7 +254,8 @@ object SharedTimeFormatting {
     }
 
     fun tonightAt20Millis(nowMillis: Long = System.currentTimeMillis()): Long {
-        val cal = Calendar.getInstance().apply {
+        val cal = scratchCalA.get()!!.apply {
+            timeZone = TimeZone.getDefault()
             timeInMillis = nowMillis
             set(Calendar.HOUR_OF_DAY, 20)
             set(Calendar.MINUTE, 0)
@@ -226,7 +269,8 @@ object SharedTimeFormatting {
     }
 
     fun tomorrowAt9Millis(nowMillis: Long = System.currentTimeMillis()): Long {
-        return Calendar.getInstance().apply {
+        return scratchCalA.get()!!.apply {
+            timeZone = TimeZone.getDefault()
             timeInMillis = nowMillis
             add(Calendar.DAY_OF_YEAR, 1)
             set(Calendar.HOUR_OF_DAY, 9)

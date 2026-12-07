@@ -21,14 +21,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.Sync
+import com.example.wear.ui.icons.WatchSyncAndEditorIcons
+import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -82,9 +78,11 @@ import com.example.wear.ui.rememberNow
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
+import com.example.wear.ui.components.WatchLinearProgressBar
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
+import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchCountdownLargeStyle
 import com.example.wear.ui.theme.WatchHeroSerifStyle
@@ -215,7 +213,7 @@ fun WatchFocusPage(
                 if (!hasNotificationPermission) {
                     item(key = "notif_warning") {
                         WatchNotificationAlertCard(
-                            transformation = SurfaceTransformation(transformationSpec),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
                             onEnable = onRequestNotificationPermission
                         )
@@ -225,7 +223,7 @@ fun WatchFocusPage(
                 if (data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
                     item(key = "setup_banner") {
                         WatchUnlinkedBannerCard(
-                            transformation = SurfaceTransformation(transformationSpec),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
                             onOpenAccount = onOpenAccount
                         )
@@ -235,7 +233,7 @@ fun WatchFocusPage(
                 if (!hasNotificationPermission) {
                     item(key = "notif_warning_idle") {
                         WatchNotificationAlertCard(
-                            transformation = SurfaceTransformation(transformationSpec),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
                             onEnable = onRequestNotificationPermission
                         )
@@ -247,7 +245,7 @@ fun WatchFocusPage(
                         IdleHeroFocusCard(
                             item = heroCandidate,
                             project = data.projectFor(heroCandidate.projectId),
-                            transformation = SurfaceTransformation(transformationSpec),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
                             onStart = {
                                 haptics.confirm()
@@ -266,7 +264,7 @@ fun WatchFocusPage(
                                 haptics.select()
                                 onAddWorkItem()
                             },
-                            transformation = SurfaceTransformation(transformationSpec),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier
                                 .transformedHeight(this, transformationSpec)
                                 .fillMaxWidth()
@@ -303,7 +301,7 @@ fun WatchFocusPage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = {
                             haptics.select()
@@ -329,7 +327,7 @@ fun WatchFocusPage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = {
                             haptics.select()
@@ -343,7 +341,7 @@ fun WatchFocusPage(
             item(key = "account_footer") {
                 WatchSyncStatusPillCard(
                     data = data,
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier.transformedHeight(this, transformationSpec),
                     onClick = {
                         haptics.select()
@@ -364,24 +362,8 @@ private fun ActivePomodoroHeroRing(
     onComplete: () -> Unit,
     onInspect: () -> Unit
 ) {
-    // The countdown is the one place that genuinely needs a 1 Hz clock. Confining the read to
-    // this leaf keeps the pager, the lists, and every sibling card out of the per-second
-    // recomposition path.
-    val now by rememberNow(periodMillis = 1_000L)
-    val snap = item.snapshot(now)
-    val isBreak = snap.currentPhase == "BREAK"
     val accent = item.accentColor(project)
-    val ringColor = if (isBreak) WatchBreakMintColor else accent.accent
-    val clockText = if (snap.overtimeSeconds > 0L) {
-        "+${SharedTimeFormatting.formatDurationClock(snap.overtimeSeconds)}"
-    } else {
-        SharedTimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
-    }
-    val phaseLabel = if (isBreak) {
-        "BREAK ${snap.currentPeriodIndex}"
-    } else {
-        "WORK ${snap.currentPeriodIndex} OF ${snap.totalWorkPeriods}"
-    }
+    val buttonColor = if (item.pomodoroPhase == "BREAK") WatchBreakMintColor else accent.accent
 
     val pauseInteraction = remember { MutableInteractionSource() }
     val nextInteraction = remember { MutableInteractionSource() }
@@ -394,17 +376,9 @@ private fun ActivePomodoroHeroRing(
             .testTag("watch_active_pomodoro_ring"),
         contentAlignment = Alignment.Center
     ) {
-        SegmentedCircularProgressIndicator(
-            segmentCount = snap.slots.size.coerceAtLeast(1),
-            progress = { snap.overallFraction },
-            strokeWidth = 7.dp,
-            colors = ProgressIndicatorDefaults.colors(
-                indicatorColor = ringColor,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            ),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(CircularProgressIndicatorDefaults.FullScreenPadding)
+        ActivePomodoroProgressRing(
+            item = item,
+            activeAccent = accent.accent
         )
 
         Column(
@@ -431,18 +405,9 @@ private fun ActivePomodoroHeroRing(
                 }
             }
 
-            Text(
-                text = phaseLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = ringColor,
-                maxLines = 1
-            )
-
-            Text(
-                text = clockText,
-                style = WatchCountdownLargeStyle,
-                color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
-                maxLines = 1
+            ActivePomodoroReadout(
+                item = item,
+                activeAccent = accent.accent
             )
 
             Text(
@@ -464,7 +429,7 @@ private fun ActivePomodoroHeroRing(
                     onClick = onPause,
                     interactionSource = pauseInteraction,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = ringColor,
+                        containerColor = buttonColor,
                         contentColor = Color.Black
                     ),
                     modifier = Modifier
@@ -472,7 +437,7 @@ private fun ActivePomodoroHeroRing(
                         .testTag("watch_active_pause_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Pause,
+                        imageVector = WatchTimerAndNotificationIcons.Pause,
                         contentDescription = "Pause session"
                     )
                 }
@@ -486,7 +451,7 @@ private fun ActivePomodoroHeroRing(
                         .testTag("watch_active_next_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.SkipNext,
+                        imageVector = WatchTimerAndNotificationIcons.SkipNext,
                         contentDescription = "Next Pomodoro period"
                     )
                 }
@@ -525,6 +490,63 @@ private fun ActivePomodoroHeroRing(
             }
         }
     }
+}
+
+@Composable
+private fun ActivePomodoroProgressRing(
+    item: SharedWorkItem,
+    activeAccent: Color
+) {
+    val now by rememberNow(periodMillis = 1_000L)
+    val snap = item.snapshot(now)
+    val ringColor = if (snap.currentPhase == "BREAK") WatchBreakMintColor else activeAccent
+    SegmentedCircularProgressIndicator(
+        segmentCount = snap.slots.size.coerceAtLeast(1),
+        progress = { snap.overallFraction },
+        strokeWidth = 7.dp,
+        colors = ProgressIndicatorDefaults.colors(
+            indicatorColor = ringColor,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(CircularProgressIndicatorDefaults.FullScreenPadding)
+    )
+}
+
+@Composable
+private fun ActivePomodoroReadout(
+    item: SharedWorkItem,
+    activeAccent: Color
+) {
+    val now by rememberNow(periodMillis = 1_000L)
+    val snap = item.snapshot(now)
+    val isBreak = snap.currentPhase == "BREAK"
+    val ringColor = if (isBreak) WatchBreakMintColor else activeAccent
+    val clockText = if (snap.overtimeSeconds > 0L) {
+        "+${SharedTimeFormatting.formatDurationClock(snap.overtimeSeconds)}"
+    } else {
+        SharedTimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
+    }
+    val phaseLabel = if (isBreak) {
+        "BREAK ${snap.currentPeriodIndex}"
+    } else {
+        "WORK ${snap.currentPeriodIndex} OF ${snap.totalWorkPeriods}"
+    }
+
+    Text(
+        text = phaseLabel,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = ringColor,
+        maxLines = 1
+    )
+
+    Text(
+        text = clockText,
+        style = WatchCountdownLargeStyle,
+        color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
+        maxLines = 1
+    )
 }
 
 @Composable
@@ -607,9 +629,7 @@ private fun IdleHeroFocusCard(
     onInspect: () -> Unit
 ) {
     val accent = item.accentColor(project)
-    // Not running: the snapshot only moves at minute granularity.
-    val now by rememberNow(periodMillis = 60_000L)
-    val snap = item.snapshot(now)
+    val snap = remember(item) { item.snapshot(0L) }
     val isPaused = item.statusEnum() == WatchWorkStatus.PAUSED
 
     Card(
@@ -779,7 +799,7 @@ fun WatchProjectsPage(
                             haptics.select()
                             onAddProject()
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
@@ -807,7 +827,7 @@ fun WatchProjectsPage(
                 items(data.projectsWithStats, key = { it.project.id }) { stats ->
                     WatchProjectCard(
                         stats = stats,
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onClick = {
                             haptics.select()
@@ -873,24 +893,23 @@ private fun WatchProjectCard(
                 WatchDeadlineChip(stats.project.deadlineMillis, isDone = pct == 100 && stats.totalCount > 0)
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(stats.completionFraction.coerceIn(0.03f, 1f))
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(accent.accent)
-                )
-            }
+            WatchLinearProgressBar(
+                fraction = stats.completionFraction,
+                fillColor = accent.accent,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            )
         }
     }
 }
+
+private data class ScheduleBuckets(
+    val openCount: Int,
+    val activeItems: List<SharedWorkItem>,
+    val todayItems: List<SharedWorkItem>,
+    val tomorrowItems: List<SharedWorkItem>,
+    val upcomingItems: List<SharedWorkItem>,
+    val unscheduledItems: List<SharedWorkItem>
+)
 
 @Composable
 fun WatchSchedulePage(
@@ -904,47 +923,63 @@ fun WatchSchedulePage(
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
-    // Day buckets only change at midnight, so a minute-granularity clock is plenty. This keeps
-    // the schedule list from recomputing its grouping once per second.
+    // Rebucket only when workItems change or when midnight rolls over.
     val now by rememberNow(periodMillis = 60_000L)
+    val todayStartMillis = remember(now) { SharedTimeFormatting.startOfDayOffsetMillis(0, now) }
 
-    val openItems = remember(data.workItems) {
-        data.workItems.filter { it.statusEnum() != WatchWorkStatus.DONE }
-    }
-    val activeItems = remember(openItems) {
-        openItems.filter { it.statusEnum() == WatchWorkStatus.IN_PROGRESS || it.statusEnum() == WatchWorkStatus.PAUSED }
-    }
-    val todayItems = remember(openItems, now) {
-        openItems.filter {
-            it.statusEnum() == WatchWorkStatus.TODO &&
-                ((it.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(it.scheduledStartMillis, now)) ||
-                    (it.deadlineMillis > 0L && SharedTimeFormatting.isSameDay(it.deadlineMillis, now)))
-        }.sortedBy { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else it.deadlineMillis }
-    }
-    val tomorrowMillis = remember(now) { now + 86_400_000L }
-    val tomorrowItems = remember(openItems, tomorrowMillis) {
-        openItems.filter {
-            it.statusEnum() == WatchWorkStatus.TODO &&
-                it !in todayItems &&
-                ((it.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(it.scheduledStartMillis, tomorrowMillis)) ||
-                    (it.deadlineMillis > 0L && SharedTimeFormatting.isSameDay(it.deadlineMillis, tomorrowMillis)))
-        }.sortedBy { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else it.deadlineMillis }
-    }
-    val upcomingItems = remember(openItems, todayItems, tomorrowItems) {
-        openItems.filter {
-            it.statusEnum() == WatchWorkStatus.TODO &&
-                it !in todayItems &&
-                it !in tomorrowItems &&
-                (it.scheduledStartMillis > 0L || it.deadlineMillis > 0L)
-        }.sortedBy { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else it.deadlineMillis }
-    }
-    val unscheduledItems = remember(openItems, todayItems, tomorrowItems, upcomingItems) {
-        openItems.filter {
-            it.statusEnum() == WatchWorkStatus.TODO &&
-                it !in todayItems &&
-                it !in tomorrowItems &&
-                it !in upcomingItems
+    val buckets = remember(data.workItems, todayStartMillis) {
+        val tomorrowStartMillis = SharedTimeFormatting.startOfDayOffsetMillis(1, todayStartMillis)
+        val afterTomorrowStartMillis = SharedTimeFormatting.startOfDayOffsetMillis(2, todayStartMillis)
+
+        val active = mutableListOf<SharedWorkItem>()
+        val today = mutableListOf<SharedWorkItem>()
+        val tomorrow = mutableListOf<SharedWorkItem>()
+        val upcoming = mutableListOf<SharedWorkItem>()
+        val unscheduled = mutableListOf<SharedWorkItem>()
+
+        for (item in data.workItems) {
+            val status = item.statusEnum()
+            if (status == WatchWorkStatus.DONE) continue
+            if (status == WatchWorkStatus.IN_PROGRESS || status == WatchWorkStatus.PAUSED) {
+                active += item
+                continue
+            }
+            val start = item.scheduledStartMillis
+            val due = item.deadlineMillis
+            val isToday = (start in todayStartMillis until tomorrowStartMillis) ||
+                (due in todayStartMillis until tomorrowStartMillis)
+            if (isToday) {
+                today += item
+                continue
+            }
+            val isTomorrow = (start in tomorrowStartMillis until afterTomorrowStartMillis) ||
+                (due in tomorrowStartMillis until afterTomorrowStartMillis)
+            if (isTomorrow) {
+                tomorrow += item
+                continue
+            }
+            if (start > 0L || due > 0L) {
+                upcoming += item
+            } else {
+                unscheduled += item
+            }
         }
+
+        val timeComparator = compareBy<SharedWorkItem> {
+            if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else it.deadlineMillis
+        }
+        today.sortWith(timeComparator)
+        tomorrow.sortWith(timeComparator)
+        upcoming.sortWith(timeComparator)
+
+        ScheduleBuckets(
+            openCount = active.size + today.size + tomorrow.size + upcoming.size + unscheduled.size,
+            activeItems = active,
+            todayItems = today,
+            tomorrowItems = tomorrow,
+            upcomingItems = upcoming,
+            unscheduledItems = unscheduled
+        )
     }
 
     ScreenScaffold(
@@ -976,7 +1011,10 @@ fun WatchSchedulePage(
         TransformingLazyColumn(
             state = listState,
             contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "schedule_title") {
                 Text(
@@ -990,14 +1028,14 @@ fun WatchSchedulePage(
                 )
             }
 
-            if (openItems.isEmpty()) {
+            if (buckets.openCount == 0) {
                 item(key = "schedule_empty") {
                     Card(
                         onClick = {
                             haptics.select()
                             onAddWorkItem()
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
@@ -1019,13 +1057,13 @@ fun WatchSchedulePage(
                 }
             }
 
-            if (activeItems.isNotEmpty()) {
+            if (buckets.activeItems.isNotEmpty()) {
                 item(key = "sec_active") { WatchSectionLabel("Active") }
-                items(activeItems, key = { "act_${it.id}" }) { item ->
+                items(buckets.activeItems, key = { "act_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
                         onToggleFocus = { onToggleFocus(item) }
@@ -1033,13 +1071,13 @@ fun WatchSchedulePage(
                 }
             }
 
-            if (todayItems.isNotEmpty()) {
+            if (buckets.todayItems.isNotEmpty()) {
                 item(key = "sec_today") { WatchSectionLabel("Due / Planned Today") }
-                items(todayItems, key = { "td_${it.id}" }) { item ->
+                items(buckets.todayItems, key = { "td_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
                         onToggleFocus = { onToggleFocus(item) }
@@ -1047,13 +1085,13 @@ fun WatchSchedulePage(
                 }
             }
 
-            if (tomorrowItems.isNotEmpty()) {
+            if (buckets.tomorrowItems.isNotEmpty()) {
                 item(key = "sec_tomorrow") { WatchSectionLabel("Tomorrow") }
-                items(tomorrowItems, key = { "tm_${it.id}" }) { item ->
+                items(buckets.tomorrowItems, key = { "tm_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
                         onToggleFocus = { onToggleFocus(item) }
@@ -1061,13 +1099,13 @@ fun WatchSchedulePage(
                 }
             }
 
-            if (upcomingItems.isNotEmpty()) {
+            if (buckets.upcomingItems.isNotEmpty()) {
                 item(key = "sec_upcoming") { WatchSectionLabel("Upcoming") }
-                items(upcomingItems, key = { "up_${it.id}" }) { item ->
+                items(buckets.upcomingItems, key = { "up_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
                         onToggleFocus = { onToggleFocus(item) }
@@ -1075,13 +1113,13 @@ fun WatchSchedulePage(
                 }
             }
 
-            if (unscheduledItems.isNotEmpty()) {
+            if (buckets.unscheduledItems.isNotEmpty()) {
                 item(key = "sec_unscheduled") { WatchSectionLabel("Unscheduled") }
-                items(unscheduledItems, key = { "un_${it.id}" }) { item ->
+                items(buckets.unscheduledItems, key = { "un_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
                         onToggleFocus = { onToggleFocus(item) }
@@ -1124,7 +1162,7 @@ private fun WatchNotificationAlertCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.NotificationsOff,
+                imageVector = WatchTimerAndNotificationIcons.NotificationsOff,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.size(20.dp)
@@ -1182,9 +1220,9 @@ private fun WatchSyncStatusPillCard(
     onClick: () -> Unit
 ) {
     val icon = when (data.syncMode) {
-        SyncConnectionMode.HYBRID_CLOUD_AND_PHONE, SyncConnectionMode.DIRECT_CLOUD -> Icons.Rounded.CloudDone
-        SyncConnectionMode.PHONE_BRIDGED -> Icons.Rounded.Sync
-        else -> Icons.Rounded.CloudOff
+        SyncConnectionMode.HYBRID_CLOUD_AND_PHONE, SyncConnectionMode.DIRECT_CLOUD -> WatchSyncAndEditorIcons.CloudDone
+        SyncConnectionMode.PHONE_BRIDGED -> WatchSyncAndEditorIcons.Sync
+        else -> WatchSyncAndEditorIcons.CloudOff
     }
     Card(
         onClick = onClick,

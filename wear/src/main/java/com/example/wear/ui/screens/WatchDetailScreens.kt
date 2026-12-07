@@ -14,21 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.Sync
+import com.example.wear.ui.icons.WatchSyncAndEditorIcons
+import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +53,6 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -79,10 +71,12 @@ import com.example.wear.ui.components.WatchDeleteConfirmDialog
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
+import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.rememberWatchHaptics
 import com.example.wear.ui.rememberNow
+import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
@@ -165,7 +159,7 @@ fun WatchProjectDetailScreen(
             item(key = "proj_header") {
                 Card(
                     onClick = onEditProject,
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     border = BorderStroke(1.dp, accent.accent.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
@@ -290,7 +284,7 @@ fun WatchProjectDetailScreen(
                 item(key = "proj_empty") {
                     Card(
                         onClick = onAddWorkItem,
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
@@ -309,7 +303,7 @@ fun WatchProjectDetailScreen(
                     WatchWorkItemCard(
                         item = item,
                         project = project,
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = {
                             haptics.select()
@@ -379,16 +373,9 @@ fun WatchWorkItemDetailScreen(
     val accent = item.accentColor(project)
     val status = item.statusEnum()
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
+    val isPaused = status == WatchWorkStatus.PAUSED
     val isDone = status == WatchWorkStatus.DONE
-    // Only a live item's countdown/progress moves; a static item can use stored values.
-    val isLive = isRunning || status == WatchWorkStatus.PAUSED
-    val now by rememberNow(periodMillis = if (isRunning) 1_000L else 60_000L)
-    val snap = if (isLive) item.snapshot(now) else item.snapshot(now)
-    val livePct = if (isLive) {
-        (item.liveProgressFraction(now) * 100f).toInt().coerceIn(0, 100)
-    } else {
-        item.progressPercent.toInt().coerceIn(0, 100)
-    }
+    val snap = remember(item) { item.snapshot(0L) }
 
     ScreenScaffold(
         scrollState = listState,
@@ -413,8 +400,8 @@ fun WatchWorkItemDetailScreen(
             ) {
                 Icon(
                     imageVector = when {
-                        isDone -> Icons.Rounded.Replay
-                        isRunning -> Icons.Rounded.Pause
+                        isDone -> WatchTimerAndNotificationIcons.Replay
+                        isRunning -> WatchTimerAndNotificationIcons.Pause
                         else -> Icons.Rounded.PlayArrow
                     },
                     contentDescription = null,
@@ -443,7 +430,7 @@ fun WatchWorkItemDetailScreen(
             item(key = "item_summary") {
                 Card(
                     onClick = { onEditItem(item) },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     border = BorderStroke(1.dp, accent.accent.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
@@ -487,18 +474,7 @@ fun WatchWorkItemDetailScreen(
                             }
                         }
                         if (item.scheduledStartMillis > 0L) {
-                            val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
-                            Text(
-                                text = SharedTimeFormatting.formatScheduleWindow(
-                                    startMillis = item.scheduledStartMillis,
-                                    durationMinutes = item.totalPomodoroMinutes,
-                                    nowMillis = now,
-                                    scheduleHasTime = item.scheduleHasTime,
-                                    is24Hour = is24Hour
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            WatchItemScheduleLabel(item = item)
                         }
                         WatchPomodoroSlotStrip(slots = snap.slots, accentColor = accent.accent)
                     }
@@ -514,23 +490,20 @@ fun WatchWorkItemDetailScreen(
                         .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "PROGRESS • $livePct%",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                    LiveItemProgressLabel(
+                        item = item,
+                        isRunning = isRunning,
+                        isPaused = isPaused,
+                        isDone = isDone
                     )
                     ButtonGroup(
-                        // No transformedHeight here: inside ColumnScope `this` is a ColumnScope,
-                        // not the lazy item scope, so the previous call silently bound to the
-                        // wrong receiver and broke the item's measured height (causing overlap).
-                        // The parent Column already carries the transformation.
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         FilledTonalButton(
                             onClick = {
                                 haptics.select()
-                                onUpdateProgress(item, (livePct - 10).coerceAtLeast(0).toLong())
+                                val currentPct = (item.liveProgressFraction(System.currentTimeMillis()) * 100f).toInt().coerceIn(0, 100)
+                                onUpdateProgress(item, (currentPct - 10).coerceAtLeast(0).toLong())
                             },
                             interactionSource = minusInteraction,
                             modifier = Modifier
@@ -545,7 +518,8 @@ fun WatchWorkItemDetailScreen(
                         FilledTonalButton(
                             onClick = {
                                 haptics.select()
-                                onUpdateProgress(item, (livePct + 10).coerceAtMost(100).toLong())
+                                val currentPct = (item.liveProgressFraction(System.currentTimeMillis()) * 100f).toInt().coerceIn(0, 100)
+                                onUpdateProgress(item, (currentPct + 10).coerceAtMost(100).toLong())
                             },
                             interactionSource = plusInteraction,
                             modifier = Modifier
@@ -568,12 +542,12 @@ fun WatchWorkItemDetailScreen(
                             haptics.confirm()
                             onAdvancePhase(item)
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
                             .testTag("watch_item_next_period"),
-                        icon = { Icon(Icons.Rounded.SkipNext, contentDescription = null) },
+                        icon = { Icon(WatchTimerAndNotificationIcons.SkipNext, contentDescription = null) },
                         label = {
                             Text(snap.nextSlot?.let { "Next: ${it.label}" } ?: "Finish Last Period")
                         }
@@ -590,7 +564,7 @@ fun WatchWorkItemDetailScreen(
                             containerColor = WatchBreakMintColor,
                             contentColor = Color.Black
                         ),
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
@@ -606,12 +580,12 @@ fun WatchWorkItemDetailScreen(
                             haptics.select()
                             onPostponeItem(item)
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
                             .testTag("watch_item_postpone"),
-                        icon = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
+                        icon = { Icon(WatchTimerAndNotificationIcons.Schedule, contentDescription = null) },
                         label = { Text("Postpone +1 Day") }
                     )
                 }
@@ -623,7 +597,7 @@ fun WatchWorkItemDetailScreen(
                         haptics.select()
                         onEditItem(item)
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
@@ -639,12 +613,12 @@ fun WatchWorkItemDetailScreen(
                         haptics.select()
                         onDuplicateItem(item)
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_item_duplicate"),
-                    icon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                    icon = { Icon(WatchSyncAndEditorIcons.ContentCopy, contentDescription = null) },
                     label = { Text("Duplicate") }
                 )
             }
@@ -659,7 +633,7 @@ fun WatchWorkItemDetailScreen(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.error
                     ),
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
@@ -695,6 +669,50 @@ fun WatchWorkItemDetailScreen(
             showDeleteConfirm = false
             onDeleteItem(item)
         }
+    )
+}
+
+@Composable
+private fun WatchItemScheduleLabel(item: SharedWorkItem) {
+    val is24Hour = LocalIs24HourFormat.current ?: DateFormat.is24HourFormat(LocalContext.current)
+    val now by rememberNow(periodMillis = 60_000L)
+    Text(
+        text = SharedTimeFormatting.formatScheduleWindow(
+            startMillis = item.scheduledStartMillis,
+            durationMinutes = item.totalPomodoroMinutes,
+            nowMillis = now,
+            scheduleHasTime = item.scheduleHasTime,
+            is24Hour = is24Hour
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun LiveItemProgressLabel(
+    item: SharedWorkItem,
+    isRunning: Boolean,
+    isPaused: Boolean,
+    isDone: Boolean
+) {
+    val pct = if (isRunning) {
+        val now by rememberNow(periodMillis = 1_000L)
+        (item.liveProgressFraction(now) * 100f).toInt().coerceIn(0, 100)
+    } else {
+        remember(item, isPaused, isDone) {
+            when {
+                isDone -> 100
+                isPaused -> (item.liveProgressFraction(0L) * 100f).toInt().coerceIn(0, 100)
+                else -> item.progressPercent.toInt().coerceIn(0, 100)
+            }
+        }
+    }
+    Text(
+        text = "PROGRESS • $pct%",
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 8.dp)
     )
 }
 
@@ -736,7 +754,7 @@ fun WatchAccountSyncScreen(
             item(key = "acc_status") {
                 Card(
                     onClick = onSyncFromPhone,
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
@@ -767,7 +785,7 @@ fun WatchAccountSyncScreen(
                             haptics.confirm()
                             onSignInWithGoogle()
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
@@ -785,12 +803,12 @@ fun WatchAccountSyncScreen(
                         haptics.select()
                         onSyncFromPhone()
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_sync_phone_button"),
-                    icon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
+                    icon = { Icon(WatchSyncAndEditorIcons.Sync, contentDescription = null) },
                     label = { Text("Sync from Phone") }
                 )
             }
@@ -801,12 +819,12 @@ fun WatchAccountSyncScreen(
                         haptics.select()
                         onOpenPhoneApp()
                     },
-                    transformation = SurfaceTransformation(transformationSpec),
+                    transformation = rememberSurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_open_phone_button"),
-                    icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null) },
+                    icon = { Icon(WatchSyncAndEditorIcons.PhoneAndroid, contentDescription = null) },
                     label = { Text("Open Phone App") }
                 )
             }
@@ -818,12 +836,12 @@ fun WatchAccountSyncScreen(
                             haptics.select()
                             onRequestNotificationPermission()
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
                             .testTag("watch_grant_notif_button"),
-                        icon = { Icon(Icons.Rounded.NotificationsActive, contentDescription = null) },
+                        icon = { Icon(WatchTimerAndNotificationIcons.NotificationsActive, contentDescription = null) },
                         label = { Text("Enable Live Alerts") }
                     )
                 }
@@ -836,12 +854,12 @@ fun WatchAccountSyncScreen(
                             haptics.confirm()
                             onSignOut()
                         },
-                        transformation = SurfaceTransformation(transformationSpec),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
                             .testTag("watch_signout_button"),
-                        icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null) },
+                        icon = { Icon(WatchSyncAndEditorIcons.Logout, contentDescription = null) },
                         label = { Text("Sign Out (Watch)") }
                     )
                 }

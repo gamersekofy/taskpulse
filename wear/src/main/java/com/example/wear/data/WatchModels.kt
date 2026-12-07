@@ -2,18 +2,13 @@ package com.example.wear.data
 
 import androidx.annotation.Keep
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.shared.SharedPomodoroSnapshot
 import com.example.shared.SharedProject
 import com.example.shared.SharedWorkItem
+import com.example.wear.ui.icons.WatchCategoryIcons
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -39,13 +34,13 @@ enum class WatchProjectColor(
 }
 
 enum class WatchProjectIcon(val label: String, val vector: ImageVector) {
-    ROCKET("Launch", Icons.Rounded.RocketLaunch),
-    PALETTE("Design", Icons.Rounded.Palette),
-    CODE("Build", Icons.Rounded.Code),
-    BOOK("Study", Icons.AutoMirrored.Rounded.MenuBook),
-    BOLT("Sprint", Icons.Rounded.Bolt),
+    ROCKET("Launch", WatchCategoryIcons.RocketLaunch),
+    PALETTE("Design", WatchCategoryIcons.Palette),
+    CODE("Build", WatchCategoryIcons.Code),
+    BOOK("Study", WatchCategoryIcons.MenuBook),
+    BOLT("Sprint", WatchCategoryIcons.Bolt),
     HEART("Life", Icons.Rounded.Favorite),
-    CLASS("Class", Icons.Rounded.School);
+    CLASS("Class", WatchCategoryIcons.School);
 
     companion object {
         fun safeValueOf(raw: String): WatchProjectIcon =

@@ -54,7 +54,10 @@ import com.example.wear.liveupdates.WatchPomodoroForegroundService
 import com.example.wear.liveupdates.WatchPomodoroNotificationHelper
 import com.example.wear.ui.WatchViewModel
 import com.example.wear.ui.LazyPagerPage
+import android.text.format.DateFormat
+import androidx.compose.ui.platform.LocalConfiguration
 import com.example.wear.ui.LocalComposeClock
+import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.screens.WatchAccountSyncScreen
 import com.example.wear.ui.screens.WatchFocusPage
 import com.example.wear.ui.screens.WatchProjectDetailScreen
@@ -64,7 +67,9 @@ import com.example.wear.ui.screens.WatchSchedulePage
 import com.example.wear.ui.screens.WatchWorkItemDetailScreen
 import com.example.wear.ui.screens.WatchWorkItemEditorScreen
 import com.example.wear.ui.theme.TaskPulseWearTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private object WatchRoutes {
     const val HOME = "home"
@@ -110,7 +115,6 @@ class WatchMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        WatchPomodoroNotificationHelper.ensureChannels(this)
         lifecycle.addObserver(AmbientLifecycleObserver(this, ambientCallback))
         setContent {
             TaskPulseWearTheme {
@@ -130,8 +134,15 @@ private fun WatchAppRoot(
     watchViewModel: WatchViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val is24HourFormat = remember(context, configuration) { DateFormat.is24HourFormat(context) }
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    LaunchedEffect(context) {
+        withContext(Dispatchers.IO) {
+            WatchPomodoroNotificationHelper.ensureChannels(context)
+        }
+    }
 
     val dashboardData by watchViewModel.dashboardData.collectAsStateWithLifecycle()
 
@@ -176,6 +187,7 @@ private fun WatchAppRoot(
     }
 
     val activeItem = dashboardData.activeRunningItem
+    var serviceSyncedThisSession by remember { mutableStateOf(false) }
     LaunchedEffect(
         activeItem?.id,
         activeItem?.status,
@@ -187,12 +199,14 @@ private fun WatchAppRoot(
         hasNotificationPermission
     ) {
         if (activeItem != null && activeItem.statusEnum() == WatchWorkStatus.IN_PROGRESS) {
+            serviceSyncedThisSession = true
             WatchPomodoroForegroundService.syncActiveSession(
                 context = context,
                 item = activeItem,
                 projectName = dashboardData.projectNameFor(activeItem.projectId)
             )
-        } else {
+        } else if (serviceSyncedThisSession) {
+            serviceSyncedThisSession = false
             WatchPomodoroForegroundService.stop(context)
         }
     }
@@ -217,7 +231,10 @@ private fun WatchAppRoot(
 
     val hideTimeText = isAmbient && activeItem != null
 
-    CompositionLocalProvider(LocalComposeClock provides composeClock) {
+    CompositionLocalProvider(
+        LocalComposeClock provides composeClock,
+        LocalIs24HourFormat provides is24HourFormat
+    ) {
     AppScaffold(
         timeText = {
             if (!hideTimeText) {
@@ -394,6 +411,7 @@ private fun WatchAppRoot(
                 }
 
                 composable(WatchRoutes.ACCOUNT) {
+                    val credentialManager = remember(context) { CredentialManager.create(context) }
                     WatchAccountSyncScreen(
                         data = dashboardData,
                         hasNotificationPermission = hasNotificationPermission,
