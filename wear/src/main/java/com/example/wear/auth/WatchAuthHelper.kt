@@ -23,7 +23,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+import android.content.ContextWrapper
+
 object WatchAuthHelper {
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
 
     fun signInWithGoogle(
         context: Context,
@@ -33,12 +41,27 @@ object WatchAuthHelper {
         onError: (String) -> Unit,
         onCancelled: () -> Unit
     ) {
-        val clientId = try {
-            context.getString(
-                context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-            )
-        } catch (_: Exception) {
+        val clientIdRes = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        val clientId = if (clientIdRes != 0) {
+            try {
+                context.getString(clientIdRes)
+            } catch (_: Exception) {
+                ""
+            }
+        } else {
+            ""
+        }
+        if (clientId.isBlank()) {
             onError("Google Sign-In configuration missing.")
+            return
+        }
+        val activity = context.findActivity()
+        if (activity == null) {
+            onError("Unable to launch Google Sign-In from this context.")
             return
         }
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -48,7 +71,7 @@ object WatchAuthHelper {
 
         scope.launch {
             try {
-                val cred = credentialManager.getCredential(context as Activity, request).credential
+                val cred = credentialManager.getCredential(activity, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                     Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -57,8 +80,16 @@ object WatchAuthHelper {
                     onError("Unexpected credential type.")
                 }
             } catch (e: GetCredentialCancellationException) {
-                Log.w("WatchAuth", "Cancelled: ${e.message}")
-                onCancelled()
+                val msg = e.message.orEmpty()
+                Log.w("WatchAuth", "Cancelled: $msg", e)
+                if (msg.isNotBlank() &&
+                    !msg.contains("cancel", ignoreCase = true) &&
+                    !msg.contains("dismiss", ignoreCase = true)
+                ) {
+                    onError("Google Sign-In failed: $msg")
+                } else {
+                    onCancelled()
+                }
             } catch (e: Exception) {
                 Log.e("WatchAuth", "Sign-in failed", e)
                 onError(e.localizedMessage ?: "Watch Google Sign-In failed.")
