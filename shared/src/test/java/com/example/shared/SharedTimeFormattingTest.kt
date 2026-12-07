@@ -1,5 +1,6 @@
 package com.example.shared
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,5 +34,29 @@ class SharedTimeFormattingTest {
             is24Hour = true
         )
         assertTrue("Expected Anytime label for day-only schedule, got $dayOnlyWindow", dayOnlyWindow.contains("Anytime"))
+    }
+
+    @Test
+    fun formatDateTimeIncludesTheYear() {
+        // Regression: without the year, a deadline set for next year was indistinguishable
+        // from one set this year (reported on watch as "custom due date didn't work").
+        val cal = Calendar.getInstance().apply {
+            set(2027, Calendar.MARCH, 14, 9, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val millis = cal.timeInMillis
+
+        listOf(
+            SharedTimeFormatting.formatDateTime(millis, hasTime = false),
+            SharedTimeFormatting.formatDateTime(millis, hasTime = true, is24Hour = true),
+            SharedTimeFormatting.formatDateTime(millis, hasTime = true, is24Hour = false)
+        ).forEach { label ->
+            assertTrue("Expected the year 2027 in \"$label\"", label.contains("2027"))
+        }
+    }
+
+    @Test
+    fun formatDateTimeReturnsNotSetForZero() {
+        assertEquals("Not set", SharedTimeFormatting.formatDateTime(0L, hasTime = false))
     }
 }

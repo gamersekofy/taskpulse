@@ -77,7 +77,7 @@ import com.example.wear.ui.components.WatchPresetRow
 import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
 import com.example.wear.ui.DeadlinePresets
-import com.example.wear.ui.WatchDeadlineFormat
+
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
@@ -395,7 +395,7 @@ fun WatchProjectEditorScreen(
                     Text(
                         // Include the year: a custom deadline set for next year was
                         // indistinguishable from one this year without it.
-                        text = WatchDeadlineFormat.fullDate(deadlineMillis),
+                        text = SharedTimeFormatting.formatDateTime(deadlineMillis, hasTime = false),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp)
@@ -786,7 +786,7 @@ fun WatchWorkItemEditorScreen(
             if (deadlineMillis > 0L) {
                 item(key = "wi_deadline_value") {
                     Text(
-                        text = WatchDeadlineFormat.fullDate(deadlineMillis),
+                        text = SharedTimeFormatting.formatDateTime(deadlineMillis, hasTime = false),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp)

@@ -63,6 +63,9 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 
 // Treat :shared model types as stable so composables taking them can skip recomposition.
 // Without this the whole Wear UI recomposed on every 1s timer tick.
+//
+// NOTE: Compose trace markers are enabled by AGP itself in debug builds; adding
+// `traceMarkersEnabled` here as well fails the build ("Multiple values are not allowed").
 kotlin {
   compilerOptions {
     freeCompilerArgs.addAll(
@@ -97,6 +100,11 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
+
+  // Emits named "Compose:<ComposableName>" slices into Perfetto traces so startup/jank can be
+  // attributed to specific composables instead of one opaque Compose:recompose slice.
+  // Debug-only: it is instrumentation, not a runtime feature.
+  debugImplementation(libs.compose.runtime.tracing)
 
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)

@@ -138,6 +138,12 @@ object SharedTimeFormatting {
         return "$dayLabel, ${timeFmt.format(Date(startMillis))} – ${timeFmt.format(Date(endMillis))}"
     }
 
+    /**
+     * Absolute date/time label, e.g. `Sun, Dec 7, 2025 • 5:30 PM`.
+     *
+     * The year is included: without it a deadline set for next year is indistinguishable from
+     * one set this year, which made custom due dates look like "today".
+     */
     fun formatDateTime(
         millis: Long,
         hasTime: Boolean = true,
@@ -145,9 +151,9 @@ object SharedTimeFormatting {
     ): String {
         if (millis <= 0L) return "Not set"
         val pattern = when {
-            !hasTime -> "EEE, MMM d • 'Anytime'"
-            is24Hour -> "EEE, MMM d • HH:mm"
-            else -> "EEE, MMM d • h:mm a"
+            !hasTime -> "EEE, MMM d, yyyy • 'Anytime'"
+            is24Hour -> "EEE, MMM d, yyyy • HH:mm"
+            else -> "EEE, MMM d, yyyy • h:mm a"
         }
         return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
     }
