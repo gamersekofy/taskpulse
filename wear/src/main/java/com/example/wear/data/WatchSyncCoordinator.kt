@@ -44,12 +44,6 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     private val firestoreRepo = WatchFirestoreRepository(appContext)
     private val auth: FirebaseAuth = Firebase.auth
 
-    private val _dashboardData = MutableStateFlow(buildDashboardFromSnapshot(localStore.readSnapshot()))
-    val dashboardData: StateFlow<WatchDashboardData> = _dashboardData.asStateFlow()
-
-    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 12)
-    val events: SharedFlow<String> = _events.asSharedFlow()
-
     private var directFirestoreJob: Job? = null
     private var phoneNodeIds: Set<String> = emptySet()
     private var isDirectCloudActive: Boolean = false
@@ -57,6 +51,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     private var lastPhoneSnapshot: WearSyncSnapshot = localStore.readSnapshot()
     private var dataClientListener: DataClient.OnDataChangedListener? = null
     private var capabilityListener: CapabilityClient.OnCapabilityChangedListener? = null
+
+    private val _dashboardData = MutableStateFlow(buildDashboardFromSnapshot(lastPhoneSnapshot))
+    val dashboardData: StateFlow<WatchDashboardData> = _dashboardData.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 12)
+    val events: SharedFlow<String> = _events.asSharedFlow()
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
