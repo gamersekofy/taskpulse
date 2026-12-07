@@ -103,6 +103,7 @@ import com.example.data.TaskPulseRepository
 import com.example.data.UiState
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.liveupdates.WatchPresenceCache
 import com.example.liveupdates.WorkSessionForegroundService
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.settings.AppPreferencesStore
@@ -162,6 +163,9 @@ fun TaskPulseRootApp(
         withContext(Dispatchers.IO) {
             WidgetPreviewCoordinator.publishAllPreviewsIfNeeded(context)
         }
+        // Prime watch presence so the very first Live Update already knows whether the Wear
+        // app will post its own notification (see WatchPresenceCache).
+        WatchPresenceCache.refresh(context)
     }
 
     val user = currentUser

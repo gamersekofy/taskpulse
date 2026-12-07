@@ -109,6 +109,9 @@ object WorkSessionNotificationHelper {
         nowMillis: Long
     ): Notification {
         ensureChannel(context)
+        // Refresh the cached watch-presence answer so the duplicate-suppression decision below
+        // reflects reality. The cache is read synchronously right after this call.
+        WatchPresenceCache.refresh(context)
 
         val snap = item.computePomodoroSnapshot(nowMillis)
         val isBreak = snap.currentPhase == PomodoroPhase.BREAK
@@ -242,6 +245,11 @@ object WorkSessionNotificationHelper {
                 .setShowWhen(false)
                 .setUsesChronometer(false)
                 .setContentIntent(contentIntent)
+                // The Wear companion posts its own richer, Wear-native Live Update for the same
+                // session. Mirroring this phone notification onto the watch too is what produced
+                // a duplicate. Suppress bridging only when the watch app is actually present —
+                // otherwise the user would lose the watch notification entirely.
+                .setLocalOnly(WatchPresenceCache.isWatchAppReachable())
                 .setRequestPromotedOngoing(true)
                 .setShortCriticalText(shortChip)
                 .setStyle(progressStyle)
@@ -263,6 +271,8 @@ object WorkSessionNotificationHelper {
             .setContentIntent(contentIntent)
             .setProgress(1000, overallThousand, false)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            // See the API 36 branch above: the watch posts its own native notification.
+            .setLocalOnly(WatchPresenceCache.isWatchAppReachable())
             .addAction(0, context.getString(R.string.notif_action_pause), pausePendingIntent)
             .addAction(0, context.getString(R.string.notif_action_done), completePendingIntent)
 
@@ -400,6 +410,8 @@ object WorkSessionNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(contentIntent)
+            // The watch emits its own phase alerts; don't mirror this one onto it too.
+            .setLocalOnly(WatchPresenceCache.isWatchAppReachable())
             .build()
 
         manager.notify(ENDING_SOON_ALERT_ID, notif)
@@ -439,6 +451,8 @@ object WorkSessionNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(contentIntent)
+            // The watch emits its own phase alerts; don't mirror this one onto it too.
+            .setLocalOnly(WatchPresenceCache.isWatchAppReachable())
             .build()
 
         manager.notify(PHASE_TRANSITION_ALERT_ID, notif)
