@@ -1,5 +1,9 @@
 package com.example.shared
 
+// NOTE: stability is declared for these types via Compose's `stabilityConfigurationFile`
+// (see gradle/compose-stability.conf and the composeCompiler {} blocks in app/wear), not with
+// @Immutable annotations. :shared deliberately has no Compose dependency so its logic stays
+// testable as pure JVM code.
 data class SharedPomodoroSlot(
     val isBreak: Boolean,
     val index: Int,

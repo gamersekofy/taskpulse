@@ -70,11 +70,17 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     init {
+        // Startup must stay cheap: `WatchSyncCoordinator` is constructed from the Activity's
+        // composition, so anything blocking here lands directly on the cold-start critical path.
+        // `isGooglePlayServicesAvailable` and capability registration are binder IPC, so all of
+        // it is deferred onto the IO scope instead of running inline.
         auth.addAuthStateListener(authListener)
-        auth.currentUser?.let { u ->
-            startDirectFirestore(u.uid, u.displayName.orEmpty(), u.email.orEmpty())
+        scope.launch {
+            auth.currentUser?.let { u ->
+                startDirectFirestore(u.uid, u.displayName.orEmpty(), u.email.orEmpty())
+            }
+            initializeWearableListeners()
         }
-        initializeWearableListeners()
     }
 
     private fun isWearApiAvailable(): Boolean =
@@ -82,12 +88,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     private fun initializeWearableListeners() {
         if (!isWearApiAvailable()) return
-        scope.launch {
-            refreshPhoneNodes()
-            fetchInitialPhoneDataItem()
-            flushPendingQueue()
-        }
 
+        // Register listeners first so nothing published during startup is missed, then prime
+        // state from the existing DataItem / capability graph.
         val dataClient = Wearable.getDataClient(appContext)
         val listener = DataClient.OnDataChangedListener { events: DataEventBuffer ->
             events.forEach { event ->
@@ -113,6 +116,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         }
         capClient.addListener(capListener, WearSyncContract.CAPABILITY_PHONE_APP)
         capabilityListener = capListener
+
+        scope.launch {
+            refreshPhoneNodes()
+            fetchInitialPhoneDataItem()
+            flushPendingQueue()
+        }
     }
 
     private suspend fun refreshPhoneNodes() {

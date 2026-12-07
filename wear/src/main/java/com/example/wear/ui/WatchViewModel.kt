@@ -2,16 +2,11 @@ package com.example.wear.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchSyncCoordinator
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.stateIn
 
 class WatchViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -20,16 +15,9 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     val dashboardData: StateFlow<WatchDashboardData> = coordinator.dashboardData
     val events: SharedFlow<String> = coordinator.events
 
-    val tickerMillis: StateFlow<Long> = flow {
-        while (true) {
-            emit(System.currentTimeMillis())
-            delay(1000L)
-        }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = System.currentTimeMillis()
-    )
+    // NOTE: there is deliberately no app-wide 1 Hz ticker here. A ticker that emitted a `Long`
+    // into the composition invalidated the whole Wear UI once per second. Timing is now read
+    // at the leaf via `rememberNow()` (see ComposeClock.kt), so only countdown text recomposes.
 
     fun requestSyncFromPhone() = coordinator.requestSyncFromPhone()
 

@@ -61,6 +61,18 @@ android {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Treat :shared model types as stable so composables taking them can skip recomposition.
+// Without this the whole Wear UI recomposed on every 1s timer tick.
+kotlin {
+  compilerOptions {
+    freeCompilerArgs.addAll(
+      "-P",
+      "plugin:androidx.compose.compiler.plugins.kotlin:stabilityConfigurationPath=" +
+        rootProject.file("gradle/compose-stability.conf").absolutePath
+    )
+  }
+}
+
 dependencies {
   implementation(project(":shared"))
   implementation(platform(libs.androidx.compose.bom))

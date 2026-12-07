@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -53,6 +54,7 @@ import com.example.wear.data.statusEnum
 import com.example.wear.liveupdates.WatchPomodoroForegroundService
 import com.example.wear.liveupdates.WatchPomodoroNotificationHelper
 import com.example.wear.ui.WatchViewModel
+import com.example.wear.ui.LocalComposeClock
 import com.example.wear.ui.screens.WatchAccountSyncScreen
 import com.example.wear.ui.screens.WatchFocusPage
 import com.example.wear.ui.screens.WatchProjectDetailScreen
@@ -132,8 +134,13 @@ private fun WatchAppRoot(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val dashboardData by watchViewModel.dashboardData.collectAsStateWithLifecycle()
-    val liveTick by watchViewModel.tickerMillis.collectAsStateWithLifecycle()
-    val effectiveNowMillis = if (isAmbient) ambientTickMillis else liveTick
+
+    // In ambient mode the host pushes minute-granularity updates; publish that as the shared
+    // clock so leaf composables read low-frequency time instead of spinning a 1 Hz ticker.
+    // When not ambient, leaf composables run their own lifecycle-scoped clock via rememberNow().
+    val composeClock = remember(isAmbient, ambientTickMillis) {
+        if (isAmbient) mutableStateOf(ambientTickMillis) else null
+    }
 
     var hasNotificationPermission by remember {
         mutableStateOf(WatchPomodoroNotificationHelper.hasNotificationPermission(context))
@@ -210,6 +217,7 @@ private fun WatchAppRoot(
 
     val hideTimeText = isAmbient && activeItem != null
 
+    CompositionLocalProvider(LocalComposeClock provides composeClock) {
     AppScaffold(
         timeText = {
             if (!hideTimeText) {
@@ -237,7 +245,6 @@ private fun WatchAppRoot(
                                 when (page) {
                                     0 -> WatchFocusPage(
                                         data = dashboardData,
-                                        nowMillis = effectiveNowMillis,
                                         isAmbient = isAmbient,
                                         hasNotificationPermission = hasNotificationPermission,
                                         onRequestNotificationPermission = requestNotificationPermission,
@@ -252,7 +259,6 @@ private fun WatchAppRoot(
 
                                     1 -> WatchProjectsPage(
                                         data = dashboardData,
-                                        nowMillis = effectiveNowMillis,
                                         onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) },
                                         onAddProject = { navController.navigate(WatchRoutes.editProject()) },
                                         onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
@@ -260,7 +266,6 @@ private fun WatchAppRoot(
 
                                     else -> WatchSchedulePage(
                                         data = dashboardData,
-                                        nowMillis = effectiveNowMillis,
                                         onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                         onToggleFocus = toggleFocusWithPermission,
                                         onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) }
@@ -279,7 +284,6 @@ private fun WatchAppRoot(
                     WatchProjectDetailScreen(
                         projectId = projectId,
                         data = dashboardData,
-                        nowMillis = effectiveNowMillis,
                         onEditProject = { navController.navigate(WatchRoutes.editProject(projectId)) },
                         onDeleteProject = { children ->
                             watchViewModel.deleteProject(projectId, children)
@@ -299,7 +303,6 @@ private fun WatchAppRoot(
                     WatchWorkItemDetailScreen(
                         itemId = itemId,
                         data = dashboardData,
-                        nowMillis = effectiveNowMillis,
                         onStartSession = startFocusWithPermission,
                         onPauseSession = { watchViewModel.pauseSession(it) },
                         onAdvancePhase = { watchViewModel.advancePhase(it) },
@@ -432,5 +435,6 @@ private fun WatchAppRoot(
                 }
             }
         }
+    }
     }
 }

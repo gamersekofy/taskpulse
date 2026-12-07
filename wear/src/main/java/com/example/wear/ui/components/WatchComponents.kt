@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import android.text.format.DateFormat
@@ -62,6 +64,7 @@ import com.example.wear.data.statusEnum
 import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchUrgentCriticalColor
 import com.example.wear.ui.theme.WatchUrgentSoonColor
+import com.example.wear.ui.rememberNow
 
 private const val REMOTE_INPUT_KEY = "wear_text_input"
 
@@ -137,22 +140,22 @@ fun WatchProjectBadge(
 @Composable
 fun WatchDeadlineChip(
     deadlineMillis: Long,
-    nowMillis: Long,
     isDone: Boolean
 ) {
     if (deadlineMillis <= 0L && !isDone) return
     val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
-    val info = SharedTimeFormatting.formatDeadlineCountdown(deadlineMillis, nowMillis, isDone, is24Hour = is24Hour)
-    val (bg, fg) = when (info.urgency) {
-        SharedDeadlineUrgency.OVERDUE, SharedDeadlineUrgency.CRITICAL ->
-            WatchUrgentCriticalColor.copy(alpha = 0.22f) to WatchUrgentCriticalColor
-        SharedDeadlineUrgency.SOON ->
-            WatchUrgentSoonColor.copy(alpha = 0.2f) to WatchUrgentSoonColor
-        SharedDeadlineUrgency.DONE ->
-            WatchBreakMintColor.copy(alpha = 0.18f) to WatchBreakMintColor
-        else ->
-            MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
-    }
+
+    // Chip colors depend on the urgency bucket, which only changes at minute granularity at
+    // worst; the ticking countdown label is the only thing that truly needs frequent updates.
+    val now by rememberNow(
+        periodMillis = remember(deadlineMillis) {
+            if (deadlineMillis <= 0L) return@remember 60_000L
+            val remaining = deadlineMillis - System.currentTimeMillis()
+            if (remaining < 24L * 60L * 60L * 1000L) 30_000L else 60_000L
+        }
+    )
+    val info = SharedTimeFormatting.formatDeadlineCountdown(deadlineMillis, now, isDone, is24Hour = is24Hour)
+    val (bg, fg) = deadlineChipColors(info.urgency)
 
     Box(
         modifier = Modifier
@@ -168,6 +171,18 @@ fun WatchDeadlineChip(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+@Composable
+private fun deadlineChipColors(urgency: SharedDeadlineUrgency): Pair<Color, Color> = when (urgency) {
+    SharedDeadlineUrgency.OVERDUE, SharedDeadlineUrgency.CRITICAL ->
+        WatchUrgentCriticalColor.copy(alpha = 0.22f) to WatchUrgentCriticalColor
+    SharedDeadlineUrgency.SOON ->
+        WatchUrgentSoonColor.copy(alpha = 0.2f) to WatchUrgentSoonColor
+    SharedDeadlineUrgency.DONE ->
+        WatchBreakMintColor.copy(alpha = 0.18f) to WatchBreakMintColor
+    else ->
+        MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
 }
 
 @Composable
@@ -206,7 +221,6 @@ fun WatchPomodoroSlotStrip(
 fun WatchWorkItemCard(
     item: SharedWorkItem,
     project: SharedProject?,
-    nowMillis: Long,
     transformation: SurfaceTransformation,
     modifier: Modifier = Modifier,
     onInspect: () -> Unit,
@@ -217,8 +231,12 @@ fun WatchWorkItemCard(
     val status = item.statusEnum()
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
     val isDone = status == WatchWorkStatus.DONE
-    val pSnap = item.snapshot(nowMillis)
-    val progress = item.liveProgressFraction(nowMillis)
+    // Only a live item's countdown/progress moves. Static cards use the stored values so this
+    // composable produces identical parameters (and is skipped) between ticks.
+    val isLive = isRunning || status == WatchWorkStatus.PAUSED
+    val now by rememberNow(periodMillis = if (isLive && isRunning) 1_000L else 60_000L)
+    val pSnap = if (isLive) item.snapshot(now) else null
+    val progress = if (isLive) item.liveProgressFraction(now) else (item.progressPercent.coerceIn(0L, 100L) / 100f)
 
     Card(
         onClick = onInspect,
@@ -297,7 +315,7 @@ fun WatchWorkItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val periodText = if (isRunning || status == WatchWorkStatus.PAUSED) {
+                val periodText = if (isLive && pSnap != null) {
                     val phaseTag = if (pSnap.currentPhase == "BREAK") "Break" else "Work ${pSnap.currentPeriodIndex}/${pSnap.totalWorkPeriods}"
                     "$phaseTag • ${SharedTimeFormatting.formatDurationClock(pSnap.phaseRemainingSeconds)}"
                 } else {
@@ -311,7 +329,7 @@ fun WatchWorkItemCard(
                 )
 
                 if (item.deadlineMillis > 0L || isDone) {
-                    WatchDeadlineChip(item.deadlineMillis, nowMillis, isDone)
+                    WatchDeadlineChip(item.deadlineMillis, isDone)
                 }
             }
 

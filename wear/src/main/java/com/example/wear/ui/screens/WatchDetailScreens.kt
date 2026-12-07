@@ -81,6 +81,7 @@ import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.rememberWatchHaptics
+import com.example.wear.ui.rememberNow
 
 private enum class WatchProjectFilter(val label: String) {
     ALL("All"),
@@ -92,7 +93,6 @@ private enum class WatchProjectFilter(val label: String) {
 fun WatchProjectDetailScreen(
     projectId: String,
     data: WatchDashboardData,
-    nowMillis: Long,
     onEditProject: () -> Unit,
     onDeleteProject: (List<SharedWorkItem>) -> Unit,
     onAddWorkItem: () -> Unit,
@@ -191,7 +191,7 @@ fun WatchProjectDetailScreen(
                             )
                         }
                         if (project != null && project.deadlineMillis > 0L) {
-                            WatchDeadlineChip(project.deadlineMillis, nowMillis, isDone = false)
+                            WatchDeadlineChip(project.deadlineMillis, isDone = false)
                         }
                     }
                 }
@@ -293,7 +293,6 @@ fun WatchProjectDetailScreen(
                     WatchWorkItemCard(
                         item = item,
                         project = project,
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = {
@@ -328,7 +327,6 @@ fun WatchProjectDetailScreen(
 fun WatchWorkItemDetailScreen(
     itemId: String,
     data: WatchDashboardData,
-    nowMillis: Long,
     onStartSession: (SharedWorkItem) -> Unit,
     onPauseSession: (SharedWorkItem) -> Unit,
     onAdvancePhase: (SharedWorkItem) -> Unit,
@@ -365,8 +363,15 @@ fun WatchWorkItemDetailScreen(
     val status = item.statusEnum()
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
     val isDone = status == WatchWorkStatus.DONE
-    val snap = item.snapshot(nowMillis)
-    val livePct = (item.liveProgressFraction(nowMillis) * 100f).toInt().coerceIn(0, 100)
+    // Only a live item's countdown/progress moves; a static item can use stored values.
+    val isLive = isRunning || status == WatchWorkStatus.PAUSED
+    val now by rememberNow(periodMillis = if (isRunning) 1_000L else 60_000L)
+    val snap = if (isLive) item.snapshot(now) else item.snapshot(now)
+    val livePct = if (isLive) {
+        (item.liveProgressFraction(now) * 100f).toInt().coerceIn(0, 100)
+    } else {
+        item.progressPercent.toInt().coerceIn(0, 100)
+    }
 
     ScreenScaffold(
         scrollState = listState,
@@ -456,7 +461,7 @@ fun WatchWorkItemDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (item.deadlineMillis > 0L || isDone) {
-                                WatchDeadlineChip(item.deadlineMillis, nowMillis, isDone)
+                                WatchDeadlineChip(item.deadlineMillis, isDone)
                             }
                         }
                         if (item.scheduledStartMillis > 0L) {
@@ -465,7 +470,7 @@ fun WatchWorkItemDetailScreen(
                                 text = SharedTimeFormatting.formatScheduleWindow(
                                     startMillis = item.scheduledStartMillis,
                                     durationMinutes = item.totalPomodoroMinutes,
-                                    nowMillis = nowMillis,
+                                    nowMillis = now,
                                     scheduleHasTime = item.scheduleHasTime,
                                     is24Hour = is24Hour
                                 ),

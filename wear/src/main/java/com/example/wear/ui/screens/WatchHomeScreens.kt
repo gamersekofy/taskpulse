@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,7 @@ import com.example.wear.data.priorityEnum
 import com.example.wear.data.snapshot
 import com.example.wear.data.statusEnum
 import com.example.wear.ui.components.WatchDeadlineChip
+import com.example.wear.ui.rememberNow
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
@@ -85,7 +87,6 @@ import com.example.wear.ui.theme.rememberWatchHaptics
 @Composable
 fun WatchFocusPage(
     data: WatchDashboardData,
-    nowMillis: Long,
     isAmbient: Boolean,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
@@ -99,10 +100,12 @@ fun WatchFocusPage(
 ) {
     val activeItem = data.activeRunningItem
     if (isAmbient && activeItem != null) {
+        // Ambient reading is supplied by the host at minute granularity.
+        val ambientNow by rememberNow(periodMillis = 60_000L)
         WatchAmbientFocusOverlay(
             item = activeItem,
             project = data.projectFor(activeItem.projectId),
-            nowMillis = nowMillis
+            nowMillis = ambientNow
         )
         return
     }
@@ -174,7 +177,6 @@ fun WatchFocusPage(
                     ActivePomodoroHeroRing(
                         item = activeItem,
                         project = data.projectFor(activeItem.projectId),
-                        nowMillis = nowMillis,
                         onPause = {
                             haptics.confirm()
                             onPauseSession(activeItem)
@@ -229,7 +231,6 @@ fun WatchFocusPage(
                         IdleHeroFocusCard(
                             item = heroCandidate,
                             project = data.projectFor(heroCandidate.projectId),
-                            nowMillis = nowMillis,
                             transformation = SurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
                             onStart = {
@@ -286,7 +287,6 @@ fun WatchFocusPage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = {
@@ -313,7 +313,6 @@ fun WatchFocusPage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = {
@@ -344,13 +343,16 @@ fun WatchFocusPage(
 private fun ActivePomodoroHeroRing(
     item: SharedWorkItem,
     project: SharedProject?,
-    nowMillis: Long,
     onPause: () -> Unit,
     onNext: () -> Unit,
     onComplete: () -> Unit,
     onInspect: () -> Unit
 ) {
-    val snap = item.snapshot(nowMillis)
+    // The countdown is the one place that genuinely needs a 1 Hz clock. Confining the read to
+    // this leaf keeps the pager, the lists, and every sibling card out of the per-second
+    // recomposition path.
+    val now by rememberNow(periodMillis = 1_000L)
+    val snap = item.snapshot(now)
     val isBreak = snap.currentPhase == "BREAK"
     val accent = item.accentColor(project)
     val ringColor = if (isBreak) WatchBreakMintColor else accent.accent
@@ -583,14 +585,15 @@ private fun WatchAmbientFocusOverlay(
 private fun IdleHeroFocusCard(
     item: SharedWorkItem,
     project: SharedProject?,
-    nowMillis: Long,
     transformation: SurfaceTransformation,
     modifier: Modifier = Modifier,
     onStart: () -> Unit,
     onInspect: () -> Unit
 ) {
     val accent = item.accentColor(project)
-    val snap = item.snapshot(nowMillis)
+    // Not running: the snapshot only moves at minute granularity.
+    val now by rememberNow(periodMillis = 60_000L)
+    val snap = item.snapshot(now)
     val isPaused = item.statusEnum() == WatchWorkStatus.PAUSED
 
     Card(
@@ -617,7 +620,7 @@ private fun IdleHeroFocusCard(
                     color = accent.accent
                 )
                 if (item.deadlineMillis > 0L) {
-                    WatchDeadlineChip(item.deadlineMillis, nowMillis, isDone = false)
+                    WatchDeadlineChip(item.deadlineMillis, isDone = false)
                 }
             }
 
@@ -670,7 +673,6 @@ private fun IdleHeroFocusCard(
 @Composable
 fun WatchProjectsPage(
     data: WatchDashboardData,
-    nowMillis: Long,
     onOpenProject: (String) -> Unit,
     onAddProject: () -> Unit,
     onOpenAccount: () -> Unit
@@ -774,7 +776,6 @@ fun WatchProjectsPage(
                 items(data.projectsWithStats, key = { it.project.id }) { stats ->
                     WatchProjectCard(
                         stats = stats,
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onClick = {
@@ -791,7 +792,6 @@ fun WatchProjectsPage(
 @Composable
 private fun WatchProjectCard(
     stats: WatchProjectStats,
-    nowMillis: Long,
     transformation: SurfaceTransformation,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -839,7 +839,7 @@ private fun WatchProjectCard(
             }
 
             if (stats.project.deadlineMillis > 0L) {
-                WatchDeadlineChip(stats.project.deadlineMillis, nowMillis, isDone = pct == 100 && stats.totalCount > 0)
+                WatchDeadlineChip(stats.project.deadlineMillis, isDone = pct == 100 && stats.totalCount > 0)
             }
 
             Box(
@@ -864,7 +864,6 @@ private fun WatchProjectCard(
 @Composable
 fun WatchSchedulePage(
     data: WatchDashboardData,
-    nowMillis: Long,
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit,
     onAddWorkItem: () -> Unit
@@ -873,20 +872,24 @@ fun WatchSchedulePage(
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
 
+    // Day buckets only change at midnight, so a minute-granularity clock is plenty. This keeps
+    // the schedule list from recomputing its grouping once per second.
+    val now by rememberNow(periodMillis = 60_000L)
+
     val openItems = remember(data.workItems) {
         data.workItems.filter { it.statusEnum() != WatchWorkStatus.DONE }
     }
     val activeItems = remember(openItems) {
         openItems.filter { it.statusEnum() == WatchWorkStatus.IN_PROGRESS || it.statusEnum() == WatchWorkStatus.PAUSED }
     }
-    val todayItems = remember(openItems, nowMillis) {
+    val todayItems = remember(openItems, now) {
         openItems.filter {
             it.statusEnum() == WatchWorkStatus.TODO &&
-                ((it.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(it.scheduledStartMillis, nowMillis)) ||
-                    (it.deadlineMillis > 0L && SharedTimeFormatting.isSameDay(it.deadlineMillis, nowMillis)))
+                ((it.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(it.scheduledStartMillis, now)) ||
+                    (it.deadlineMillis > 0L && SharedTimeFormatting.isSameDay(it.deadlineMillis, now)))
         }.sortedBy { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else it.deadlineMillis }
     }
-    val tomorrowMillis = remember(nowMillis) { nowMillis + 86_400_000L }
+    val tomorrowMillis = remember(now) { now + 86_400_000L }
     val tomorrowItems = remember(openItems, tomorrowMillis) {
         openItems.filter {
             it.statusEnum() == WatchWorkStatus.TODO &&
@@ -987,7 +990,6 @@ fun WatchSchedulePage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
@@ -1002,7 +1004,6 @@ fun WatchSchedulePage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
@@ -1017,7 +1018,6 @@ fun WatchSchedulePage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
@@ -1032,7 +1032,6 @@ fun WatchSchedulePage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
@@ -1047,7 +1046,6 @@ fun WatchSchedulePage(
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
-                        nowMillis = nowMillis,
                         transformation = SurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         onInspect = { onInspectItem(item) },
