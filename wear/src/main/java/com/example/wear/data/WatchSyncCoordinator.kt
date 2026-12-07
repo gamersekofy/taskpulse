@@ -50,7 +50,11 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     private var phoneNodeIds: Set<String> = emptySet()
     private var isDirectCloudActive: Boolean = false
     private var lastCloudSnapshot: WearSyncSnapshot? = null
-    private var lastPhoneSnapshot: WearSyncSnapshot = localStore.readSnapshot()
+
+    // Startup must not touch disk: reading + JSON-decoding the cached snapshot synchronously in a
+    // field initializer blocked the very first frame. The dashboard starts from an empty snapshot
+    // and is populated from the cache on the IO scope right after construction.
+    private var lastPhoneSnapshot: WearSyncSnapshot = WearSyncSnapshot()
     private var dataClientListener: DataClient.OnDataChangedListener? = null
     private var capabilityListener: CapabilityClient.OnCapabilityChangedListener? = null
 
@@ -76,6 +80,13 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         // it is deferred onto the IO scope instead of running inline.
         auth.addAuthStateListener(authListener)
         scope.launch {
+            // Hydrate from the on-disk cache first so the UI shows last-known data immediately,
+            // then start cloud/listener work. All of it is off the main thread.
+            val cached = localStore.readSnapshot()
+            if (cached.projects.isNotEmpty() || cached.workItems.isNotEmpty()) {
+                lastPhoneSnapshot = cached
+                recomputeDashboard()
+            }
             auth.currentUser?.let { u ->
                 startDirectFirestore(u.uid, u.displayName.orEmpty(), u.email.orEmpty())
             }
@@ -221,6 +232,21 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         stopDirectFirestore()
     }
 
+    /**
+     * Cached pending-command count. Reading the queue parses a JSON array from SharedPreferences;
+     * doing that inside every dashboard rebuild was a needless hot-path cost. The cache is
+     * invalidated whenever the queue is mutated.
+     */
+    @Volatile
+    private var cachedQueueCount: Int? = null
+
+    private fun pendingQueueCount(): Int =
+        cachedQueueCount ?: localStore.readPendingCommands().size.also { cachedQueueCount = it }
+
+    private fun invalidateQueueCountCache() {
+        cachedQueueCount = null
+    }
+
     private fun recomputeDashboard() {
         val activeSnapshot = when {
             isDirectCloudActive && lastCloudSnapshot != null -> lastCloudSnapshot!!
@@ -248,7 +274,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         val focus = ProjectStatsCalculator.selectFocus(items)
         val running = focus.activeRunningItem
         val paused = focus.pausedItem
-        val queueCount = localStore.readPendingCommands().size
+        val queueCount = pendingQueueCount()
         val phoneConnected = phoneNodeIds.isNotEmpty()
         val directSignedIn = auth.currentUser != null
 
@@ -716,6 +742,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     private suspend fun enqueueOrWarn(cmd: WearCommand, message: String?) {
         localStore.enqueueCommand(cmd)
+        invalidateQueueCountCache()
         recomputeDashboard()
         _events.tryEmit(message ?: "Queued for sync")
     }
@@ -725,6 +752,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         val sent = sendMessageToPhone(WearSyncContract.PATH_COMMAND, bytes)
         if (!sent) {
             localStore.enqueueCommand(cmd)
+            invalidateQueueCountCache()
             recomputeDashboard()
         }
     }
@@ -746,6 +774,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         }
         if (succeeded.isNotEmpty()) {
             localStore.removeCommands(succeeded)
+            invalidateQueueCountCache()
             recomputeDashboard()
         }
     }

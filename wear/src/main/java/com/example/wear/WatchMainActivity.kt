@@ -37,7 +37,6 @@ import androidx.wear.ambient.AmbientLifecycleObserver
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.PagerDefaults
 import androidx.wear.compose.foundation.pager.rememberPagerState
-import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
 import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.HorizontalPagerScaffold
@@ -239,7 +238,10 @@ private fun WatchAppRoot(
                                 maxFlingPages = 1,
                                 snapAnimationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
                             ),
-                            rotaryScrollableBehavior = RotaryScrollableDefaults.snapBehavior(pagerState)
+                            // Rotary must drive the active page's vertical list, not page turns.
+                            // HorizontalPager defaults to null for exactly this reason; passing a
+                            // snapBehavior here made the crown swipe sideways, which was the bug.
+                            rotaryScrollableBehavior = null
                         ) { page ->
                             AnimatedPage(pageIndex = page, pagerState = pagerState) {
                                 when (page) {

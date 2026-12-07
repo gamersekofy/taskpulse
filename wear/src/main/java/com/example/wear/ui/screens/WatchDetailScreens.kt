@@ -520,7 +520,13 @@ fun WatchWorkItemDetailScreen(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 8.dp)
                     )
-                    ButtonGroup(modifier = Modifier.fillMaxWidth()) {
+                    ButtonGroup(
+                        // No transformedHeight here: inside ColumnScope `this` is a ColumnScope,
+                        // not the lazy item scope, so the previous call silently bound to the
+                        // wrong receiver and broke the item's measured height (causing overlap).
+                        // The parent Column already carries the transformation.
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         FilledTonalButton(
                             onClick = {
                                 haptics.select()

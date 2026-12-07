@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import android.text.format.DateFormat
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -242,8 +243,11 @@ fun WatchWorkItemCard(
         onClick = onInspect,
         transformation = transformation,
         colors = CardDefaults.cardColors(
+            // Opaque container: a translucent accent fill let the parent tint bleed through the
+            // antialiased rounded corners while the card is scaled by the list transformation,
+            // which read as a jagged colour fringe. Blend toward the surface instead.
             containerColor = if (isRunning) {
-                accent.badgeBg.copy(alpha = 0.42f)
+                lerp(MaterialTheme.colorScheme.surfaceContainer, accent.badgeBg, 0.42f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainer
             }

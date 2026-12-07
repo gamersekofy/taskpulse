@@ -17,8 +17,13 @@ class WatchLocalStore(context: Context) {
 
     @Synchronized
     fun saveSnapshot(snapshot: WearSyncSnapshot) {
+        val encoded = WearSyncCodec.encodeSnapshot(snapshot)
+        // Skip the (relatively expensive) JSON encode + disk write when nothing changed. The
+        // coordinator saves on every Firestore / DataLayer emission, which was a steady stream
+        // of redundant writes.
+        if (prefs.getString(KEY_SNAPSHOT_JSON, null) == encoded) return
         prefs.edit()
-            .putString(KEY_SNAPSHOT_JSON, WearSyncCodec.encodeSnapshot(snapshot))
+            .putString(KEY_SNAPSHOT_JSON, encoded)
             .apply()
     }
 

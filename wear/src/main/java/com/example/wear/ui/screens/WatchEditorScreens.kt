@@ -37,9 +37,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import android.text.format.DateFormat
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +69,7 @@ import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkPriority
+import com.example.wear.ui.components.WatchDateTimePicker
 import com.example.wear.ui.components.WatchPresetRow
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
 import com.example.wear.ui.WatchListDefaults
@@ -80,6 +84,12 @@ private enum class PomodoroTunerField(val title: String, val unit: String) {
     BREAK_COUNT("Break Count", "breaks"),
     BREAK_MINUTES("Break Length", "min")
 }
+
+/**
+ * Sentinel target for the "Custom" deadline chip. Using Long.MIN_VALUE keeps the preset list a
+ * plain List<Pair<String, Long>> while making it unambiguous that no real deadline matches it.
+ */
+private const val CUSTOM_DEADLINE_SENTINEL = Long.MIN_VALUE
 
 @Composable
 fun WatchProjectEditorScreen(
@@ -102,6 +112,7 @@ fun WatchProjectEditorScreen(
     var colorKey by remember(existingProject?.id) { mutableStateOf(existingProject?.colorKey ?: WatchProjectColor.CORAL.name) }
     var iconKey by remember(existingProject?.id) { mutableStateOf(existingProject?.iconKey ?: WatchProjectIcon.ROCKET.name) }
     var deadlineMillis by remember(existingProject?.id) { mutableLongStateOf(existingProject?.deadlineMillis ?: 0L) }
+    var showDeadlinePicker by remember(existingProject?.id) { mutableStateOf(false) }
 
     val launchNameInput = rememberWatchTextInputLauncher(
         promptLabel = "Project Name",
@@ -113,6 +124,18 @@ fun WatchProjectEditorScreen(
     ) { description = it }
 
     val canSave = name.trim().isNotEmpty()
+
+    if (showDeadlinePicker) {
+        // Wear has no combined date/time dialog, so WatchDateTimePicker steps through both.
+        WatchDateTimePicker(
+            initialMillis = deadlineMillis,
+            onPicked = { picked ->
+                deadlineMillis = picked
+                showDeadlinePicker = false
+            }
+        )
+        return
+    }
 
     ScreenScaffold(
         scrollState = listState,
@@ -170,14 +193,18 @@ fun WatchProjectEditorScreen(
                     icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                     label = {
                         Text(
-                            // "Type or dictate": the Wear keyboard supports both, so naming
-                            // only dictation made users think typing was unavailable.
-                            text = name.ifBlank { "Type or dictate name" },
+                            // Keep it clean: the Wear keyboard offers both typing and dictation,
+                            // so a long hint is unnecessary noise.
+                            text = name.ifBlank { "Name" },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    secondaryLabel = { Text("Project name (voice/keyboard)") }
+                    secondaryLabel = if (name.isBlank()) {
+                        { Text("Project name") }
+                    } else {
+                        null
+                    }
                 )
             }
 
@@ -218,16 +245,18 @@ fun WatchProjectEditorScreen(
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 4.dp),
-                    // Centre a compact group rather than stretching swatches to the edges.
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    // Six 38dp swatches plus gaps are wider than a watch screen, which squeezed
+                    // the last one into an oval. Use weight so they divide the width evenly and
+                    // keep their aspect ratio via aspectRatio(1f).
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     WatchProjectColor.entries.forEach { entry ->
                         val selected = colorKey == entry.name
                         Box(
                             modifier = Modifier
-                                // Larger visible swatch + tap target (was 30.dp).
-                                .size(38.dp)
+                                .weight(1f)
+                                .aspectRatio(1f)
                                 .clip(CircleShape)
                                 .background(entry.accent)
                                 .then(
@@ -330,23 +359,45 @@ fun WatchProjectEditorScreen(
                     "None" to 0L,
                     "+3d" to in3d,
                     "1 Wk" to nextWk,
-                    "2 Wk" to in2Wk
+                    "2 Wk" to in2Wk,
+                    "Custom" to CUSTOM_DEADLINE_SENTINEL
                 )
                 WatchPresetRow(
                     options = presets.map { (label, target) ->
-                        val selected = if (target == 0L) {
-                            deadlineMillis <= 0L
-                        } else {
-                            deadlineMillis > 0L && SharedTimeFormatting.isSameDay(deadlineMillis, target)
+                        val selected = when {
+                            target == 0L -> deadlineMillis <= 0L
+                            target == CUSTOM_DEADLINE_SENTINEL -> false
+                            else -> deadlineMillis > 0L &&
+                                SharedTimeFormatting.isSameDay(deadlineMillis, target)
                         }
                         label to selected
                     },
                     onSelect = { index ->
                         haptics.select()
-                        deadlineMillis = presets[index].second
+                        val target = presets[index].second
+                        if (target == CUSTOM_DEADLINE_SENTINEL) {
+                            showDeadlinePicker = true
+                        } else {
+                            deadlineMillis = target
+                        }
                     },
                     modifier = Modifier.transformedHeight(this, transformationSpec)
                 )
+            }
+
+            if (deadlineMillis > 0L) {
+                item(key = "pe_deadline_value") {
+                    Text(
+                        text = SharedTimeFormatting.formatDateTime(
+                            deadlineMillis,
+                            hasTime = false,
+                            is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
             }
         }
     }
@@ -389,6 +440,7 @@ fun WatchWorkItemEditorScreen(
     var scheduledStartMillis by remember(existingItem?.id) { mutableLongStateOf(existingItem?.scheduledStartMillis ?: 0L) }
     var scheduleHasTime by remember(existingItem?.id) { mutableStateOf(existingItem?.scheduleHasTime ?: true) }
     var deadlineMillis by remember(existingItem?.id) { mutableLongStateOf(existingItem?.deadlineMillis ?: 0L) }
+    var showDeadlinePicker by remember(existingItem?.id) { mutableStateOf(false) }
 
     var workPeriods by remember(existingItem?.id) {
         mutableIntStateOf((existingItem?.effectiveWorkPeriods ?: 2L).toInt().coerceIn(1, 12))
@@ -428,6 +480,17 @@ fun WatchWorkItemEditorScreen(
             onDone = {
                 haptics.confirm()
                 activeStepperField = null
+            }
+        )
+        return
+    }
+
+    if (showDeadlinePicker) {
+        WatchDateTimePicker(
+            initialMillis = deadlineMillis,
+            onPicked = { picked ->
+                deadlineMillis = picked
+                showDeadlinePicker = false
             }
         )
         return
@@ -513,8 +576,8 @@ fun WatchWorkItemEditorScreen(
                     icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                     label = {
                         Text(
-                            // The Wear keyboard supports typing and dictation alike.
-                            text = title.ifBlank { "Type or dictate title" },
+                            // See the project editor: keep the hint short and clean.
+                            text = title.ifBlank { "Name" },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -689,20 +752,27 @@ fun WatchWorkItemEditorScreen(
                     "None" to 0L,
                     "Today" to todayEod,
                     "Tmrw" to tomorrowEod,
-                    "+3d" to threeDaysEod
+                    "+3d" to threeDaysEod,
+                    "Custom" to CUSTOM_DEADLINE_SENTINEL
                 )
                 WatchPresetRow(
                     options = deadlineOptions.map { (label, target) ->
-                        val selected = if (target == 0L) {
-                            deadlineMillis <= 0L
-                        } else {
-                            deadlineMillis > 0L && SharedTimeFormatting.isSameDay(deadlineMillis, target)
+                        val selected = when {
+                            target == 0L -> deadlineMillis <= 0L
+                            target == CUSTOM_DEADLINE_SENTINEL -> false
+                            else -> deadlineMillis > 0L &&
+                                SharedTimeFormatting.isSameDay(deadlineMillis, target)
                         }
                         label to selected
                     },
                     onSelect = { index ->
                         haptics.select()
-                        deadlineMillis = deadlineOptions[index].second
+                        val target = deadlineOptions[index].second
+                        if (target == CUSTOM_DEADLINE_SENTINEL) {
+                            showDeadlinePicker = true
+                        } else {
+                            deadlineMillis = target
+                        }
                     },
                     modifier = Modifier.transformedHeight(this, transformationSpec)
                 )

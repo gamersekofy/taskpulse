@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -50,6 +51,7 @@ import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CircularProgressIndicatorDefaults
+import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
@@ -507,18 +509,18 @@ private fun ActivePomodoroHeroRing(
                 }
             }
 
-            Button(
+            // Compact icon instead of a long "Options & Details" label, which dominated the
+            // bottom of the ring on a round display.
+            CompactButton(
                 onClick = onInspect,
                 colors = ButtonDefaults.childButtonColors(),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                 modifier = Modifier
-                    .height(28.dp)
                     .testTag("watch_active_details_button")
             ) {
-                Text(
-                    text = "Options & Details",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Session options and details",
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
