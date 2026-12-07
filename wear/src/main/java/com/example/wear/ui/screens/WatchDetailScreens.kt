@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import android.text.format.DateFormat
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -82,6 +83,7 @@ import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.rememberWatchHaptics
 import com.example.wear.ui.rememberNow
+import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
 
@@ -152,9 +154,12 @@ fun WatchProjectDetailScreen(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
+                // Clip list content to the scaffold bounds so items scrolling out do not
+                // draw over the TimeText / elements above them.
+                .clipToBounds()
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "proj_header") {
@@ -231,13 +236,19 @@ fun WatchProjectDetailScreen(
                         interactionSource = deleteInteraction,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            // Explicit contrast: onErrorContainer on an errorContainer fill was
+                            // hard to read against the dark red button.
+                            contentColor = MaterialTheme.colorScheme.error
                         ),
                         modifier = Modifier
                             .animateWidth(deleteInteraction)
                             .testTag("watch_project_delete_button")
                     ) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Delete project")
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Delete project",
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
@@ -421,9 +432,12 @@ fun WatchWorkItemDetailScreen(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
+                // Clip list content to the scaffold bounds so items scrolling out do not
+                // draw over the TimeText / elements above them.
+                .clipToBounds()
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "item_summary") {
@@ -637,15 +651,28 @@ fun WatchWorkItemDetailScreen(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        contentColor = MaterialTheme.colorScheme.error
                     ),
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_item_delete"),
-                    icon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                    label = { Text("Delete") }
+                    // Explicit tint: inheriting `onErrorContainer` on an errorContainer fill gave
+                    // a muddy, low-contrast icon against the dark red button.
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = "Delete",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 )
             }
         }
@@ -683,9 +710,12 @@ fun WatchAccountSyncScreen(
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
+                // Clip list content to the scaffold bounds so items scrolling out do not
+                // draw over the TimeText / elements above them.
+                .clipToBounds()
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "acc_header") {

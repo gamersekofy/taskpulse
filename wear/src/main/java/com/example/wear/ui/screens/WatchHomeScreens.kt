@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +77,7 @@ import com.example.wear.data.snapshot
 import com.example.wear.data.statusEnum
 import com.example.wear.ui.components.WatchDeadlineChip
 import com.example.wear.ui.rememberNow
+import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
@@ -172,9 +174,16 @@ fun WatchFocusPage(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = if (activeItem != null) PaddingValues(horizontal = 10.dp, vertical = 14.dp) else contentPadding,
+            contentPadding = if (activeItem != null) {
+                // Keep the scaffold's edge padding so the hero ring clears the bezel and TimeText.
+                WatchListDefaults.edgeAwareContentPadding(PaddingValues(horizontal = 10.dp))
+            } else {
+                WatchListDefaults.edgeAwareContentPadding(contentPadding)
+            },
             modifier = Modifier
                 .fillMaxSize()
+                // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
+                .clipToBounds()
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             if (activeItem != null) {
@@ -715,30 +724,42 @@ fun WatchProjectsPage(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
+                // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
+                .clipToBounds()
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "projects_title") {
+                // Centred title: on a round display a left-aligned title is clipped by the bezel.
+                // The sync chip gets its own compact, right-aligned row below instead of
+                // competing for the same narrow top line.
+                Text(
+                    text = "Projects",
+                    style = WatchHeroSerifStyle,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
+            item(key = "projects_sync_chip") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Projects",
-                        style = WatchHeroSerifStyle,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
                     Button(
                         onClick = onOpenAccount,
                         colors = ButtonDefaults.filledTonalButtonColors(),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier
-                            .height(26.dp)
+                            .height(28.dp)
                             .testTag("watch_projects_sync_chip")
                     ) {
                         Text(
@@ -952,7 +973,7 @@ fun WatchSchedulePage(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "schedule_title") {
@@ -960,7 +981,10 @@ fun WatchSchedulePage(
                     text = "Schedule",
                     style = WatchHeroSerifStyle,
                     color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
 

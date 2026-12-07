@@ -35,9 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -63,7 +66,9 @@ import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkPriority
+import com.example.wear.ui.components.WatchPresetRow
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
+import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
 import com.example.wear.ui.theme.WatchHeroSerifStyle
@@ -136,9 +141,11 @@ fun WatchProjectEditorScreen(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
+                // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
+                .clipToBounds()
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "pe_header") {
@@ -163,46 +170,15 @@ fun WatchProjectEditorScreen(
                     icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                     label = {
                         Text(
-                            text = name.ifBlank { "Tap to dictate name" },
+                            // "Type or dictate": the Wear keyboard supports both, so naming
+                            // only dictation made users think typing was unavailable.
+                            text = name.ifBlank { "Type or dictate name" },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     secondaryLabel = { Text("Project name (voice/keyboard)") }
                 )
-            }
-
-            if (name.isBlank()) {
-                item(key = "pe_quick_names") {
-                    val quick1 = remember { MutableInteractionSource() }
-                    val quick2 = remember { MutableInteractionSource() }
-                    ButtonGroup(
-                        modifier = Modifier
-                            .transformedHeight(this, transformationSpec)
-                            .fillMaxWidth()
-                    ) {
-                        Button(
-                            onClick = { haptics.select(); name = "Deep Work" },
-                            interactionSource = quick1,
-                            colors = ButtonDefaults.filledTonalButtonColors(),
-                            modifier = Modifier.weight(1f).animateWidth(quick1)
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text("Deep Work", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        Button(
-                            onClick = { haptics.select(); name = "Sprint" },
-                            interactionSource = quick2,
-                            colors = ButtonDefaults.filledTonalButtonColors(),
-                            modifier = Modifier.weight(1f).animateWidth(quick2)
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text("Sprint", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
             }
 
             item(key = "pe_desc") {
@@ -242,13 +218,16 @@ fun WatchProjectEditorScreen(
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    // Centre a compact group rather than stretching swatches to the edges.
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     WatchProjectColor.entries.forEach { entry ->
                         val selected = colorKey == entry.name
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                // Larger visible swatch + tap target (was 30.dp).
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(entry.accent)
                                 .then(
@@ -266,7 +245,7 @@ fun WatchProjectEditorScreen(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = entry.label,
                                     tint = Color.Black,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -290,19 +269,24 @@ fun WatchProjectEditorScreen(
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    // Tighter vertical rhythm: the previous 6.dp left large gaps between rows.
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     val activeAccent = WatchProjectColor.safeValueOf(colorKey)
                     iconRows.forEach { rowIcons ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            // Pack the icons towards the centre with a small fixed gap instead of
+                            // SpaceEvenly, which spread them to the screen edges.
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             rowIcons.forEach { entry ->
                                 val selected = iconKey == entry.name
                                 Box(
+                                    // 40.dp visible disc, comfortably tappable, was 32.dp.
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .background(
                                             if (selected) activeAccent.accent else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -318,7 +302,7 @@ fun WatchProjectEditorScreen(
                                         imageVector = entry.vector,
                                         contentDescription = entry.label,
                                         tint = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -348,36 +332,21 @@ fun WatchProjectEditorScreen(
                     "1 Wk" to nextWk,
                     "2 Wk" to in2Wk
                 )
-                Row(
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    presets.forEach { (label, target) ->
+                WatchPresetRow(
+                    options = presets.map { (label, target) ->
                         val selected = if (target == 0L) {
                             deadlineMillis <= 0L
                         } else {
                             deadlineMillis > 0L && SharedTimeFormatting.isSameDay(deadlineMillis, target)
                         }
-                        Button(
-                            onClick = {
-                                haptics.select()
-                                deadlineMillis = target
-                            },
-                            colors = if (selected) {
-                                ButtonDefaults.buttonColors()
-                            } else {
-                                ButtonDefaults.filledTonalButtonColors()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            }
-                        }
-                    }
-                }
+                        label to selected
+                    },
+                    onSelect = { index ->
+                        haptics.select()
+                        deadlineMillis = presets[index].second
+                    },
+                    modifier = Modifier.transformedHeight(this, transformationSpec)
+                )
             }
         }
     }
@@ -515,9 +484,11 @@ fun WatchWorkItemEditorScreen(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
+                // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
+                .clipToBounds()
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "wi_header") {
@@ -542,45 +513,13 @@ fun WatchWorkItemEditorScreen(
                     icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                     label = {
                         Text(
-                            text = title.ifBlank { "Tap to dictate title" },
+                            // The Wear keyboard supports typing and dictation alike.
+                            text = title.ifBlank { "Type or dictate title" },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 )
-            }
-
-            if (title.isBlank()) {
-                item(key = "wi_quick_titles") {
-                    val q1 = remember { MutableInteractionSource() }
-                    val q2 = remember { MutableInteractionSource() }
-                    ButtonGroup(
-                        modifier = Modifier
-                            .transformedHeight(this, transformationSpec)
-                            .fillMaxWidth()
-                    ) {
-                        Button(
-                            onClick = { haptics.select(); title = "Focus Sprint" },
-                            interactionSource = q1,
-                            colors = ButtonDefaults.filledTonalButtonColors(),
-                            modifier = Modifier.weight(1f).animateWidth(q1)
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text("Sprint", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        Button(
-                            onClick = { haptics.select(); title = "Review" },
-                            interactionSource = q2,
-                            colors = ButtonDefaults.filledTonalButtonColors(),
-                            modifier = Modifier.weight(1f).animateWidth(q2)
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text("Review", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
             }
 
             if (projects.isNotEmpty()) {
@@ -752,32 +691,21 @@ fun WatchWorkItemEditorScreen(
                     "Tmrw" to tomorrowEod,
                     "+3d" to threeDaysEod
                 )
-                Row(
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    deadlineOptions.forEach { (label, target) ->
+                WatchPresetRow(
+                    options = deadlineOptions.map { (label, target) ->
                         val selected = if (target == 0L) {
                             deadlineMillis <= 0L
                         } else {
                             deadlineMillis > 0L && SharedTimeFormatting.isSameDay(deadlineMillis, target)
                         }
-                        Button(
-                            onClick = {
-                                haptics.select()
-                                deadlineMillis = target
-                            },
-                            colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            }
-                        }
-                    }
-                }
+                        label to selected
+                    },
+                    onSelect = { index ->
+                        haptics.select()
+                        deadlineMillis = deadlineOptions[index].second
+                    },
+                    modifier = Modifier.transformedHeight(this, transformationSpec)
+                )
             }
 
             item(key = "wi_start_label") {
@@ -818,11 +746,19 @@ fun WatchWorkItemEditorScreen(
                                 scheduleHasTime = hasTime
                             },
                             colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                            // Match WatchPresetRow: default padding squeezes these 4-up labels.
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
