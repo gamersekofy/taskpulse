@@ -14,8 +14,8 @@ android {
     applicationId = "com.miaucorp.taskpulse"
     minSdk = 30
     targetSdk = 36
-    versionCode = 360010005
-    versionName = "4.1-wear"
+    versionCode = 360010006
+    versionName = "4.2-wear"
   }
 
   signingConfigs {

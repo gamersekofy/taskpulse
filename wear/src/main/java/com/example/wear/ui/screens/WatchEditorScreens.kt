@@ -243,7 +243,6 @@ fun WatchProjectEditorScreen(
             item(key = "pe_colors") {
                 Row(
                     modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     // Six 38dp swatches plus gaps are wider than a watch screen, which squeezed
@@ -296,7 +295,6 @@ fun WatchProjectEditorScreen(
                 val iconRows = remember { WatchProjectIcon.entries.chunked(4) }
                 Column(
                     modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     // Tighter vertical rhythm: the previous 6.dp left large gaps between rows.
@@ -382,8 +380,7 @@ fun WatchProjectEditorScreen(
                         } else {
                             deadlineMillis = target
                         }
-                    },
-                    modifier = Modifier.transformedHeight(this, transformationSpec)
+                    }
                 )
             }
 
@@ -634,9 +631,7 @@ fun WatchWorkItemEditorScreen(
 
             item(key = "wi_priority") {
                 ButtonGroup(
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     WatchWorkPriority.entries.forEach { p ->
                         val interaction = remember(p) { MutableInteractionSource() }
@@ -775,8 +770,7 @@ fun WatchWorkItemEditorScreen(
                         } else {
                             deadlineMillis = target
                         }
-                    },
-                    modifier = Modifier.transformedHeight(this, transformationSpec)
+                    }
                 )
             }
 
@@ -811,9 +805,7 @@ fun WatchWorkItemEditorScreen(
                     Triple("Tmrw", tmrwAnytime, false)
                 )
                 Row(
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     startOptions.forEach { (label, target, hasTime) ->

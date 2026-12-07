@@ -2,8 +2,6 @@ package com.example.wear.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,14 +14,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import com.example.wear.ui.icons.WatchSyncAndEditorIcons
+import androidx.compose.material.icons.rounded.Settings
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,7 +45,6 @@ import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CircularProgressIndicatorDefaults
 import androidx.wear.compose.material3.CompactButton
-import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
@@ -145,38 +141,21 @@ fun WatchFocusPage(
     }
 
     ScreenScaffold(
-        scrollState = listState,
-        edgeButton = {
-            if (activeItem == null) {
-                EdgeButton(
-                    onClick = {
-                        haptics.select()
-                        onAddWorkItem()
-                    },
-                    modifier = Modifier
-                        .testTag("watch_focus_add_item_button")
-                        .scrollable(
-                            listState,
-                            orientation = Orientation.Vertical,
-                            reverseDirection = true,
-                            overscrollEffect = rememberOverscrollEffect()
-                        )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(" Item")
-                }
-            }
-        }
+        scrollState = listState
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = if (activeItem != null) {
-                // Keep the scaffold's edge padding so the hero ring clears the bezel and TimeText.
-                WatchListDefaults.edgeAwareContentPadding(PaddingValues(horizontal = 10.dp))
+                // Keep top=0 so the active ring centers in the bezel, while preserving bottom
+                // padding so scrolled items clear the pager indicator and bottom curve.
+                WatchListDefaults.edgeAwareContentPadding(
+                    PaddingValues(
+                        start = 10.dp,
+                        end = 10.dp,
+                        top = 0.dp,
+                        bottom = contentPadding.calculateBottomPadding()
+                    )
+                )
             } else {
                 WatchListDefaults.edgeAwareContentPadding(contentPadding)
             },
@@ -219,7 +198,37 @@ fun WatchFocusPage(
                         )
                     }
                 }
+
+                item(key = "focus_active_actions") {
+                    WatchTopActionsRow(
+                        addContentDescription = "New work item",
+                        addTestTag = "watch_focus_add_item_button",
+                        onAdd = {
+                            haptics.select()
+                            onAddWorkItem()
+                        },
+                        onOpenSettings = {
+                            haptics.select()
+                            onOpenAccount()
+                        }
+                    )
+                }
             } else {
+                item(key = "focus_top_actions") {
+                    WatchTopActionsRow(
+                        addContentDescription = "New work item",
+                        addTestTag = "watch_focus_add_item_button",
+                        onAdd = {
+                            haptics.select()
+                            onAddWorkItem()
+                        },
+                        onOpenSettings = {
+                            haptics.select()
+                            onOpenAccount()
+                        }
+                    )
+                }
+
                 if (data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
                     item(key = "setup_banner") {
                         WatchUnlinkedBannerCard(
@@ -282,7 +291,7 @@ fun WatchFocusPage(
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = "Tap + Item to plan your next Pomodoro sprint.",
+                                    text = "Tap + above to plan your next Pomodoro sprint.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -338,17 +347,6 @@ fun WatchFocusPage(
                 }
             }
 
-            item(key = "account_footer") {
-                WatchSyncStatusPillCard(
-                    data = data,
-                    transformation = rememberSurfaceTransformation(transformationSpec),
-                    modifier = Modifier.transformedHeight(this, transformationSpec),
-                    onClick = {
-                        haptics.select()
-                        onOpenAccount()
-                    }
-                )
-            }
         }
     }
 }
@@ -719,30 +717,7 @@ fun WatchProjectsPage(
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     ScreenScaffold(
-        scrollState = listState,
-        edgeButton = {
-            EdgeButton(
-                onClick = {
-                    haptics.select()
-                    onAddProject()
-                },
-                modifier = Modifier
-                    .testTag("watch_projects_add_button")
-                    .scrollable(
-                        listState,
-                        orientation = Orientation.Vertical,
-                        reverseDirection = true,
-                        overscrollEffect = rememberOverscrollEffect()
-                    )
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(" Project")
-            }
-        }
+        scrollState = listState
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -754,9 +729,6 @@ fun WatchProjectsPage(
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "projects_title") {
-                // Centred title: on a round display a left-aligned title is clipped by the bezel.
-                // The sync chip gets its own compact, right-aligned row below instead of
-                // competing for the same narrow top line.
                 Text(
                     text = "Projects",
                     style = WatchHeroSerifStyle,
@@ -768,28 +740,19 @@ fun WatchProjectsPage(
                 )
             }
 
-            item(key = "projects_sync_chip") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onOpenAccount,
-                        colors = ButtonDefaults.filledTonalButtonColors(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier
-                            .height(28.dp)
-                            .testTag("watch_projects_sync_chip")
-                    ) {
-                        Text(
-                            text = data.syncMode.shortLabel,
-                            style = MaterialTheme.typography.labelSmall
-                        )
+            item(key = "projects_top_actions") {
+                WatchTopActionsRow(
+                    addContentDescription = "New project",
+                    addTestTag = "watch_projects_add_button",
+                    onAdd = {
+                        haptics.select()
+                        onAddProject()
+                    },
+                    onOpenSettings = {
+                        haptics.select()
+                        onOpenAccount()
                     }
-                }
+                )
             }
 
             if (data.projectsWithStats.isEmpty()) {
@@ -916,7 +879,8 @@ fun WatchSchedulePage(
     data: WatchDashboardData,
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit,
-    onAddWorkItem: () -> Unit
+    onAddWorkItem: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -983,30 +947,7 @@ fun WatchSchedulePage(
     }
 
     ScreenScaffold(
-        scrollState = listState,
-        edgeButton = {
-            EdgeButton(
-                onClick = {
-                    haptics.select()
-                    onAddWorkItem()
-                },
-                modifier = Modifier
-                    .testTag("watch_schedule_add_button")
-                    .scrollable(
-                        listState,
-                        orientation = Orientation.Vertical,
-                        reverseDirection = true,
-                        overscrollEffect = rememberOverscrollEffect()
-                    )
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(" Work Item")
-            }
-        }
+        scrollState = listState
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -1025,6 +966,21 @@ fun WatchSchedulePage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
+            item(key = "schedule_top_actions") {
+                WatchTopActionsRow(
+                    addContentDescription = "New work item",
+                    addTestTag = "watch_schedule_add_button",
+                    onAdd = {
+                        haptics.select()
+                        onAddWorkItem()
+                    },
+                    onOpenSettings = {
+                        haptics.select()
+                        onOpenSettings()
+                    }
                 )
             }
 
@@ -1213,54 +1169,39 @@ private fun WatchUnlinkedBannerCard(
 }
 
 @Composable
-private fun WatchSyncStatusPillCard(
-    data: WatchDashboardData,
-    transformation: SurfaceTransformation,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+private fun WatchTopActionsRow(
+    addContentDescription: String,
+    addTestTag: String,
+    onAdd: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
-    val icon = when (data.syncMode) {
-        SyncConnectionMode.HYBRID_CLOUD_AND_PHONE, SyncConnectionMode.DIRECT_CLOUD -> WatchSyncAndEditorIcons.CloudDone
-        SyncConnectionMode.PHONE_BRIDGED -> WatchSyncAndEditorIcons.Sync
-        else -> WatchSyncAndEditorIcons.CloudOff
-    }
-    Card(
-        onClick = onClick,
-        transformation = transformation,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = modifier
+    Row(
+        modifier = Modifier
             .fillMaxWidth()
-            .testTag("watch_sync_status_card")
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        IconButton(
+            onClick = onAdd,
+            colors = IconButtonDefaults.filledIconButtonColors(),
+            modifier = Modifier.testTag(addTestTag)
         ) {
             Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
+                imageVector = Icons.Rounded.Add,
+                contentDescription = addContentDescription
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = data.syncMode.label,
-                    style = MaterialTheme.typography.labelMedium
-                )
-                val subtitle = buildString {
-                    if (data.userEmail.isNotBlank()) append(data.userEmail)
-                    else append("Account & Sync settings")
-                    if (data.pendingQueueCount > 0) append(" • ${data.pendingQueueCount} queued")
-                }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        }
+        IconButton(
+            onClick = onOpenSettings,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(),
+            modifier = Modifier.testTag("watch_settings_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Settings"
+            )
         }
     }
 }
+

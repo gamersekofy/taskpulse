@@ -9,10 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -181,8 +183,12 @@ private fun WatchAppRoot(
     LaunchedEffect(watchViewModel) {
         watchViewModel.events.collect { msg ->
             bannerMessage = msg
-            delay(2400L)
-            if (bannerMessage == msg) bannerMessage = null
+        }
+    }
+    LaunchedEffect(bannerMessage) {
+        if (bannerMessage != null) {
+            delay(3200L)
+            bannerMessage = null
         }
     }
 
@@ -293,7 +299,8 @@ private fun WatchAppRoot(
                                             data = dashboardData,
                                             onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                             onToggleFocus = toggleFocusWithPermission,
-                                            onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) }
+                                            onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
+                                            onOpenSettings = { navController.navigate(WatchRoutes.ACCOUNT) }
                                         )
                                     }
                                 }
@@ -447,16 +454,18 @@ private fun WatchAppRoot(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 14.dp, start = 20.dp, end = 20.dp)
-                        .clip(CircleShape)
+                        .padding(bottom = 22.dp, start = 24.dp, end = 24.dp)
+                        .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clickable { bannerMessage = null }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = bannerMessage.orEmpty(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

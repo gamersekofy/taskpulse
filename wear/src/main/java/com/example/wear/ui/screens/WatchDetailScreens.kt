@@ -121,30 +121,7 @@ fun WatchProjectDetailScreen(
     val icon = WatchProjectIcon.safeValueOf(project?.iconKey ?: "ROCKET")
 
     ScreenScaffold(
-        scrollState = listState,
-        edgeButton = {
-            EdgeButton(
-                onClick = {
-                    haptics.select()
-                    onAddWorkItem()
-                },
-                modifier = Modifier
-                    .testTag("watch_project_add_item_button")
-                    .scrollable(
-                        listState,
-                        orientation = Orientation.Vertical,
-                        reverseDirection = true,
-                        overscrollEffect = rememberOverscrollEffect()
-                    )
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(" Work Item")
-            }
-        }
+        scrollState = listState
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -202,26 +179,49 @@ fun WatchProjectDetailScreen(
             }
 
             item(key = "proj_actions") {
+                val addInteraction = remember { MutableInteractionSource() }
                 val editInteraction = remember { MutableInteractionSource() }
                 val deleteInteraction = remember { MutableInteractionSource() }
                 ButtonGroup(
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    FilledTonalButton(
+                    IconButton(
+                        onClick = {
+                            haptics.select()
+                            onAddWorkItem()
+                        },
+                        interactionSource = addInteraction,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = accent.accent,
+                            contentColor = Color.Black
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .animateWidth(addInteraction)
+                            .testTag("watch_project_add_item")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "New work item"
+                        )
+                    }
+                    IconButton(
                         onClick = {
                             haptics.select()
                             onEditProject()
                         },
                         interactionSource = editInteraction,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(),
                         modifier = Modifier
                             .weight(1f)
                             .animateWidth(editInteraction)
-                            .testTag("watch_project_edit_button"),
-                        icon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Edit") }
-                    )
+                            .testTag("watch_project_edit_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit project"
+                        )
+                    }
                     IconButton(
                         onClick = {
                             haptics.select()
@@ -235,6 +235,7 @@ fun WatchProjectDetailScreen(
                             contentColor = MaterialTheme.colorScheme.error
                         ),
                         modifier = Modifier
+                            .weight(1f)
                             .animateWidth(deleteInteraction)
                             .testTag("watch_project_delete_button")
                     ) {
@@ -249,9 +250,7 @@ fun WatchProjectDetailScreen(
 
             item(key = "proj_filters") {
                 ButtonGroup(
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     WatchProjectFilter.entries.forEach { option ->
                         val interaction = remember(option) { MutableInteractionSource() }
@@ -485,9 +484,7 @@ fun WatchWorkItemDetailScreen(
                 val minusInteraction = remember { MutableInteractionSource() }
                 val plusInteraction = remember { MutableInteractionSource() }
                 Column(
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     LiveItemProgressLabel(
@@ -744,10 +741,13 @@ fun WatchAccountSyncScreen(
         ) {
             item(key = "acc_header") {
                 Text(
-                    text = "Account & Sync",
+                    text = "Settings",
                     style = WatchHeroSerifStyle,
                     color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(horizontal = 6.dp)
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp)
                 )
             }
 
@@ -768,8 +768,8 @@ fun WatchAccountSyncScreen(
                         Text(
                             text = buildString {
                                 append(if (data.userName.isNotBlank()) "${data.userName}\n" else "")
-                                append(if (data.userEmail.isNotBlank()) data.userEmail else "Not signed in directly on watch")
-                                if (data.pendingQueueCount > 0) append("\nPending offline edits: ${data.pendingQueueCount}")
+                                append(if (data.userEmail.isNotBlank()) data.userEmail else "Not signed in on watch")
+                                if (data.pendingQueueCount > 0) append("\nPending edits: ${data.pendingQueueCount}")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -791,8 +791,8 @@ fun WatchAccountSyncScreen(
                             .fillMaxWidth()
                             .testTag("watch_google_signin_button"),
                         icon = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
-                        label = { Text("Sign in with Google") },
-                        secondaryLabel = { Text("Direct cloud sync on LTE/Wi-Fi") }
+                        label = { Text("Google Sign-In") },
+                        secondaryLabel = { Text("Cloud sync") }
                     )
                 }
             }
@@ -809,7 +809,7 @@ fun WatchAccountSyncScreen(
                         .fillMaxWidth()
                         .testTag("watch_sync_phone_button"),
                     icon = { Icon(WatchSyncAndEditorIcons.Sync, contentDescription = null) },
-                    label = { Text("Sync from Phone") }
+                    label = { Text("Sync Phone") }
                 )
             }
 
@@ -825,7 +825,7 @@ fun WatchAccountSyncScreen(
                         .fillMaxWidth()
                         .testTag("watch_open_phone_button"),
                     icon = { Icon(WatchSyncAndEditorIcons.PhoneAndroid, contentDescription = null) },
-                    label = { Text("Open Phone App") }
+                    label = { Text("Open on Phone") }
                 )
             }
 
@@ -842,7 +842,7 @@ fun WatchAccountSyncScreen(
                             .fillMaxWidth()
                             .testTag("watch_grant_notif_button"),
                         icon = { Icon(WatchTimerAndNotificationIcons.NotificationsActive, contentDescription = null) },
-                        label = { Text("Enable Live Alerts") }
+                        label = { Text("Live Alerts") }
                     )
                 }
             }
@@ -860,7 +860,7 @@ fun WatchAccountSyncScreen(
                             .fillMaxWidth()
                             .testTag("watch_signout_button"),
                         icon = { Icon(WatchSyncAndEditorIcons.Logout, contentDescription = null) },
-                        label = { Text("Sign Out (Watch)") }
+                        label = { Text("Sign Out") }
                     )
                 }
             }

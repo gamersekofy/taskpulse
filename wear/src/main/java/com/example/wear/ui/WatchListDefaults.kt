@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 object WatchListDefaults {
 
     private val edgeExtraTop = 24.dp
-    private val edgeExtraBottom = 12.dp
+    private val edgeExtraBottom = 22.dp
 
     /**
      * Extends the `contentPadding` that `ScreenScaffold` provides with extra top/bottom space,
