@@ -6,11 +6,16 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.wear.remote.interactions.RemoteActivityHelper
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -31,6 +36,18 @@ object WatchAuthHelper {
         is Activity -> this
         is ContextWrapper -> baseContext.findActivity()
         else -> null
+    }
+
+    private fun extractGoogleIdToken(cred: Credential): String? {
+        if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            return GoogleIdTokenCredential.createFrom(cred.data).idToken
+        }
+        return null
+    }
+
+    suspend fun signInWithIdToken(idToken: String): Result<Unit> = runCatching {
+        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+        Unit
     }
 
     fun signInWithGoogle(
@@ -56,24 +73,42 @@ object WatchAuthHelper {
             ""
         }
         if (clientId.isBlank()) {
-            onError("Google Sign-In configuration missing.")
+            onError("Sign-In config missing. Try Phone Sync.")
             return
         }
         val activity = context.findActivity()
         if (activity == null) {
-            onError("Unable to launch Google Sign-In from this context.")
+            onError("Unable to launch Google Sign-In.")
             return
         }
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
+        val primaryRequest = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
+            .build()
+
+        val fallbackOption = GetGoogleIdOption.Builder()
+            .setServerClientId(clientId)
+            .setFilterByAuthorizedAccounts(false)
+            .setAutoSelectEnabled(false)
+            .build()
+        val fallbackRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(fallbackOption)
             .build()
 
         scope.launch {
             try {
-                val cred = credentialManager.getCredential(activity, request).credential
-                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                val cred = try {
+                    credentialManager.getCredential(activity, primaryRequest).credential
+                } catch (primaryErr: NoCredentialException) {
+                    Log.w("WatchAuth", "Primary GetSignInWithGoogleOption had no credentials, trying GetGoogleIdOption", primaryErr)
+                    credentialManager.getCredential(activity, fallbackRequest).credential
+                } catch (primaryUnsupported: GetCredentialUnsupportedException) {
+                    Log.w("WatchAuth", "Primary GetSignInWithGoogleOption unsupported, trying GetGoogleIdOption", primaryUnsupported)
+                    credentialManager.getCredential(activity, fallbackRequest).credential
+                }
+
+                val token = extractGoogleIdToken(cred)
+                if (!token.isNullOrBlank()) {
                     Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                     onSuccess()
                 } else {
@@ -89,6 +124,20 @@ object WatchAuthHelper {
                     onError("Google Sign-In failed: $msg")
                 } else {
                     onCancelled()
+                }
+            } catch (e: NoCredentialException) {
+                Log.w("WatchAuth", "No watch credentials available", e)
+                onError("No watch Google credential. Try Sign In via Phone.")
+            } catch (e: GetCredentialUnsupportedException) {
+                Log.w("WatchAuth", "Credential Manager unsupported on watch", e)
+                onError("Watch sign-in unsupported. Use Sign In via Phone.")
+            } catch (e: GetCredentialException) {
+                Log.e("WatchAuth", "Credential sign-in error", e)
+                val msg = e.localizedMessage.orEmpty()
+                if (msg.contains("no credential", ignoreCase = true)) {
+                    onError("No watch Google credential. Try Sign In via Phone.")
+                } else {
+                    onError(msg.ifBlank { "Watch Google Sign-In failed." })
                 }
             } catch (e: Exception) {
                 Log.e("WatchAuth", "Sign-in failed", e)

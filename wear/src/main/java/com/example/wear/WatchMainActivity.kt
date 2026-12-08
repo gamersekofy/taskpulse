@@ -1,8 +1,10 @@
 package com.example.wear
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -16,20 +18,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -54,17 +61,17 @@ import com.example.wear.data.WatchWorkStatus
 import com.example.wear.data.statusEnum
 import com.example.wear.liveupdates.WatchPomodoroForegroundService
 import com.example.wear.liveupdates.WatchPomodoroNotificationHelper
-import com.example.wear.ui.WatchViewModel
+import com.example.wear.surfaces.WatchSurfaceUpdater
 import com.example.wear.ui.LazyPagerPage
-import android.text.format.DateFormat
-import androidx.compose.ui.platform.LocalConfiguration
 import com.example.wear.ui.LocalComposeClock
 import com.example.wear.ui.LocalIs24HourFormat
+import com.example.wear.ui.WatchViewModel
 import com.example.wear.ui.screens.WatchAccountSyncScreen
 import com.example.wear.ui.screens.WatchFocusPage
 import com.example.wear.ui.screens.WatchProjectDetailScreen
 import com.example.wear.ui.screens.WatchProjectEditorScreen
 import com.example.wear.ui.screens.WatchProjectsPage
+import com.example.wear.ui.screens.WatchQuickAddScreen
 import com.example.wear.ui.screens.WatchSchedulePage
 import com.example.wear.ui.screens.WatchWorkItemDetailScreen
 import com.example.wear.ui.screens.WatchWorkItemEditorScreen
@@ -79,6 +86,7 @@ private object WatchRoutes {
     const val ITEM_DETAIL = "item/{itemId}"
     const val EDIT_PROJECT = "edit_project?projectId={projectId}"
     const val EDIT_ITEM = "edit_item?itemId={itemId}&projectId={projectId}"
+    const val QUICK_ADD = "quick_add"
     const val ACCOUNT = "account"
 
     fun projectDetail(projectId: String) = "project/$projectId"
@@ -94,37 +102,99 @@ private object WatchRoutes {
     }
 }
 
+private data class WatchBannerState(
+    val id: Long,
+    val message: String
+)
+
+private sealed interface WatchLaunchTarget {
+    val requestId: Long
+
+    data class QuickCapture(override val requestId: Long) : WatchLaunchTarget
+    data class NewWorkItem(override val requestId: Long) : WatchLaunchTarget
+    data class ItemDetail(override val requestId: Long, val itemId: String) : WatchLaunchTarget
+    data class HomeTab(override val requestId: Long, val pageIndex: Int) : WatchLaunchTarget
+}
+
 class WatchMainActivity : ComponentActivity() {
 
     private var isAmbientState by mutableStateOf(false)
     private var ambientTickMillisState by mutableLongStateOf(System.currentTimeMillis())
+    private var nextLaunchId = 1L
+    private var pendingLaunchTarget by mutableStateOf<WatchLaunchTarget?>(null)
 
     private val ambientCallback = object : AmbientLifecycleObserver.AmbientLifecycleCallback {
         override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) {
             isAmbientState = true
             ambientTickMillisState = System.currentTimeMillis()
+            Snapshot.sendApplyNotifications()
         }
 
         override fun onExitAmbient() {
             isAmbientState = false
+            Snapshot.sendApplyNotifications()
         }
 
         override fun onUpdateAmbient() {
             ambientTickMillisState = System.currentTimeMillis()
+            Snapshot.sendApplyNotifications()
+            window?.decorView?.postInvalidate()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        lifecycle.addObserver(AmbientLifecycleObserver(this, ambientCallback))
+        lifecycle.addObserver(
+            AmbientLifecycleObserver(this, ContextCompat.getMainExecutor(this), ambientCallback)
+        )
+        handleLaunchIntent(intent)
         setContent {
             TaskPulseWearTheme {
                 WatchAppRoot(
                     isAmbient = isAmbientState,
-                    ambientTickMillis = ambientTickMillisState
+                    ambientTickMillis = ambientTickMillisState,
+                    launchTarget = pendingLaunchTarget,
+                    onConsumeLaunchTarget = { consumedId ->
+                        if (pendingLaunchTarget?.requestId == consumedId) {
+                            pendingLaunchTarget = null
+                        }
+                    }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        val focusItemId = intent.getStringExtra(WatchSurfaceUpdater.EXTRA_OPEN_ITEM_ID)
+            ?.takeIf { it.isNotBlank() }
+        val targetTab = intent.getIntExtra(WatchSurfaceUpdater.EXTRA_OPEN_TAB, -1)
+
+        val target = when {
+            action == WatchSurfaceUpdater.ACTION_QUICK_CAPTURE ->
+                WatchLaunchTarget.QuickCapture(nextLaunchId++)
+            action == WatchSurfaceUpdater.ACTION_NEW_WORK_ITEM ->
+                WatchLaunchTarget.NewWorkItem(nextLaunchId++)
+            focusItemId != null ->
+                WatchLaunchTarget.ItemDetail(nextLaunchId++, focusItemId)
+            targetTab in 0..2 ->
+                WatchLaunchTarget.HomeTab(nextLaunchId++, targetTab)
+            else -> null
+        }
+
+        if (target != null) {
+            pendingLaunchTarget = target
+            intent.action = null
+            intent.removeExtra(WatchSurfaceUpdater.EXTRA_OPEN_ITEM_ID)
+            intent.removeExtra(WatchSurfaceUpdater.EXTRA_OPEN_TAB)
         }
     }
 }
@@ -133,6 +203,8 @@ class WatchMainActivity : ComponentActivity() {
 private fun WatchAppRoot(
     isAmbient: Boolean,
     ambientTickMillis: Long,
+    launchTarget: WatchLaunchTarget?,
+    onConsumeLaunchTarget: (Long) -> Unit,
     watchViewModel: WatchViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -147,12 +219,14 @@ private fun WatchAppRoot(
     }
 
     val dashboardData by watchViewModel.dashboardData.collectAsStateWithLifecycle()
+    val projectFilters by watchViewModel.projectFilters.collectAsStateWithLifecycle()
+    val pendingQuickAddDraft by watchViewModel.pendingQuickAddDraft.collectAsStateWithLifecycle()
 
-    // In ambient mode the host pushes minute-granularity updates; publish that as the shared
-    // clock so leaf composables read low-frequency time instead of spinning a 1 Hz ticker.
-    // When not ambient, leaf composables run their own lifecycle-scoped clock via rememberNow().
-    val composeClock = remember(isAmbient, ambientTickMillis) {
-        if (isAmbient) mutableStateOf(ambientTickMillis) else null
+    // Keep a single stable MutableState for ambient clock so leaf readers recompose without
+    // recreating the CompositionLocal object on every ambient minute tick.
+    val ambientClockState = remember { mutableLongStateOf(ambientTickMillis) }
+    SideEffect {
+        ambientClockState.longValue = ambientTickMillis
     }
 
     var hasNotificationPermission by remember {
@@ -179,16 +253,27 @@ private fun WatchAppRoot(
         }
     }
 
-    var bannerMessage by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(watchViewModel) {
-        watchViewModel.events.collect { msg ->
-            bannerMessage = msg
+    var nextBannerId by remember { mutableLongStateOf(1L) }
+    var bannerState by remember { mutableStateOf<WatchBannerState?>(null) }
+    val showBanner: (String) -> Unit = remember {
+        { msg ->
+            if (msg.isNotBlank()) {
+                val id = nextBannerId++
+                bannerState = WatchBannerState(id = id, message = msg)
+            }
         }
     }
-    LaunchedEffect(bannerMessage) {
-        if (bannerMessage != null) {
-            delay(3200L)
-            bannerMessage = null
+
+    LaunchedEffect(watchViewModel) {
+        watchViewModel.events.collect { msg ->
+            showBanner(msg)
+        }
+    }
+    LaunchedEffect(bannerState?.id) {
+        val currentId = bannerState?.id ?: return@LaunchedEffect
+        delay(2_600L)
+        if (bannerState?.id == currentId) {
+            bannerState = null
         }
     }
 
@@ -235,242 +320,303 @@ private fun WatchAppRoot(
     val navController = rememberSwipeDismissableNavController()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
 
-    val hideTimeText = isAmbient && activeItem != null
-
-    CompositionLocalProvider(
-        LocalComposeClock provides composeClock,
-        LocalIs24HourFormat provides is24HourFormat
-    ) {
-    AppScaffold(
-        timeText = {
-            if (!hideTimeText) {
-                TimeText()
+    LaunchedEffect(launchTarget?.requestId) {
+        val target = launchTarget ?: return@LaunchedEffect
+        when (target) {
+            is WatchLaunchTarget.QuickCapture -> {
+                navController.navigate(WatchRoutes.QUICK_ADD) {
+                    launchSingleTop = true
+                }
+            }
+            is WatchLaunchTarget.NewWorkItem -> {
+                navController.navigate(WatchRoutes.editItem()) {
+                    launchSingleTop = true
+                }
+            }
+            is WatchLaunchTarget.ItemDetail -> {
+                navController.navigate(WatchRoutes.itemDetail(target.itemId)) {
+                    launchSingleTop = true
+                }
+            }
+            is WatchLaunchTarget.HomeTab -> {
+                navController.popBackStack(WatchRoutes.HOME, inclusive = false)
+                pagerState.scrollToPage(target.pageIndex)
             }
         }
+        onConsumeLaunchTarget(target.requestId)
+    }
+
+    CompositionLocalProvider(
+        LocalComposeClock provides if (isAmbient) ambientClockState else null,
+        LocalIs24HourFormat provides is24HourFormat
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            SwipeDismissableNavHost(
-                navController = navController,
-                startDestination = WatchRoutes.HOME
-            ) {
-                composable(WatchRoutes.HOME) {
-                    HorizontalPagerScaffold(pagerState = pagerState) {
-                        HorizontalPager(
-                            state = pagerState,
-                            flingBehavior = PagerDefaults.snapFlingBehavior(
+        AppScaffold(
+            timeText = { TimeText() }
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                SwipeDismissableNavHost(
+                    navController = navController,
+                    startDestination = WatchRoutes.HOME
+                ) {
+                    composable(WatchRoutes.HOME) {
+                        HorizontalPagerScaffold(pagerState = pagerState) {
+                            HorizontalPager(
                                 state = pagerState,
-                                maxFlingPages = 1,
-                                snapAnimationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                            ),
-                            // Rotary must drive the active page's vertical list, not page turns.
-                            // HorizontalPager defaults to null for exactly this reason; passing a
-                            // snapBehavior here made the crown swipe sideways, which was the bug.
-                            rotaryScrollableBehavior = null
-                        ) { page ->
-                            AnimatedPage(pageIndex = page, pagerState = pagerState) {
-                                // HorizontalPager composes neighbouring pages. Building all three
-                                // pages' TransformingLazyColumns at launch cost ~1.5s of Compose
-                                // time and ~1s of measuring on the Wear cold start. Render
-                                // off-screen pages lazily: they compose on first approach.
-                                LazyPagerPage(page = page, pagerState = pagerState) {
-                                    when (page) {
-                                        0 -> WatchFocusPage(
-                                            data = dashboardData,
-                                            isAmbient = isAmbient,
-                                            hasNotificationPermission = hasNotificationPermission,
-                                            onRequestNotificationPermission = requestNotificationPermission,
-                                            onStartSession = startFocusWithPermission,
-                                            onPauseSession = { watchViewModel.pauseSession(it) },
-                                            onAdvancePhase = { watchViewModel.advancePhase(it) },
-                                            onCompleteSession = { watchViewModel.completeSession(it) },
-                                            onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                            onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
-                                            onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
-                                        )
+                                flingBehavior = PagerDefaults.snapFlingBehavior(
+                                    state = pagerState,
+                                    maxFlingPages = 1,
+                                    snapAnimationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+                                ),
+                                rotaryScrollableBehavior = null
+                            ) { page ->
+                                AnimatedPage(pageIndex = page, pagerState = pagerState) {
+                                    LazyPagerPage(page = page, pagerState = pagerState) {
+                                        when (page) {
+                                            0 -> WatchFocusPage(
+                                                data = dashboardData,
+                                                isAmbient = isAmbient,
+                                                hasNotificationPermission = hasNotificationPermission,
+                                                onRequestNotificationPermission = requestNotificationPermission,
+                                                onStartSession = startFocusWithPermission,
+                                                onPauseSession = { watchViewModel.pauseSession(it) },
+                                                onAdvancePhase = { watchViewModel.advancePhase(it) },
+                                                onCompleteSession = { watchViewModel.completeSession(it) },
+                                                onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
+                                                onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
+                                                onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) },
+                                                onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
+                                            )
 
-                                        1 -> WatchProjectsPage(
-                                            data = dashboardData,
-                                            onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) },
-                                            onAddProject = { navController.navigate(WatchRoutes.editProject()) },
-                                            onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
-                                        )
+                                            1 -> WatchProjectsPage(
+                                                data = dashboardData,
+                                                onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) },
+                                                onAddProject = { navController.navigate(WatchRoutes.editProject()) }
+                                            )
 
-                                        else -> WatchSchedulePage(
-                                            data = dashboardData,
-                                            onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                            onToggleFocus = toggleFocusWithPermission,
-                                            onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
-                                            onOpenSettings = { navController.navigate(WatchRoutes.ACCOUNT) }
-                                        )
+                                            else -> WatchSchedulePage(
+                                                data = dashboardData,
+                                                onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
+                                                onToggleFocus = toggleFocusWithPermission,
+                                                onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
+                                                onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                composable(
-                    route = WatchRoutes.PROJECT_DETAIL,
-                    arguments = listOf(navArgument("projectId") { type = NavType.StringType })
-                ) { entry ->
-                    val projectId = entry.arguments?.getString("projectId").orEmpty()
-                    WatchProjectDetailScreen(
-                        projectId = projectId,
-                        data = dashboardData,
-                        onEditProject = { navController.navigate(WatchRoutes.editProject(projectId)) },
-                        onDeleteProject = { children ->
-                            watchViewModel.deleteProject(projectId, children)
-                            navController.popBackStack()
-                        },
-                        onAddWorkItem = { navController.navigate(WatchRoutes.editItem(projectId = projectId)) },
-                        onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                        onToggleFocus = toggleFocusWithPermission
-                    )
-                }
+                    composable(
+                        route = WatchRoutes.PROJECT_DETAIL,
+                        arguments = listOf(navArgument("projectId") { type = NavType.StringType })
+                    ) { entry ->
+                        val projectId = entry.arguments?.getString("projectId").orEmpty()
+                        WatchProjectDetailScreen(
+                            projectId = projectId,
+                            data = dashboardData,
+                            selectedFilterName = projectFilters[projectId] ?: "ALL",
+                            onFilterSelected = { filterName ->
+                                watchViewModel.setProjectFilter(projectId, filterName)
+                            },
+                            onEditProject = { navController.navigate(WatchRoutes.editProject(projectId)) },
+                            onDeleteProject = { children ->
+                                watchViewModel.deleteProject(projectId, children)
+                                navController.popBackStack()
+                            },
+                            onAddWorkItem = { navController.navigate(WatchRoutes.editItem(projectId = projectId)) },
+                            onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
+                            onToggleFocus = toggleFocusWithPermission
+                        )
+                    }
 
-                composable(
-                    route = WatchRoutes.ITEM_DETAIL,
-                    arguments = listOf(navArgument("itemId") { type = NavType.StringType })
-                ) { entry ->
-                    val itemId = entry.arguments?.getString("itemId").orEmpty()
-                    WatchWorkItemDetailScreen(
-                        itemId = itemId,
-                        data = dashboardData,
-                        onStartSession = startFocusWithPermission,
-                        onPauseSession = { watchViewModel.pauseSession(it) },
-                        onAdvancePhase = { watchViewModel.advancePhase(it) },
-                        onCompleteSession = { watchViewModel.completeSession(it) },
-                        onReopenItem = { watchViewModel.reopenWorkItem(it) },
-                        onPostponeItem = { watchViewModel.postponeWorkItem(it) },
-                        onDuplicateItem = { watchViewModel.duplicateWorkItem(it) },
-                        onUpdateProgress = { item, pct -> watchViewModel.updateProgress(item, pct) },
-                        onEditItem = { item ->
-                            navController.navigate(WatchRoutes.editItem(itemId = item.id, projectId = item.projectId))
-                        },
-                        onDeleteItem = { item ->
-                            watchViewModel.deleteWorkItem(item)
-                            navController.popBackStack()
-                        }
-                    )
-                }
-
-                composable(
-                    route = WatchRoutes.EDIT_PROJECT,
-                    arguments = listOf(
-                        navArgument("projectId") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = null
-                        }
-                    )
-                ) { entry ->
-                    val editId = entry.arguments?.getString("projectId")
-                    val existing = editId?.let { dashboardData.projectFor(it) }
-                    WatchProjectEditorScreen(
-                        existingProject = existing,
-                        onSave = { name, desc, colorKey, iconKey, deadlineMillis ->
-                            watchViewModel.saveProject(editId, name, desc, colorKey, iconKey, deadlineMillis)
-                            navController.popBackStack()
-                        }
-                    )
-                }
-
-                composable(
-                    route = WatchRoutes.EDIT_ITEM,
-                    arguments = listOf(
-                        navArgument("itemId") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = null
-                        },
-                        navArgument("projectId") {
-                            type = NavType.StringType
-                            nullable = true
-                            defaultValue = null
-                        }
-                    )
-                ) { entry ->
-                    val itemId = entry.arguments?.getString("itemId")
-                    val projectId = entry.arguments?.getString("projectId")
-                    val existing = itemId?.let { id -> dashboardData.workItems.firstOrNull { it.id == id } }
-                    WatchWorkItemEditorScreen(
-                        existingItem = existing,
-                        projects = dashboardData.projects,
-                        initialProjectId = projectId,
-                        onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis ->
-                            watchViewModel.saveWorkItem(
-                                existingItem = existing,
-                                projectId = projId,
-                                title = title,
-                                notes = notes,
-                                priorityKey = priorityKey,
-                                scheduledStartMillis = startMillis,
-                                scheduleHasTime = hasTime,
-                                pomodoroWorkMinutes = workMins,
-                                pomodoroBreakMinutes = breakMins,
-                                pomodoroWorkPeriods = workPeriods,
-                                pomodoroBreakCount = breakCount,
-                                deadlineMillis = deadlineMillis
-                            )
-                            navController.popBackStack()
-                        }
-                    )
-                }
-
-                composable(WatchRoutes.ACCOUNT) {
-                    val credentialManager = remember(context) { CredentialManager.create(context) }
-                    WatchAccountSyncScreen(
-                        data = dashboardData,
-                        hasNotificationPermission = hasNotificationPermission,
-                        onSignInWithGoogle = {
-                            WatchAuthHelper.signInWithGoogle(
-                                context = context,
-                                credentialManager = credentialManager,
-                                scope = scope,
-                                onSuccess = { bannerMessage = "Signed in to cloud" },
-                                onError = { bannerMessage = it },
-                                onCancelled = { bannerMessage = "Sign-in cancelled" }
-                            )
-                        },
-                        onSignOut = {
-                            WatchAuthHelper.signOut(credentialManager, scope) {
-                                watchViewModel.onSignedOut()
-                                bannerMessage = "Signed out on watch"
+                    composable(
+                        route = WatchRoutes.ITEM_DETAIL,
+                        arguments = listOf(navArgument("itemId") { type = NavType.StringType })
+                    ) { entry ->
+                        val itemId = entry.arguments?.getString("itemId").orEmpty()
+                        WatchWorkItemDetailScreen(
+                            itemId = itemId,
+                            data = dashboardData,
+                            isAmbient = isAmbient,
+                            onStartSession = startFocusWithPermission,
+                            onPauseSession = { watchViewModel.pauseSession(it) },
+                            onAdvancePhase = { watchViewModel.advancePhase(it) },
+                            onCompleteSession = { watchViewModel.completeSession(it) },
+                            onReopenItem = { watchViewModel.reopenWorkItem(it) },
+                            onPostponeItem = { watchViewModel.postponeWorkItem(it) },
+                            onDuplicateItem = { watchViewModel.duplicateWorkItem(it) },
+                            onUpdateProgress = { item, pct -> watchViewModel.updateProgress(item, pct) },
+                            onEditItem = { item ->
+                                navController.navigate(WatchRoutes.editItem(itemId = item.id, projectId = item.projectId))
+                            },
+                            onDeleteItem = { item ->
+                                watchViewModel.deleteWorkItem(item)
+                                navController.popBackStack()
                             }
-                        },
-                        onSyncFromPhone = {
-                            watchViewModel.requestSyncFromPhone()
-                            bannerMessage = "Sync requested from phone"
-                        },
-                        onOpenPhoneApp = {
-                            WatchAuthHelper.openOnPairedPhone(context)
-                        },
-                        onRequestNotificationPermission = requestNotificationPermission
-                    )
-                }
-            }
+                        )
+                    }
 
-            if (bannerMessage != null && !isAmbient) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 22.dp, start = 24.dp, end = 24.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f))
-                        .clickable { bannerMessage = null }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = bannerMessage.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    composable(
+                        route = WatchRoutes.EDIT_PROJECT,
+                        arguments = listOf(
+                            navArgument("projectId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
+                    ) { entry ->
+                        val editId = entry.arguments?.getString("projectId")
+                        val existing = editId?.let { dashboardData.projectFor(it) }
+                        WatchProjectEditorScreen(
+                            existingProject = existing,
+                            onSave = { name, desc, colorKey, iconKey, deadlineMillis ->
+                                watchViewModel.saveProject(editId, name, desc, colorKey, iconKey, deadlineMillis)
+                                navController.popBackStack()
+                            }
+                        )
+                    }
+
+                    composable(WatchRoutes.QUICK_ADD) {
+                        WatchQuickAddScreen(
+                            projects = dashboardData.projects,
+                            existingItems = dashboardData.workItems,
+                            defaultProjectId = null,
+                            onSave = { projId, title, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis ->
+                                watchViewModel.saveWorkItem(
+                                    existingItem = null,
+                                    projectId = projId,
+                                    title = title,
+                                    notes = "",
+                                    priorityKey = priorityKey,
+                                    scheduledStartMillis = startMillis,
+                                    scheduleHasTime = hasTime,
+                                    pomodoroWorkMinutes = workMins,
+                                    pomodoroBreakMinutes = breakMins,
+                                    pomodoroWorkPeriods = workPeriods,
+                                    pomodoroBreakCount = breakCount,
+                                    deadlineMillis = deadlineMillis
+                                )
+                                navController.popBackStack()
+                            },
+                            onEditDetails = { draft ->
+                                watchViewModel.setPendingQuickAddDraft(draft)
+                                navController.navigate(WatchRoutes.editItem(projectId = draft.matchedProjectId)) {
+                                    popUpTo(WatchRoutes.QUICK_ADD) { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = WatchRoutes.EDIT_ITEM,
+                        arguments = listOf(
+                            navArgument("itemId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                            navArgument("projectId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
+                    ) { entry ->
+                        val itemId = entry.arguments?.getString("itemId")
+                        val projectId = entry.arguments?.getString("projectId")
+                        val existing = itemId?.let { id -> dashboardData.workItems.firstOrNull { it.id == id } }
+                        DisposableEffect(Unit) {
+                            onDispose {
+                                watchViewModel.setPendingQuickAddDraft(null)
+                            }
+                        }
+                        WatchWorkItemEditorScreen(
+                            existingItem = existing,
+                            projects = dashboardData.projects,
+                            initialProjectId = projectId,
+                            allWorkItems = dashboardData.workItems,
+                            initialDraft = if (existing == null) pendingQuickAddDraft else null,
+                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis ->
+                                watchViewModel.saveWorkItem(
+                                    existingItem = existing,
+                                    projectId = projId,
+                                    title = title,
+                                    notes = notes,
+                                    priorityKey = priorityKey,
+                                    scheduledStartMillis = startMillis,
+                                    scheduleHasTime = hasTime,
+                                    pomodoroWorkMinutes = workMins,
+                                    pomodoroBreakMinutes = breakMins,
+                                    pomodoroWorkPeriods = workPeriods,
+                                    pomodoroBreakCount = breakCount,
+                                    deadlineMillis = deadlineMillis
+                                )
+                                watchViewModel.setPendingQuickAddDraft(null)
+                                navController.popBackStack()
+                            }
+                        )
+                    }
+
+                    composable(WatchRoutes.ACCOUNT) {
+                        val credentialManager = remember(context) { CredentialManager.create(context) }
+                        WatchAccountSyncScreen(
+                            data = dashboardData,
+                            hasNotificationPermission = hasNotificationPermission,
+                            onSignInWithGoogle = {
+                                WatchAuthHelper.signInWithGoogle(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onSuccess = { showBanner("Signed in to cloud") },
+                                    onError = { showBanner(it) },
+                                    onCancelled = { showBanner("Sign-in cancelled") }
+                                )
+                            },
+                            onSignInViaPhone = {
+                                watchViewModel.requestPhoneAuthSignIn()
+                            },
+                            onSignOut = {
+                                WatchAuthHelper.signOut(credentialManager, scope) {
+                                    watchViewModel.onSignedOut()
+                                    showBanner("Signed out on watch")
+                                }
+                            },
+                            onSyncFromPhone = {
+                                watchViewModel.requestSyncFromPhone()
+                                showBanner("Sync requested from phone")
+                            },
+                            onOpenPhoneApp = {
+                                WatchAuthHelper.openOnPairedPhone(context)
+                            },
+                            onRequestNotificationPermission = requestNotificationPermission
+                        )
+                    }
+                }
+
+                val currentBanner = bannerState
+                if (currentBanner != null && !isAmbient) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 22.dp, start = 24.dp, end = 24.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f))
+                            .clickable { bannerState = null }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = currentBanner.message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
-    }
     }
 }

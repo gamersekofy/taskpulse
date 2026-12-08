@@ -1,7 +1,15 @@
 package com.example.wearsync
 
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import com.example.MainActivity
 import com.example.R
 import com.example.data.Project
 import com.example.data.ProjectColor
@@ -10,6 +18,7 @@ import com.example.data.TaskPulseRepository
 import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
+import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.shared.SharedProject
 import com.example.shared.SharedWorkItem
 import com.example.shared.WearCommand
@@ -19,8 +28,12 @@ import com.example.shared.WearSyncContract
 import com.example.shared.WearSyncSnapshot
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -28,6 +41,7 @@ import kotlinx.coroutines.tasks.await
 
 object PhoneWearSyncManager {
     private const val TAG = "PhoneWearSync"
+    const val WATCH_AUTH_NOTIFICATION_ID = 4110
 
     private fun isWearableApiAvailable(context: Context): Boolean {
         val status = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
@@ -237,6 +251,135 @@ object PhoneWearSyncManager {
         }
 
         publishFromRepository(appContext)
+    }
+
+    suspend fun handleWatchAuthRequest(context: Context, sourceNodeId: String) {
+        val appContext = context.applicationContext
+        val clientIdRes = appContext.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            appContext.packageName
+        )
+        val clientId = if (clientIdRes != 0) {
+            runCatching { appContext.getString(clientIdRes) }.getOrDefault("")
+        } else {
+            ""
+        }
+        if (clientId.isBlank()) {
+            sendAuthErrorToWatch(appContext, sourceNodeId, "Phone Google Sign-In config missing")
+            return
+        }
+
+        // 1. Try silent Credential Manager token retrieval first (hands-free when previously authorized).
+        val silentToken = runCatching {
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(clientId)
+                .setAutoSelectEnabled(true)
+                .build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+            val cred = CredentialManager.create(appContext).getCredential(appContext, request).credential
+            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                googleCred.idToken to googleCred.id
+            } else {
+                null
+            }
+        }.getOrNull()
+
+        if (silentToken != null && silentToken.first.isNotBlank()) {
+            val email = Firebase.auth.currentUser?.email.orEmpty().ifBlank { silentToken.second }
+            sendAuthTokenToWatch(appContext, sourceNodeId, silentToken.first, email)
+            return
+        }
+
+        // 2. Interactive confirmation needed: bring up phone MainActivity / show local approval notification.
+        val promptIntent = Intent(appContext, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_WEAR_AUTH_PROMPT
+            putExtra(MainActivity.EXTRA_WATCH_NODE_ID, sourceNodeId)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+
+        runCatching { appContext.startActivity(promptIntent) }
+
+        if (WorkSessionNotificationHelper.hasNotificationPermission(appContext)) {
+            WorkSessionNotificationHelper.ensureChannel(appContext)
+            val pendingIntent = PendingIntent.getActivity(
+                appContext,
+                WATCH_AUTH_NOTIFICATION_ID,
+                promptIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(appContext, WorkSessionNotificationHelper.ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_pulse)
+                .setContentTitle("Approve Watch Sign-In")
+                .setContentText("Tap to sign in to TaskPulse on your watch.")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setLocalOnly(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            appContext.getSystemService(NotificationManager::class.java)
+                ?.notify(WATCH_AUTH_NOTIFICATION_ID, notif)
+        }
+    }
+
+    suspend fun sendAuthTokenToWatch(
+        context: Context,
+        targetNodeId: String?,
+        idToken: String,
+        email: String
+    ): Boolean {
+        if (!isWearableApiAvailable(context) || idToken.isBlank()) return false
+        val appContext = context.applicationContext
+        val nodes = resolveTargetNodes(appContext, targetNodeId)
+        if (nodes.isEmpty()) return false
+        val bytes = WearSyncCodec.encodeAuthTokenPayload(idToken, email).toByteArray(Charsets.UTF_8)
+        return sendBytesToWatch(appContext, nodes, WearSyncContract.PATH_AUTH_TOKEN, bytes)
+    }
+
+    suspend fun sendAuthErrorToWatch(
+        context: Context,
+        targetNodeId: String?,
+        errorMessage: String
+    ) {
+        if (!isWearableApiAvailable(context)) return
+        val appContext = context.applicationContext
+        val nodes = resolveTargetNodes(appContext, targetNodeId)
+        if (nodes.isEmpty()) return
+        val bytes = errorMessage.toByteArray(Charsets.UTF_8)
+        sendBytesToWatch(appContext, nodes, WearSyncContract.PATH_AUTH_ERROR, bytes)
+    }
+
+    private suspend fun resolveTargetNodes(context: Context, preferredNodeId: String?): List<String> {
+        if (!preferredNodeId.isNullOrBlank()) return listOf(preferredNodeId)
+        return runCatching {
+            val info = Wearable.getCapabilityClient(context)
+                .getCapability(WearSyncContract.CAPABILITY_WEAR_APP, CapabilityClient.FILTER_REACHABLE)
+                .await()
+            val capNodes = info.nodes.map { it.id }
+            capNodes.ifEmpty {
+                Wearable.getNodeClient(context).connectedNodes.await().map { it.id }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun sendBytesToWatch(
+        context: Context,
+        nodeIds: List<String>,
+        path: String,
+        bytes: ByteArray
+    ): Boolean {
+        val client = Wearable.getMessageClient(context)
+        var anyOk = false
+        for (nodeId in nodeIds) {
+            runCatching { client.sendMessage(nodeId, path, bytes).await() }
+                .onSuccess { anyOk = true }
+                .onFailure { Log.w(TAG, "Failed sending $path to $nodeId: ${it.message}") }
+        }
+        return anyOk
     }
 
     private fun Project.toShared(): SharedProject = SharedProject(

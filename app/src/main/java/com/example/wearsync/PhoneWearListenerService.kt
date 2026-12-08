@@ -28,6 +28,12 @@ class PhoneWearListenerService : WearableListenerService() {
                     PhoneWearSyncManager.handleIncomingCommand(applicationContext, cmd)
                 }
             }
+            WearSyncContract.PATH_REQUEST_PHONE_AUTH -> {
+                val sourceNodeId = messageEvent.sourceNodeId
+                serviceScope.launch {
+                    PhoneWearSyncManager.handleWatchAuthRequest(applicationContext, sourceNodeId)
+                }
+            }
         }
     }
 

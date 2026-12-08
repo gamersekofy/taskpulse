@@ -10,6 +10,9 @@ object WearSyncContract {
     const val PATH_SNAPSHOT = "/taskpulse/snapshot"
     const val PATH_COMMAND = "/taskpulse/command"
     const val PATH_REQUEST_SYNC = "/taskpulse/request_sync"
+    const val PATH_REQUEST_PHONE_AUTH = "/taskpulse/request_phone_auth"
+    const val PATH_AUTH_TOKEN = "/taskpulse/auth_token"
+    const val PATH_AUTH_ERROR = "/taskpulse/auth_error"
 
     const val KEY_SNAPSHOT_JSON = "snapshot_json"
     const val KEY_PUBLISHED_AT = "published_at"
@@ -263,4 +266,26 @@ object WearSyncCodec {
             null
         }
     }
+
+    fun encodeAuthTokenPayload(idToken: String, email: String = ""): String =
+        JSONObject().apply {
+            put("idToken", idToken)
+            put("email", email)
+        }.toString()
+
+    fun decodeAuthTokenPayload(rawJson: String?): WearAuthTokenPayload? {
+        if (rawJson.isNullOrBlank()) return null
+        return try {
+            val obj = JSONObject(rawJson)
+            val token = obj.optString("idToken")
+            if (token.isBlank()) null else WearAuthTokenPayload(idToken = token, email = obj.optString("email"))
+        } catch (_: Exception) {
+            null
+        }
+    }
 }
+
+data class WearAuthTokenPayload(
+    val idToken: String,
+    val email: String = ""
+)

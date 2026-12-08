@@ -45,6 +45,7 @@ import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CircularProgressIndicatorDefaults
 import androidx.wear.compose.material3.CompactButton
+import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
@@ -56,6 +57,7 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.shared.SharedProject
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
@@ -96,11 +98,12 @@ fun WatchFocusPage(
     onCompleteSession: (SharedWorkItem) -> Unit,
     onInspectItem: (SharedWorkItem) -> Unit,
     onAddWorkItem: () -> Unit,
+    onQuickAdd: () -> Unit,
     onOpenAccount: () -> Unit
 ) {
     val activeItem = data.activeRunningItem
     if (isAmbient && activeItem != null) {
-        // Ambient reading is supplied by the host at minute granularity.
+        // Ambient reading is supplied by the host at minute granularity via AmbientTickEffect.
         val ambientNow by rememberNow(periodMillis = 60_000L)
         WatchAmbientFocusOverlay(
             item = activeItem,
@@ -200,31 +203,31 @@ fun WatchFocusPage(
                 }
 
                 item(key = "focus_active_actions") {
-                    WatchTopActionsRow(
-                        addContentDescription = "New work item",
+                    WatchWorkItemActionsRow(
                         addTestTag = "watch_focus_add_item_button",
-                        onAdd = {
+                        quickAddTestTag = "watch_focus_quick_add_button",
+                        onAddItem = {
                             haptics.select()
                             onAddWorkItem()
                         },
-                        onOpenSettings = {
+                        onQuickAdd = {
                             haptics.select()
-                            onOpenAccount()
+                            onQuickAdd()
                         }
                     )
                 }
             } else {
                 item(key = "focus_top_actions") {
-                    WatchTopActionsRow(
-                        addContentDescription = "New work item",
+                    WatchWorkItemActionsRow(
                         addTestTag = "watch_focus_add_item_button",
-                        onAdd = {
+                        quickAddTestTag = "watch_focus_quick_add_button",
+                        onAddItem = {
                             haptics.select()
                             onAddWorkItem()
                         },
-                        onOpenSettings = {
+                        onQuickAdd = {
                             haptics.select()
-                            onOpenAccount()
+                            onQuickAdd()
                         }
                     )
                 }
@@ -347,6 +350,26 @@ fun WatchFocusPage(
                 }
             }
 
+            item(key = "focus_bottom_settings") {
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        onOpenAccount()
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_button"),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text("Settings") }
+                )
+            }
         }
     }
 }
@@ -548,18 +571,21 @@ private fun ActivePomodoroReadout(
 }
 
 @Composable
-private fun WatchAmbientFocusOverlay(
+fun WatchAmbientFocusOverlay(
     item: SharedWorkItem,
     project: SharedProject?,
     nowMillis: Long
 ) {
     val snap = item.snapshot(nowMillis)
     val isBreak = snap.currentPhase == "BREAK"
-    val ringColor = Color.White.copy(alpha = 0.65f)
-    val clockText = if (snap.overtimeSeconds > 0L) {
-        "+${SharedTimeFormatting.formatDurationClock(snap.overtimeSeconds)}"
+    val ringColor = Color.White.copy(alpha = 0.55f)
+    val elapsedMinutes = (item.liveElapsedSeconds(nowMillis) / 60L).coerceAtLeast(0L)
+    val phaseReadout = if (snap.overtimeSeconds > 0L) {
+        val overMins = (snap.overtimeSeconds / 60L).coerceAtLeast(1L)
+        "+${overMins}m over"
     } else {
-        SharedTimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
+        val remMins = ((snap.phaseRemainingSeconds + 59L) / 60L).coerceAtLeast(1L)
+        "${remMins}m left"
     }
 
     Box(
@@ -571,10 +597,10 @@ private fun WatchAmbientFocusOverlay(
         SegmentedCircularProgressIndicator(
             segmentCount = snap.slots.size.coerceAtLeast(1),
             progress = { snap.overallFraction },
-            strokeWidth = 3.dp,
+            strokeWidth = 2.5.dp,
             colors = ProgressIndicatorDefaults.colors(
                 indicatorColor = ringColor,
-                trackColor = Color.DarkGray.copy(alpha = 0.4f)
+                trackColor = Color.DarkGray.copy(alpha = 0.35f)
             ),
             modifier = Modifier
                 .fillMaxSize()
@@ -582,7 +608,7 @@ private fun WatchAmbientFocusOverlay(
         )
 
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp),
+            modifier = Modifier.padding(top = 30.dp, start = 24.dp, end = 24.dp, bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -601,13 +627,13 @@ private fun WatchAmbientFocusOverlay(
                 color = Color.LightGray
             )
             Text(
-                text = clockText,
+                text = phaseReadout,
                 style = WatchCountdownLargeStyle,
                 color = Color.White,
                 maxLines = 1
             )
             Text(
-                text = item.title,
+                text = "${elapsedMinutes}m elapsed • ${item.title}",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.LightGray,
                 maxLines = 1,
@@ -708,8 +734,7 @@ private fun IdleHeroFocusCard(
 fun WatchProjectsPage(
     data: WatchDashboardData,
     onOpenProject: (String) -> Unit,
-    onAddProject: () -> Unit,
-    onOpenAccount: () -> Unit
+    onAddProject: () -> Unit
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -741,16 +766,28 @@ fun WatchProjectsPage(
             }
 
             item(key = "projects_top_actions") {
-                WatchTopActionsRow(
-                    addContentDescription = "New project",
-                    addTestTag = "watch_projects_add_button",
-                    onAdd = {
+                Button(
+                    onClick = {
                         haptics.select()
                         onAddProject()
                     },
-                    onOpenSettings = {
-                        haptics.select()
-                        onOpenAccount()
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_projects_add_button"),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = "New Project",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 )
             }
@@ -880,7 +917,7 @@ fun WatchSchedulePage(
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit,
     onAddWorkItem: () -> Unit,
-    onOpenSettings: () -> Unit
+    onQuickAdd: () -> Unit
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -970,16 +1007,16 @@ fun WatchSchedulePage(
             }
 
             item(key = "schedule_top_actions") {
-                WatchTopActionsRow(
-                    addContentDescription = "New work item",
+                WatchWorkItemActionsRow(
                     addTestTag = "watch_schedule_add_button",
-                    onAdd = {
+                    quickAddTestTag = "watch_schedule_quick_add_button",
+                    onAddItem = {
                         haptics.select()
                         onAddWorkItem()
                     },
-                    onOpenSettings = {
+                    onQuickAdd = {
                         haptics.select()
-                        onOpenSettings()
+                        onQuickAdd()
                     }
                 )
             }
@@ -1169,38 +1206,78 @@ private fun WatchUnlinkedBannerCard(
 }
 
 @Composable
-private fun WatchTopActionsRow(
-    addContentDescription: String,
+private fun WatchWorkItemActionsRow(
     addTestTag: String,
-    onAdd: () -> Unit,
-    onOpenSettings: () -> Unit
+    quickAddTestTag: String,
+    onAddItem: () -> Unit,
+    onQuickAdd: () -> Unit
 ) {
-    Row(
+    val quickInteraction = remember { MutableInteractionSource() }
+    val addInteraction = remember { MutableInteractionSource() }
+
+    ButtonGroup(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(vertical = 2.dp)
     ) {
-        IconButton(
-            onClick = onAdd,
-            colors = IconButtonDefaults.filledIconButtonColors(),
-            modifier = Modifier.testTag(addTestTag)
+        FilledTonalButton(
+            onClick = onQuickAdd,
+            interactionSource = quickInteraction,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier
+                .weight(1.15f)
+                .animateWidth(quickInteraction)
+                .testTag(quickAddTestTag)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = addContentDescription
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = WatchSyncAndEditorIcons.AutoAwesome,
+                    contentDescription = "Quick Add",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.size(4.dp))
+                Text(
+                    text = "Quick",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        IconButton(
-            onClick = onOpenSettings,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(),
-            modifier = Modifier.testTag("watch_settings_button")
+
+        Button(
+            onClick = onAddItem,
+            interactionSource = addInteraction,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier
+                .weight(0.85f)
+                .animateWidth(addInteraction)
+                .testTag(addTestTag)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = "Settings"
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "New work item",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.size(3.dp))
+                Text(
+                    text = "Item",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

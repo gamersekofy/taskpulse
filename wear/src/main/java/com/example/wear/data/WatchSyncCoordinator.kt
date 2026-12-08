@@ -12,6 +12,8 @@ import com.example.shared.WearCommandType
 import com.example.shared.WearSyncCodec
 import com.example.shared.WearSyncContract
 import com.example.shared.WearSyncSnapshot
+import com.example.wear.auth.WatchAuthHelper
+import com.example.wear.surfaces.WatchSurfaceUpdater
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.wearable.CapabilityClient
@@ -19,6 +21,7 @@ import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.Wearable
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -61,6 +64,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     private var lastPhoneSnapshot: WearSyncSnapshot = WearSyncSnapshot()
     private var dataClientListener: DataClient.OnDataChangedListener? = null
     private var capabilityListener: CapabilityClient.OnCapabilityChangedListener? = null
+    private var messageListener: MessageClient.OnMessageReceivedListener? = null
+    @Volatile
+    private var initialCacheLoaded: Boolean = false
 
     /**
      * Cached pending-command count. Reading the queue parses a JSON array from SharedPreferences;
@@ -99,6 +105,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                 lastPhoneSnapshot = cached
                 recomputeDashboard()
             }
+            initialCacheLoaded = true
             val firebaseAuth = getOrInitAuth()
             firebaseAuth.addAuthStateListener(authListener)
             firebaseAuth.currentUser?.let { u ->
@@ -144,6 +151,22 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         }
         capClient.addListener(capListener, WearSyncContract.CAPABILITY_PHONE_APP)
         capabilityListener = capListener
+
+        val msgListener = MessageClient.OnMessageReceivedListener { messageEvent ->
+            when (messageEvent.path) {
+                WearSyncContract.PATH_AUTH_TOKEN -> {
+                    val raw = messageEvent.data.toString(Charsets.UTF_8)
+                    val payload = WearSyncCodec.decodeAuthTokenPayload(raw) ?: return@OnMessageReceivedListener
+                    onPhoneAuthTokenReceived(payload.idToken)
+                }
+                WearSyncContract.PATH_AUTH_ERROR -> {
+                    val msg = messageEvent.data.toString(Charsets.UTF_8)
+                    onPhoneAuthError(msg)
+                }
+            }
+        }
+        Wearable.getMessageClient(appContext).addListener(msgListener)
+        messageListener = msgListener
 
         scope.launch {
             refreshPhoneNodes()
@@ -206,6 +229,54 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         }
     }
 
+    fun requestPhoneAuthSignIn() {
+        scope.launch {
+            refreshPhoneNodes()
+            if (phoneNodeIds.isEmpty()) {
+                _events.tryEmit("Connect paired phone first")
+                return@launch
+            }
+            val sent = sendMessageToPhone(WearSyncContract.PATH_REQUEST_PHONE_AUTH, ByteArray(0))
+            _events.tryEmit(if (sent) "Approve sign-in on phone" else "Could not reach phone")
+        }
+    }
+
+    fun onPhoneAuthTokenReceived(idToken: String) {
+        if (idToken.isBlank()) return
+        scope.launch {
+            if (getOrInitAuth().currentUser != null) return@launch
+            WatchAuthHelper.signInWithIdToken(idToken)
+                .onSuccess {
+                    recomputeDashboard()
+                    _events.tryEmit("Signed in via phone")
+                }
+                .onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Phone sign-in failed")
+                }
+        }
+    }
+
+    fun onPhoneAuthError(message: String) {
+        if (message.isNotBlank()) {
+            _events.tryEmit(message)
+        }
+    }
+
+    suspend fun getFreshDashboardForSurface(): WatchDashboardData {
+        if (!initialCacheLoaded) {
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val cached = localStore.readSnapshot()
+                if (cached.projects.isNotEmpty() || cached.workItems.isNotEmpty()) {
+                    lastPhoneSnapshot = cached
+                }
+                initialCacheLoaded = true
+            }
+        }
+        return buildDashboardFromSnapshot(
+            if (isDirectCloudActive && lastCloudSnapshot != null) lastCloudSnapshot!! else lastPhoneSnapshot
+        )
+    }
+
     private fun startDirectFirestore(uid: String, displayName: String, email: String) {
         directFirestoreJob?.cancel()
         isDirectCloudActive = true
@@ -265,6 +336,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             else -> lastPhoneSnapshot
         }
         _dashboardData.value = buildDashboardFromSnapshot(activeSnapshot)
+        WatchSurfaceUpdater.requestAllUpdates(appContext)
     }
 
     private fun buildDashboardFromSnapshot(snap: WearSyncSnapshot): WatchDashboardData {
@@ -319,37 +391,41 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     // ---- Hybrid Mutations (Direct Firestore when signed in on Watch, else Phone Data Layer + Optimistic Mirror) ----
 
     fun startSession(target: SharedWorkItem) {
+        scope.launch { startSessionAwait(target) }
+    }
+
+    suspend fun startSessionAwait(target: SharedWorkItem) {
         val currentRunning = _dashboardData.value.activeRunningItem
         val now = System.currentTimeMillis()
-        scope.launch {
-            if (getOrInitAuth().currentUser != null) {
-                firestoreRepo.startWorkSession(target, currentRunning, now)
-                    .onSuccess { _events.tryEmit("Focus started") }
-                    .onFailure { enqueueOrWarn(makeStartCommand(target.id), it.message) }
-            } else {
-                applyOptimisticStart(target.id, now)
-                sendOrQueueCommand(makeStartCommand(target.id))
-                _events.tryEmit("Focus started")
-            }
+        if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.startWorkSession(target, currentRunning, now)
+                .onFailure { enqueueOrWarn(makeStartCommand(target.id), it.message) }
+        } else {
+            applyOptimisticStart(target.id, now)
+            sendOrQueueCommand(makeStartCommand(target.id))
         }
     }
 
     fun pauseSession(item: SharedWorkItem) {
+        scope.launch { pauseSessionAwait(item) }
+    }
+
+    suspend fun pauseSessionAwait(item: SharedWorkItem) {
         val now = System.currentTimeMillis()
-        scope.launch {
-            if (getOrInitAuth().currentUser != null) {
-                firestoreRepo.pauseWorkSession(item, now)
-                    .onSuccess { _events.tryEmit("Session paused") }
-                    .onFailure { enqueueOrWarn(makePauseCommand(item.id), it.message) }
-            } else {
-                applyOptimisticPause(item.id, now)
-                sendOrQueueCommand(makePauseCommand(item.id))
-                _events.tryEmit("Session paused")
-            }
+        if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.pauseWorkSession(item, now)
+                .onFailure { enqueueOrWarn(makePauseCommand(item.id), it.message) }
+        } else {
+            applyOptimisticPause(item.id, now)
+            sendOrQueueCommand(makePauseCommand(item.id))
         }
     }
 
     fun advancePhase(item: SharedWorkItem): Job = scope.launch {
+        advancePhaseAwait(item)
+    }
+
+    suspend fun advancePhaseAwait(item: SharedWorkItem) {
         val now = System.currentTimeMillis()
         val cmd = WearCommand(
             commandId = UUID.randomUUID().toString(),
@@ -372,22 +448,24 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     fun completeSession(item: SharedWorkItem) {
+        scope.launch { completeSessionAwait(item) }
+    }
+
+    suspend fun completeSessionAwait(item: SharedWorkItem) {
         val now = System.currentTimeMillis()
         val cmd = WearCommand(
             commandId = UUID.randomUUID().toString(),
             type = WearCommandType.COMPLETE_SESSION,
             itemId = item.id
         )
-        scope.launch {
-            if (getOrInitAuth().currentUser != null) {
-                firestoreRepo.completeWorkSession(item, now)
-                    .onSuccess { _events.tryEmit("Completed \"${item.title}\"") }
-                    .onFailure { enqueueOrWarn(cmd, it.message) }
-            } else {
-                applyOptimisticComplete(item.id, now)
-                sendOrQueueCommand(cmd)
-                _events.tryEmit("Completed \"${item.title}\"")
-            }
+        if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.completeWorkSession(item, now)
+                .onSuccess { _events.tryEmit("Completed \"${item.title}\"") }
+                .onFailure { enqueueOrWarn(cmd, it.message) }
+        } else {
+            applyOptimisticComplete(item.id, now)
+            sendOrQueueCommand(cmd)
+            _events.tryEmit("Completed \"${item.title}\"")
         }
     }
 

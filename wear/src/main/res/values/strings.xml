@@ -8,4 +8,15 @@
     <string name="notif_action_pause">Pause</string>
     <string name="notif_action_next">Next</string>
     <string name="notif_action_done">Complete</string>
+    <string name="tile_focus_label">Focus Timer</string>
+    <string name="tile_focus_description">Control your active or next Pomodoro focus session.</string>
+    <string name="tile_today_label">Today\'s Plan</string>
+    <string name="tile_today_description">See today\'s completion progress and next planned work.</string>
+    <string name="tile_deadlines_label">Deadline Radar</string>
+    <string name="tile_deadlines_description">Track your nearest upcoming and overdue deadlines.</string>
+    <string name="tile_quick_capture_label">Quick Capture</string>
+    <string name="tile_quick_capture_description">Add tasks rapidly with voice or keyboard quick add.</string>
+    <string name="complication_focus_label">Focus Timer</string>
+    <string name="complication_today_label">Today Progress</string>
+    <string name="complication_deadline_label">Next Deadline</string>
 </resources>

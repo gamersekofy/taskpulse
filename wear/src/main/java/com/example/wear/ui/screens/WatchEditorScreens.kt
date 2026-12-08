@@ -49,6 +49,9 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
+import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -60,16 +63,21 @@ import androidx.wear.compose.material3.StepperLevelIndicator
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import androidx.compose.foundation.BorderStroke
+import com.example.shared.NlpParsedTask
+import com.example.shared.SchedulingValidators
 import com.example.shared.SharedProject
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkPriority
+import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.components.WatchDateTimePicker
 import com.example.wear.ui.components.WatchPresetItem
 import com.example.wear.ui.components.WatchPresetOption
 import com.example.wear.ui.components.WatchPresetRow
+import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
@@ -79,7 +87,9 @@ import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
 import com.example.wear.ui.theme.WatchHeroSerifStyle
+import com.example.wear.ui.theme.WatchUrgentSoonColor
 import com.example.wear.ui.theme.rememberWatchHaptics
+import androidx.wear.compose.foundation.lazy.items
 
 private enum class PomodoroTunerField(val title: String, val unit: String) {
     WORK_PERIODS("Work Periods", "sessions"),
@@ -127,6 +137,7 @@ fun WatchProjectEditorScreen(
     val canSave = name.trim().isNotEmpty()
 
     if (showDeadlinePicker) {
+        BackHandler { showDeadlinePicker = false }
         // Wear has no combined date/time dialog, so WatchDateTimePicker steps through both.
         WatchDateTimePicker(
             state = deadlinePickerState,
@@ -405,6 +416,8 @@ fun WatchWorkItemEditorScreen(
     existingItem: SharedWorkItem?,
     projects: List<SharedProject>,
     initialProjectId: String?,
+    allWorkItems: List<SharedWorkItem> = emptyList(),
+    initialDraft: NlpParsedTask? = null,
     onSave: (
         projectId: String,
         title: String,
@@ -424,33 +437,54 @@ fun WatchWorkItemEditorScreen(
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
-    val defaultProjectId = remember(existingItem?.projectId, initialProjectId, projects) {
+    val draft = if (existingItem == null) initialDraft else null
+    val draftKey = existingItem?.id ?: draft?.rawInput
+
+    val defaultProjectId = remember(
+        existingItem?.id,
+        existingItem?.projectId,
+        draft?.matchedProjectId,
+        initialProjectId,
+        projects
+    ) {
         existingItem?.projectId?.takeIf { id -> projects.any { it.id == id } }
+            ?: draft?.matchedProjectId?.takeIf { id -> projects.any { it.id == id } }
             ?: initialProjectId?.takeIf { id -> projects.any { it.id == id } }
             ?: projects.firstOrNull()?.id.orEmpty()
     }
 
-    var projectId by remember(existingItem?.id, defaultProjectId) { mutableStateOf(defaultProjectId) }
-    var title by remember(existingItem?.id) { mutableStateOf(existingItem?.title.orEmpty()) }
-    var notes by remember(existingItem?.id) { mutableStateOf(existingItem?.notes.orEmpty()) }
-    var priorityKey by remember(existingItem?.id) { mutableStateOf(existingItem?.priority ?: WatchWorkPriority.MEDIUM.name) }
-    var scheduledStartMillis by remember(existingItem?.id) { mutableLongStateOf(existingItem?.scheduledStartMillis ?: 0L) }
-    var scheduleHasTime by remember(existingItem?.id) { mutableStateOf(existingItem?.scheduleHasTime ?: true) }
-    var deadlineMillis by remember(existingItem?.id) { mutableLongStateOf(existingItem?.deadlineMillis ?: 0L) }
-    var showDeadlinePicker by remember(existingItem?.id) { mutableStateOf(false) }
+    var projectId by remember(draftKey, defaultProjectId) { mutableStateOf(defaultProjectId) }
+    var title by remember(draftKey) { mutableStateOf(existingItem?.title ?: draft?.title.orEmpty()) }
+    var notes by remember(draftKey) { mutableStateOf(existingItem?.notes.orEmpty()) }
+    var priorityKey by remember(draftKey) {
+        mutableStateOf(existingItem?.priority ?: draft?.priority ?: WatchWorkPriority.MEDIUM.name)
+    }
+    var scheduledStartMillis by remember(draftKey) {
+        mutableLongStateOf(existingItem?.scheduledStartMillis ?: draft?.scheduledStartMillis ?: 0L)
+    }
+    var scheduleHasTime by remember(draftKey) {
+        mutableStateOf(existingItem?.scheduleHasTime ?: draft?.scheduleHasTime ?: true)
+    }
+    var deadlineMillis by remember(draftKey) {
+        mutableLongStateOf(existingItem?.deadlineMillis ?: draft?.deadlineMillis ?: 0L)
+    }
+    var showDeadlinePicker by remember(draftKey) { mutableStateOf(false) }
+    var showSchedulePicker by remember(draftKey) { mutableStateOf(false) }
+    var showProjectPicker by remember(draftKey) { mutableStateOf(false) }
     val deadlinePickerState = rememberWatchDateTimePickerState(initialMillis = deadlineMillis)
+    val schedulePickerState = rememberWatchDateTimePickerState(initialMillis = scheduledStartMillis)
 
-    var workPeriods by remember(existingItem?.id) {
-        mutableIntStateOf((existingItem?.effectiveWorkPeriods ?: 2L).toInt().coerceIn(1, 12))
+    var workPeriods by remember(draftKey) {
+        mutableIntStateOf((existingItem?.effectiveWorkPeriods ?: draft?.pomodoroWorkPeriods ?: 2L).toInt().coerceIn(1, 12))
     }
-    var workMinutes by remember(existingItem?.id) {
-        mutableIntStateOf((existingItem?.effectiveWorkMinutes ?: 25L).toInt().coerceIn(5, 120))
+    var workMinutes by remember(draftKey) {
+        mutableIntStateOf((existingItem?.effectiveWorkMinutes ?: draft?.pomodoroWorkMinutes ?: 25L).toInt().coerceIn(5, 120))
     }
-    var breakCount by remember(existingItem?.id) {
-        mutableIntStateOf((existingItem?.effectiveBreakCount ?: 1L).toInt().coerceIn(0, 12))
+    var breakCount by remember(draftKey) {
+        mutableIntStateOf((existingItem?.effectiveBreakCount ?: draft?.pomodoroBreakCount ?: 1L).toInt().coerceIn(0, 12))
     }
-    var breakMinutes by remember(existingItem?.id) {
-        mutableIntStateOf((existingItem?.effectiveBreakMinutes ?: 5L).toInt().coerceIn(1, 60))
+    var breakMinutes by remember(draftKey) {
+        mutableIntStateOf((existingItem?.effectiveBreakMinutes ?: draft?.pomodoroBreakMinutes ?: 5L).toInt().coerceIn(1, 60))
     }
 
     var activeStepperField by remember { mutableStateOf<PomodoroTunerField?>(null) }
@@ -483,12 +517,39 @@ fun WatchWorkItemEditorScreen(
         return
     }
 
+    if (showProjectPicker && projects.isNotEmpty()) {
+        BackHandler { showProjectPicker = false }
+        WatchProjectPickerSubScreen(
+            projects = projects,
+            selectedProjectId = projectId,
+            onSelect = { pickedId ->
+                projectId = pickedId
+                showProjectPicker = false
+            }
+        )
+        return
+    }
+
     if (showDeadlinePicker) {
+        BackHandler { showDeadlinePicker = false }
         WatchDateTimePicker(
             state = deadlinePickerState,
             onPicked = { picked ->
                 deadlineMillis = picked
                 showDeadlinePicker = false
+            }
+        )
+        return
+    }
+
+    if (showSchedulePicker) {
+        BackHandler { showSchedulePicker = false }
+        WatchDateTimePicker(
+            state = schedulePickerState,
+            onPicked = { picked ->
+                scheduledStartMillis = picked
+                scheduleHasTime = true
+                showSchedulePicker = false
             }
         )
         return
@@ -505,6 +566,45 @@ fun WatchWorkItemEditorScreen(
 
     val selectedProject = projects.firstOrNull { it.id == projectId }
     val canSave = title.trim().isNotEmpty()
+    val is24Hour = LocalIs24HourFormat.current ?: DateFormat.is24HourFormat(LocalContext.current)
+    val totalDurationMinutes = workPeriods.toLong().coerceIn(1L, 12L) * workMinutes.toLong().coerceIn(5L, 120L)
+    val projectDeadlineMillis = selectedProject?.deadlineMillis ?: 0L
+
+    val deadlineWarning = remember(
+        scheduledStartMillis,
+        scheduleHasTime,
+        totalDurationMinutes,
+        deadlineMillis,
+        projectDeadlineMillis,
+        is24Hour
+    ) {
+        SchedulingValidators.validateDeadlineConflict(
+            scheduledStartMillis = scheduledStartMillis,
+            scheduleHasTime = scheduleHasTime,
+            totalDurationMinutes = totalDurationMinutes,
+            itemDeadlineMillis = deadlineMillis,
+            projectDeadlineMillis = projectDeadlineMillis,
+            is24Hour = is24Hour
+        )
+    }
+
+    val overlapWarning = remember(
+        existingItem?.id,
+        scheduledStartMillis,
+        scheduleHasTime,
+        totalDurationMinutes,
+        allWorkItems,
+        is24Hour
+    ) {
+        SchedulingValidators.findSlotOverlaps(
+            candidateId = existingItem?.id,
+            scheduledStartMillis = scheduledStartMillis,
+            scheduleHasTime = scheduleHasTime,
+            totalDurationMinutes = totalDurationMinutes,
+            existingItems = allWorkItems,
+            is24Hour = is24Hour
+        )
+    }
 
     ScreenScaffold(
         scrollState = listState,
@@ -585,21 +685,27 @@ fun WatchWorkItemEditorScreen(
 
             if (projects.isNotEmpty()) {
                 item(key = "wi_project") {
+                    val projAccent = WatchProjectColor.safeValueOf(selectedProject?.colorKey ?: "CORAL")
+                    val projIcon = WatchProjectIcon.safeValueOf(selectedProject?.iconKey ?: "ROCKET")
                     FilledTonalButton(
                         onClick = {
                             haptics.select()
-                            val curIdx = projects.indexOfFirst { it.id == projectId }
-                            val nextIdx = (curIdx + 1) % projects.size
-                            projectId = projects[nextIdx].id
+                            showProjectPicker = true
                         },
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
-                            .testTag("watch_item_project_cycle"),
-                        icon = { Icon(WatchSyncAndEditorIcons.Folder, contentDescription = null) },
-                        label = { Text(selectedProject?.name ?: "Select project") },
-                        secondaryLabel = { Text("Tap to switch project") }
+                            .testTag("watch_item_project_picker"),
+                        icon = { WatchProjectBadge(color = projAccent, icon = projIcon, size = 24.dp) },
+                        label = {
+                            Text(
+                                text = selectedProject?.name ?: "Select project",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        secondaryLabel = { Text("Tap to pick project") }
                     )
                 }
             }
@@ -798,45 +904,197 @@ fun WatchWorkItemEditorScreen(
                 val now = remember { System.currentTimeMillis() }
                 val todayAnytime = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(0, now) }
                 val tmrwAnytime = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(1, now) }
-                val startOptions = listOf(
-                    Triple("None", 0L, true),
-                    Triple("Now", now, true),
-                    Triple("Today", todayAnytime, false),
-                    Triple("Tmrw", tmrwAnytime, false)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    startOptions.forEach { (label, target, hasTime) ->
-                        val selected = when {
-                            target == 0L -> scheduledStartMillis <= 0L
-                            !hasTime -> scheduledStartMillis > 0L && !scheduleHasTime && SharedTimeFormatting.isSameDay(scheduledStartMillis, target)
-                            else -> scheduledStartMillis > 0L && scheduleHasTime && kotlin.math.abs(scheduledStartMillis - target) < 600_000L
-                        }
-                        Button(
-                            onClick = {
-                                haptics.select()
-                                scheduledStartMillis = target
-                                scheduleHasTime = hasTime
-                            },
-                            colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                            // Match WatchPresetRow: default padding squeezes these 4-up labels.
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Visible,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                val isNone = scheduledStartMillis <= 0L
+                val isNow = scheduledStartMillis > 0L && scheduleHasTime &&
+                    kotlin.math.abs(scheduledStartMillis - now) < 600_000L
+                val isToday = scheduledStartMillis > 0L && !scheduleHasTime &&
+                    SharedTimeFormatting.isSameDay(scheduledStartMillis, todayAnytime)
+                val isTmrw = scheduledStartMillis > 0L && !scheduleHasTime &&
+                    SharedTimeFormatting.isSameDay(scheduledStartMillis, tmrwAnytime)
+                val isCustom = scheduledStartMillis > 0L && !isNow && !isToday && !isTmrw
+
+                WatchPresetRow(
+                    options = listOf(
+                        WatchPresetItem(WatchPresetOption.Label("None"), selected = isNone),
+                        WatchPresetItem(WatchPresetOption.Label("Now"), selected = isNow),
+                        WatchPresetItem(WatchPresetOption.Label("Today"), selected = isToday),
+                        WatchPresetItem(WatchPresetOption.Label("Tmrw"), selected = isTmrw),
+                        WatchPresetItem(
+                            WatchPresetOption.Glyph(
+                                WatchTimerAndNotificationIcons.Schedule,
+                                "Pick custom date and time"
+                            ),
+                            selected = isCustom
+                        )
+                    ),
+                    onSelect = { index ->
+                        haptics.select()
+                        when (index) {
+                            0 -> {
+                                scheduledStartMillis = 0L
+                                scheduleHasTime = true
+                            }
+                            1 -> {
+                                scheduledStartMillis = System.currentTimeMillis()
+                                scheduleHasTime = true
+                            }
+                            2 -> {
+                                scheduledStartMillis = todayAnytime
+                                scheduleHasTime = false
+                            }
+                            3 -> {
+                                scheduledStartMillis = tmrwAnytime
+                                scheduleHasTime = false
+                            }
+                            else -> showSchedulePicker = true
                         }
                     }
+                )
+            }
+
+            if (scheduledStartMillis > 0L) {
+                item(key = "wi_start_value") {
+                    Text(
+                        text = SharedTimeFormatting.formatDateTime(
+                            millis = scheduledStartMillis,
+                            hasTime = scheduleHasTime,
+                            is24Hour = is24Hour
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
                 }
+            }
+
+            if (deadlineWarning != null) {
+                item(key = "wi_deadline_warning") {
+                    WatchSchedulingWarningCard(
+                        title = "Schedule vs Deadline",
+                        message = deadlineWarning.message,
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .testTag("watch_deadline_warning_card")
+                    )
+                }
+            }
+
+            if (overlapWarning != null) {
+                item(key = "wi_overlap_warning") {
+                    WatchSchedulingWarningCard(
+                        title = "Schedule Overlap",
+                        message = overlapWarning.message,
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .testTag("watch_overlap_warning_card")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WatchSchedulingWarningCard(
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = {},
+        border = BorderStroke(1.dp, WatchUrgentSoonColor.copy(alpha = 0.72f)),
+        colors = CardDefaults.cardColors(
+            containerColor = WatchUrgentSoonColor.copy(alpha = 0.14f)
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = WatchSyncAndEditorIcons.WarningAmber,
+                contentDescription = null,
+                tint = WatchUrgentSoonColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = WatchUrgentSoonColor
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WatchProjectPickerSubScreen(
+    projects: List<SharedProject>,
+    selectedProjectId: String,
+    onSelect: (String) -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+        ) {
+            item(key = "pp_header") {
+                Text(
+                    text = "Pick Project",
+                    style = WatchHeroSerifStyle,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp)
+                )
+            }
+
+            items(projects, key = { it.id }) { proj ->
+                val accent = WatchProjectColor.safeValueOf(proj.colorKey)
+                val icon = WatchProjectIcon.safeValueOf(proj.iconKey)
+                val selected = proj.id == selectedProjectId
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        onSelect(proj.id)
+                    },
+                    border = if (selected) BorderStroke(1.5.dp, accent.accent) else null,
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_project_pick_${proj.id}"),
+                    icon = { WatchProjectBadge(color = accent, icon = icon, size = 24.dp) },
+                    label = {
+                        Text(
+                            text = proj.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = if (selected) {
+                        { Text("Selected", color = accent.accent) }
+                    } else {
+                        null
+                    }
+                )
             }
         }
     }
@@ -879,20 +1137,33 @@ private fun PomodoroStepperSubScreen(
                 )
             }
         ) {
-            Text(
-                text = field.title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "$currentVal ${field.unit}",
-                style = MaterialTheme.typography.titleLarge
-            )
-            Button(
-                onClick = onDone,
-                modifier = Modifier.testTag("watch_stepper_done_button")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text("Done")
+                Text(
+                    text = field.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$currentVal ${field.unit}",
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+                CompactButton(
+                    onClick = onDone,
+                    modifier = Modifier.testTag("watch_stepper_done_button")
+                ) {
+                    Text("Done")
+                }
             }
         }
 

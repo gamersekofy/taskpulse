@@ -2,11 +2,14 @@ package com.example.wear.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import com.example.shared.NlpParsedTask
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchSyncCoordinator
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class WatchViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -15,11 +18,26 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     val dashboardData: StateFlow<WatchDashboardData> = coordinator.dashboardData
     val events: SharedFlow<String> = coordinator.events
 
+    private val _projectFilters = MutableStateFlow<Map<String, String>>(emptyMap())
+    val projectFilters: StateFlow<Map<String, String>> = _projectFilters.asStateFlow()
+
+    private val _pendingQuickAddDraft = MutableStateFlow<NlpParsedTask?>(null)
+    val pendingQuickAddDraft: StateFlow<NlpParsedTask?> = _pendingQuickAddDraft.asStateFlow()
+
     // NOTE: there is deliberately no app-wide 1 Hz ticker here. A ticker that emitted a `Long`
     // into the composition invalidated the whole Wear UI once per second. Timing is now read
     // at the leaf via `rememberNow()` (see ComposeClock.kt), so only countdown text recomposes.
 
+    fun setProjectFilter(projectId: String, filterName: String) {
+        _projectFilters.value = _projectFilters.value + (projectId to filterName)
+    }
+
+    fun setPendingQuickAddDraft(draft: NlpParsedTask?) {
+        _pendingQuickAddDraft.value = draft
+    }
+
     fun requestSyncFromPhone() = coordinator.requestSyncFromPhone()
+    fun requestPhoneAuthSignIn() = coordinator.requestPhoneAuthSignIn()
 
     fun startSession(item: SharedWorkItem) = coordinator.startSession(item)
     fun pauseSession(item: SharedWorkItem) = coordinator.pauseSession(item)

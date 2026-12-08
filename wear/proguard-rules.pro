@@ -10,4 +10,7 @@
 -keep class com.example.wear.data.WatchWearListenerService { *; }
 -keep class com.example.wear.liveupdates.WatchPomodoroForegroundService { *; }
 -keep class com.example.wear.WatchMainActivity { *; }
+-keep class com.example.wear.tiles.** { *; }
+-keep class com.example.wear.complications.** { *; }
+
 

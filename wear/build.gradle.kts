@@ -14,8 +14,8 @@ android {
     applicationId = "com.miaucorp.taskpulse"
     minSdk = 30
     targetSdk = 36
-    versionCode = 360010006
-    versionName = "4.2-wear"
+    versionCode = 360010007
+    versionName = "4.3-wear"
   }
 
   signingConfigs {
@@ -101,6 +101,12 @@ dependencies {
   implementation(libs.androidx.wear.ongoing)
   implementation(libs.androidx.wear.input)
   implementation(libs.androidx.wear.remote.interactions)
+  implementation(libs.androidx.wear.tiles)
+  implementation(libs.androidx.wear.protolayout)
+  implementation(libs.androidx.wear.protolayout.material3)
+  implementation(libs.androidx.wear.protolayout.expression)
+  implementation(libs.androidx.wear.watchface.complications.ktx)
+  implementation(libs.androidx.concurrent.futures.ktx)
 
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.ui)

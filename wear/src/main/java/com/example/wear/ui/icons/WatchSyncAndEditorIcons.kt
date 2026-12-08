@@ -313,4 +313,69 @@ object WatchSyncAndEditorIcons {
             }
         }
     }
+
+    val AutoAwesome: ImageVector by lazy {
+        watchVectorIcon("AutoAwesome") {
+            fillPath {
+                moveTo(19.0f, 9.0f)
+                lineToRelative(1.25f, -2.75f)
+                lineTo(23.0f, 5.0f)
+                lineToRelative(-2.75f, -1.25f)
+                lineTo(19.0f, 1.0f)
+                lineToRelative(-1.25f, 2.75f)
+                lineTo(15.0f, 5.0f)
+                lineToRelative(2.75f, 1.25f)
+                lineTo(19.0f, 9.0f)
+                close()
+                moveTo(11.5f, 9.5f)
+                lineTo(9.0f, 4.0f)
+                lineTo(6.5f, 9.5f)
+                lineTo(1.0f, 12.0f)
+                lineToRelative(5.5f, 2.5f)
+                lineTo(9.0f, 20.0f)
+                lineToRelative(2.5f, -5.5f)
+                lineTo(17.0f, 12.0f)
+                lineTo(11.5f, 9.5f)
+                close()
+                moveTo(19.0f, 15.0f)
+                lineToRelative(-1.25f, 2.75f)
+                lineTo(15.0f, 19.0f)
+                lineToRelative(2.75f, 1.25f)
+                lineTo(19.0f, 23.0f)
+                lineToRelative(1.25f, -2.75f)
+                lineTo(23.0f, 19.0f)
+                lineToRelative(-2.75f, -1.25f)
+                lineTo(19.0f, 15.0f)
+                close()
+            }
+        }
+    }
+
+    val WarningAmber: ImageVector by lazy {
+        watchVectorIcon("WarningAmber") {
+            fillPath {
+                moveTo(12.0f, 5.99f)
+                lineTo(19.53f, 19.0f)
+                horizontalLineTo(4.47f)
+                lineTo(12.0f, 5.99f)
+                moveTo(12.0f, 2.0f)
+                lineTo(1.0f, 21.0f)
+                horizontalLineToRelative(22.0f)
+                lineTo(12.0f, 2.0f)
+                close()
+                moveTo(13.0f, 16.0f)
+                horizontalLineToRelative(-2.0f)
+                verticalLineToRelative(2.0f)
+                horizontalLineToRelative(2.0f)
+                verticalLineToRelative(-2.0f)
+                close()
+                moveTo(13.0f, 10.0f)
+                horizontalLineToRelative(-2.0f)
+                verticalLineToRelative(4.0f)
+                horizontalLineToRelative(2.0f)
+                verticalLineToRelative(-4.0f)
+                close()
+            }
+        }
+    }
 }

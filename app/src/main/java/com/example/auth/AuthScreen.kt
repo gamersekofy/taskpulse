@@ -196,6 +196,48 @@ fun onGoogleSignInClicked(
     }
 }
 
+suspend fun requestGoogleIdTokenForWatch(
+    context: Context,
+    credentialManager: CredentialManager
+): Result<Pair<String, String>> {
+    val clientIdRes = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName
+    )
+    val clientId = if (clientIdRes != 0) {
+        runCatching { context.getString(clientIdRes) }.getOrDefault("")
+    } else {
+        ""
+    }
+    if (clientId.isBlank()) {
+        return Result.failure(IllegalStateException("Google Sign-In configuration missing"))
+    }
+    val activity = context.findActivity()
+        ?: return Result.failure(IllegalStateException("Open TaskPulse on phone to approve"))
+
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+
+    return try {
+        val cred = credentialManager.getCredential(activity, request).credential
+        if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+            if (Firebase.auth.currentUser == null) {
+                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(googleCred.idToken, null)).await()
+            }
+            val email = Firebase.auth.currentUser?.email.orEmpty().ifBlank { googleCred.id }
+            Result.success(googleCred.idToken to email)
+        } else {
+            Result.failure(IllegalStateException("Unexpected credential type"))
+        }
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
+
 fun signOutUser(
     credentialManager: CredentialManager,
     scope: CoroutineScope,

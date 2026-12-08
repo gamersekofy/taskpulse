@@ -91,6 +91,8 @@ private enum class WatchProjectFilter(val label: String) {
 fun WatchProjectDetailScreen(
     projectId: String,
     data: WatchDashboardData,
+    selectedFilterName: String,
+    onFilterSelected: (String) -> Unit,
     onEditProject: () -> Unit,
     onDeleteProject: (List<SharedWorkItem>) -> Unit,
     onAddWorkItem: () -> Unit,
@@ -103,7 +105,7 @@ fun WatchProjectDetailScreen(
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
-    var filter by remember { mutableStateOf(WatchProjectFilter.ALL) }
+    val filter = WatchProjectFilter.entries.firstOrNull { it.name == selectedFilterName } ?: WatchProjectFilter.ALL
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     val allItems = remember(data.workItems, projectId) {
@@ -258,7 +260,7 @@ fun WatchProjectDetailScreen(
                         Button(
                             onClick = {
                                 haptics.select()
-                                filter = option
+                                onFilterSelected(option.name)
                             },
                             interactionSource = interaction,
                             colors = if (selected) {
@@ -336,6 +338,7 @@ fun WatchProjectDetailScreen(
 fun WatchWorkItemDetailScreen(
     itemId: String,
     data: WatchDashboardData,
+    isAmbient: Boolean = false,
     onStartSession: (SharedWorkItem) -> Unit,
     onPauseSession: (SharedWorkItem) -> Unit,
     onAdvancePhase: (SharedWorkItem) -> Unit,
@@ -375,6 +378,16 @@ fun WatchWorkItemDetailScreen(
     val isPaused = status == WatchWorkStatus.PAUSED
     val isDone = status == WatchWorkStatus.DONE
     val snap = remember(item) { item.snapshot(0L) }
+
+    if (isAmbient && isRunning) {
+        val ambientNow by rememberNow(periodMillis = 60_000L)
+        WatchAmbientFocusOverlay(
+            item = item,
+            project = project,
+            nowMillis = ambientNow
+        )
+        return
+    }
 
     ScreenScaffold(
         scrollState = listState,
@@ -718,6 +731,7 @@ fun WatchAccountSyncScreen(
     data: WatchDashboardData,
     hasNotificationPermission: Boolean,
     onSignInWithGoogle: () -> Unit,
+    onSignInViaPhone: () -> Unit,
     onSignOut: () -> Unit,
     onSyncFromPhone: () -> Unit,
     onOpenPhoneApp: () -> Unit,
@@ -793,6 +807,26 @@ fun WatchAccountSyncScreen(
                         icon = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
                         label = { Text("Google Sign-In") },
                         secondaryLabel = { Text("Cloud sync") }
+                    )
+                }
+
+                item(key = "acc_phone_signin") {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.confirm()
+                            onSignInViaPhone()
+                        },
+                        enabled = data.isPhoneConnected,
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_phone_signin_button"),
+                        icon = { Icon(WatchSyncAndEditorIcons.PhoneAndroid, contentDescription = null) },
+                        label = { Text("Sign In via Phone") },
+                        secondaryLabel = {
+                            Text(if (data.isPhoneConnected) "Use paired phone account" else "Connect paired phone")
+                        }
                     )
                 }
             }

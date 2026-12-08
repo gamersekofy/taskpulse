@@ -6,6 +6,7 @@ import com.example.wear.liveupdates.WatchPomodoroForegroundService
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 
 class WatchWearListenerService : WearableListenerService() {
@@ -26,6 +27,21 @@ class WatchWearListenerService : WearableListenerService() {
                 } else {
                     WatchPomodoroForegroundService.stop(applicationContext)
                 }
+            }
+        }
+    }
+
+    override fun onMessageReceived(messageEvent: MessageEvent) {
+        val coordinator = WatchSyncCoordinator.getInstance(applicationContext)
+        when (messageEvent.path) {
+            WearSyncContract.PATH_AUTH_TOKEN -> {
+                val raw = messageEvent.data.toString(Charsets.UTF_8)
+                val payload = WearSyncCodec.decodeAuthTokenPayload(raw) ?: return
+                coordinator.onPhoneAuthTokenReceived(payload.idToken)
+            }
+            WearSyncContract.PATH_AUTH_ERROR -> {
+                val msg = messageEvent.data.toString(Charsets.UTF_8)
+                coordinator.onPhoneAuthError(msg)
             }
         }
     }

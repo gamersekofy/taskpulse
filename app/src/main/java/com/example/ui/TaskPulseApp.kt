@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -97,6 +98,7 @@ import androidx.window.core.layout.WindowSizeClass
 import com.example.MainActivity
 import com.example.R
 import com.example.auth.AuthScreen
+import com.example.auth.requestGoogleIdTokenForWatch
 import com.example.auth.signOutUser
 import com.example.data.Project
 import com.example.data.TaskPulseRepository
@@ -146,10 +148,13 @@ enum class PulseDestination(
 fun TaskPulseRootApp(
     auth: FirebaseAuth = Firebase.auth,
     launchAction: String? = null,
-    onConsumeLaunchAction: () -> Unit = {}
+    onConsumeLaunchAction: () -> Unit = {},
+    pendingWearAuthNodeId: String? = null,
+    onConsumeWearAuthRequest: () -> Unit = {}
 ) {
     var currentUser by remember { mutableStateOf(auth.currentUser) }
     val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -166,6 +171,27 @@ fun TaskPulseRootApp(
         // Prime watch presence so the very first Live Update already knows whether the Wear
         // app will post its own notification (see WatchPresenceCache).
         WatchPresenceCache.refresh(context)
+    }
+
+    LaunchedEffect(pendingWearAuthNodeId) {
+        val targetNode = pendingWearAuthNodeId ?: return@LaunchedEffect
+        val tokenResult = requestGoogleIdTokenForWatch(context, credentialManager)
+        tokenResult.onSuccess { (idToken, email) ->
+            withContext(Dispatchers.IO) {
+                PhoneWearSyncManager.sendAuthTokenToWatch(context, targetNode, idToken, email)
+            }
+            currentUser = auth.currentUser
+        }.onFailure { err ->
+            val message = if (err is GetCredentialCancellationException) {
+                "Sign-in cancelled on phone"
+            } else {
+                err.localizedMessage ?: "Phone sign-in approval failed"
+            }
+            withContext(Dispatchers.IO) {
+                PhoneWearSyncManager.sendAuthErrorToWatch(context, targetNode, message)
+            }
+        }
+        onConsumeWearAuthRequest()
     }
 
     val user = currentUser
