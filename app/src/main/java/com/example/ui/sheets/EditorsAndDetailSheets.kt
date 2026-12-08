@@ -137,6 +137,7 @@ data class WorkItemDraft(
     val scheduledStartMillis: Long = 0L,
     val scheduleHasTime: Boolean = true,
     val deadlineMillis: Long = 0L,
+    val deadlineHasTime: Boolean = false,
     val workMinutes: Int = 25,
     val workPeriods: Int = 2,
     val breakCount: Int = 1,
@@ -559,7 +560,8 @@ fun WorkItemEditorSheet(
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -592,6 +594,13 @@ fun WorkItemEditorSheet(
             existingItem?.deadlineMillis
                 ?: initialDraft?.deadlineMillis
                 ?: endOfDayPlusDays(0)
+        )
+    }
+    var deadlineHasTime by remember(existingItem, initialDraft) {
+        mutableStateOf(
+            existingItem?.deadlineHasTime
+                ?: initialDraft?.deadlineHasTime
+                ?: false
         )
     }
     var deadlinePreset by remember(existingItem, initialDraft) {
@@ -683,6 +692,7 @@ fun WorkItemEditorSheet(
         scheduleHasTime,
         totalPlanMin,
         deadlineMillis,
+        deadlineHasTime,
         selectedProject?.deadlineMillis,
         is24Hour
     ) {
@@ -691,6 +701,7 @@ fun WorkItemEditorSheet(
             scheduleHasTime = scheduleHasTime,
             totalDurationMinutes = totalPlanMin,
             itemDeadlineMillis = deadlineMillis,
+            itemDeadlineHasTime = deadlineHasTime,
             projectDeadlineMillis = selectedProject?.deadlineMillis ?: 0L,
             is24Hour = is24Hour
         )
@@ -803,9 +814,14 @@ fun WorkItemEditorSheet(
                             index = idx,
                             count = WorkPriority.entries.size
                         ),
+                        icon = {},
                         modifier = Modifier.testTag("priority_seg_${p.name}")
                     ) {
-                        Text(p.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(
+                            imageVector = p.icon,
+                            contentDescription = "${p.label} priority",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
@@ -823,7 +839,7 @@ fun WorkItemEditorSheet(
                     Text("Deadline", style = MaterialTheme.typography.titleSmall)
                     Text(
                         text = if (deadlineMillis > 0L) {
-                            TimeFormatting.formatDateTime(deadlineMillis, hasTime = true, is24Hour = is24Hour)
+                            TimeFormatting.formatDateTime(deadlineMillis, hasTime = deadlineHasTime, is24Hour = is24Hour)
                         } else {
                             "No deadline"
                         },
@@ -849,14 +865,17 @@ fun WorkItemEditorSheet(
                                         TaskDeadlinePreset.NONE -> {
                                             deadlinePreset = preset
                                             deadlineMillis = 0L
+                                            deadlineHasTime = false
                                         }
                                         TaskDeadlinePreset.TODAY_END -> {
                                             deadlinePreset = preset
                                             deadlineMillis = endOfDayPlusDays(0)
+                                            deadlineHasTime = false
                                         }
                                         TaskDeadlinePreset.TOMORROW_END -> {
                                             deadlinePreset = preset
                                             deadlineMillis = endOfDayPlusDays(1)
+                                            deadlineHasTime = false
                                         }
                                         TaskDeadlinePreset.CUSTOM -> {
                                             pickingDeadline = true
@@ -1170,7 +1189,8 @@ fun WorkItemEditorSheet(
                             breakMinutes.toLong(),
                             workPeriods.toLong(),
                             breakCount.toLong(),
-                            deadlineMillis
+                            deadlineMillis,
+                            deadlineHasTime
                         )
                     }
                 },
@@ -1210,11 +1230,12 @@ fun WorkItemEditorSheet(
     if (pickingDeadline) {
         DateTimePickerModal(
             initialMillis = if (deadlineMillis > 0L) deadlineMillis else endOfDayPlusDays(1),
-            allowDateOnly = false,
+            allowDateOnly = true,
             onDismiss = { pickingDeadline = false },
-            onConfirm = { picked, _ ->
+            onConfirm = { picked, pickedHasTime ->
                 haptics.confirm()
                 deadlineMillis = picked
+                deadlineHasTime = pickedHasTime
                 deadlinePreset = TaskDeadlinePreset.CUSTOM
                 pickingDeadline = false
             }

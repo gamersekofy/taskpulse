@@ -173,7 +173,8 @@ class WatchFirestoreRepository(
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean = false
     ): Result<String> = runCatching {
         val uid = requireUserId()
         val trimmedTitle = title.trim().take(100)
@@ -198,6 +199,7 @@ class WatchFirestoreRepository(
                 "scheduleHasTime" to scheduleHasTime,
                 "projectedDurationMinutes" to safeDuration,
                 "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
+                "deadlineHasTime" to deadlineHasTime,
                 "progressPercent" to 0L,
                 "elapsedSeconds" to 0L,
                 "sessionStartedAtMillis" to 0L,
@@ -227,7 +229,8 @@ class WatchFirestoreRepository(
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean = false
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val trimmedTitle = title.trim().take(100)
@@ -253,6 +256,7 @@ class WatchFirestoreRepository(
                     "scheduleHasTime" to scheduleHasTime,
                     "projectedDurationMinutes" to safeDuration,
                     "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
+                    "deadlineHasTime" to deadlineHasTime,
                     "pomodoroWorkMinutes" to safeWorkMins,
                     "pomodoroBreakMinutes" to safeBreakMins,
                     "pomodoroWorkPeriods" to safePeriods,
@@ -393,7 +397,8 @@ class WatchFirestoreRepository(
             pomodoroBreakMinutes = item.effectiveBreakMinutes,
             pomodoroWorkPeriods = item.effectiveWorkPeriods,
             pomodoroBreakCount = item.effectiveBreakCount,
-            deadlineMillis = item.deadlineMillis
+            deadlineMillis = item.deadlineMillis,
+            deadlineHasTime = item.deadlineHasTime
         )
     }
 

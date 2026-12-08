@@ -8,8 +8,10 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -166,10 +168,10 @@ enum class ProjectIcon(val label: String, val vector: ImageVector) {
     }
 }
 
-enum class WorkPriority(val label: String) {
-    LOW("Chill"),
-    MEDIUM("Focus"),
-    HIGH("Urgent");
+enum class WorkPriority(val label: String, val icon: ImageVector) {
+    LOW("Chill", Icons.Rounded.Spa),
+    MEDIUM("Focus", Icons.Rounded.Bolt),
+    HIGH("Urgent", Icons.Rounded.PriorityHigh);
 
     companion object {
         fun safeValueOf(raw: String): WorkPriority =
@@ -263,6 +265,7 @@ data class WorkItem(
     val scheduleHasTime: Boolean = true,
     val projectedDurationMinutes: Long = 50L,
     val deadlineMillis: Long = 0L,
+    val deadlineHasTime: Boolean = false,
     val progressPercent: Long = 0L,
     val elapsedSeconds: Long = 0L,
     val sessionStartedAtMillis: Long = 0L,
@@ -407,6 +410,7 @@ fun WorkItem.toShared(): SharedWorkItem = SharedWorkItem(
     scheduleHasTime = scheduleHasTime,
     projectedDurationMinutes = projectedDurationMinutes,
     deadlineMillis = deadlineMillis,
+    deadlineHasTime = deadlineHasTime,
     progressPercent = progressPercent,
     elapsedSeconds = elapsedSeconds,
     sessionStartedAtMillis = sessionStartedAtMillis,

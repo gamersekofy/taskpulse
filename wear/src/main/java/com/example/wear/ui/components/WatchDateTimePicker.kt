@@ -1,45 +1,78 @@
 package com.example.wear.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.DatePicker
 import androidx.wear.compose.material3.DatePickerType
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimePicker
 import androidx.wear.compose.material3.TimePickerType
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
+import com.example.wear.ui.WatchListDefaults
+import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
+import com.example.wear.ui.rememberRotaryFocusRequester
+import com.example.wear.ui.rotaryScrollableList
+import com.example.wear.ui.theme.WatchHeroSerifStyle
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+enum class WatchDateTimeStep {
+    DATE,
+    MODE_CHOICE,
+    TIME
+}
 
 /**
- * Two-step custom date+time picker built on the Wear Compose Material 3 [DatePicker] and
- * [TimePicker], giving the watch parity with the phone's custom deadline picker.
- *
- * Wear has no combined date-time dialog, so the user picks a date, then a time. [onPicked]
- * receives an epoch-millis value in the device's default zone.
- *
- * State is hoisted into [WatchDateTimePickerState] (created with
- * [rememberWatchDateTimePickerState]). Keeping it *inside* this composable was a bug: callers
- * render the picker conditionally, so when it left composition between the date and time steps
- * its progress was destroyed, the user fell back to the date screen, and the picked date never
- * reached the caller.
+ * Multi-step custom date(+time) picker built on Wear Compose Material 3 [DatePicker] and
+ * [TimePicker]. When [allowDateOnly] is true, after selecting a date the user can choose
+ * between `"Day Only"` (`hasTime = false`, end-of-day anchor) or `"Pick Clock Time"` (`hasTime = true`).
  */
 class WatchDateTimePickerState internal constructor(seed: LocalDateTime) {
     var pickedDate by mutableStateOf(seed.toLocalDate())
         internal set
 
-    var pickingTime by mutableStateOf(false)
+    var step by mutableStateOf(WatchDateTimeStep.DATE)
         internal set
 
     internal val initialTime: LocalTime = seed.toLocalTime()
 
-    internal fun selectDate(date: LocalDate) {
+    internal fun selectDate(date: LocalDate, allowDateOnly: Boolean) {
         pickedDate = date
-        pickingTime = true
+        step = if (allowDateOnly) WatchDateTimeStep.MODE_CHOICE else WatchDateTimeStep.TIME
+    }
+
+    internal fun proceedToTimePicker() {
+        step = WatchDateTimeStep.TIME
+    }
+
+    internal fun resetStep() {
+        step = WatchDateTimeStep.DATE
     }
 }
 
@@ -55,30 +88,104 @@ fun rememberWatchDateTimePickerState(
 @Composable
 fun WatchDateTimePicker(
     state: WatchDateTimePickerState,
-    onPicked: (Long) -> Unit
+    allowDateOnly: Boolean = false,
+    onPicked: (Long, Boolean) -> Unit
 ) {
-    // ZoneId.systemDefault() and LocalDate.now() both hit ICU/disk-backed lookups; calling them
-    // on every recomposition made the picker visibly janky while scrolling the dials.
     val zone = remember { ZoneId.systemDefault() }
     val minDate = remember { LocalDate.now() }
 
-    if (!state.pickingTime) {
-        DatePicker(
-            initialDate = state.pickedDate,
-            datePickerType = DatePickerType.YearMonthDay,
-            // Deadlines in the past are rarely useful; allow today onward.
-            minValidDate = minDate,
-            onDatePicked = { date -> state.selectDate(date) }
-        )
-    } else {
-        TimePicker(
-            initialTime = state.initialTime,
-            timePickerType = TimePickerType.HoursMinutesAmPm12H,
-            onTimePicked = { time -> onPicked(toEpochMillis(state.pickedDate, time, zone)) }
-        )
+    when (state.step) {
+        WatchDateTimeStep.DATE -> {
+            DatePicker(
+                initialDate = state.pickedDate,
+                datePickerType = DatePickerType.YearMonthDay,
+                minValidDate = minDate,
+                onDatePicked = { date -> state.selectDate(date, allowDateOnly) }
+            )
+        }
+
+        WatchDateTimeStep.MODE_CHOICE -> {
+            val listState = rememberTransformingLazyColumnState()
+            val transformationSpec = rememberTransformationSpec()
+            val rotaryFocusRequester = rememberRotaryFocusRequester()
+            val dateLabel = remember(state.pickedDate) {
+                state.pickedDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+            }
+
+            ScreenScaffold(scrollState = listState) { contentPadding ->
+                TransformingLazyColumn(
+                    state = listState,
+                    contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .rotaryScrollableList(listState, rotaryFocusRequester)
+                ) {
+                    item(key = "picker_mode_header") {
+                        Text(
+                            text = dateLabel,
+                            style = WatchHeroSerifStyle,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                        )
+                    }
+
+                    item(key = "picker_day_only") {
+                        Button(
+                            onClick = {
+                                onPicked(toEndOfDayMillis(state.pickedDate, zone), false)
+                            },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_picker_day_only_button"),
+                            icon = { Icon(Icons.Rounded.Check, contentDescription = null) },
+                            label = { Text("Day Only") },
+                            secondaryLabel = { Text("Anytime on $dateLabel") }
+                        )
+                    }
+
+                    item(key = "picker_pick_time") {
+                        FilledTonalButton(
+                            onClick = { state.proceedToTimePicker() },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_picker_pick_time_button"),
+                            icon = {
+                                Icon(
+                                    WatchTimerAndNotificationIcons.Schedule,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text("Pick Clock Time") },
+                            secondaryLabel = { Text("Set exact hour & min") }
+                        )
+                    }
+                }
+            }
+        }
+
+        WatchDateTimeStep.TIME -> {
+            TimePicker(
+                initialTime = state.initialTime,
+                timePickerType = TimePickerType.HoursMinutesAmPm12H,
+                onTimePicked = { time -> onPicked(toEpochMillis(state.pickedDate, time, zone), true) }
+            )
+        }
     }
 }
 
 /** Exposed for unit testing the date+time -> epoch conversion. */
 internal fun toEpochMillis(date: LocalDate, time: LocalTime, zone: ZoneId): Long =
     date.atTime(time).atZone(zone).toInstant().toEpochMilli()
+
+/** End-of-day anchor (23:59:59) for date-only / Anytime deadlines and schedules. */
+internal fun toEndOfDayMillis(date: LocalDate, zone: ZoneId): Long =
+    date.atTime(23, 59, 59).atZone(zone).toInstant().toEpochMilli()

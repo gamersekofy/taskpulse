@@ -94,6 +94,7 @@ class WatchPomodoroForegroundService : Service() {
                     status = WatchWorkStatus.IN_PROGRESS.name,
                     projectedDurationMinutes = intent.getLongExtra(EXTRA_PROJECTED_MINUTES, 25L),
                     deadlineMillis = intent.getLongExtra(EXTRA_DEADLINE_MILLIS, 0L),
+                    deadlineHasTime = intent.getBooleanExtra(EXTRA_DEADLINE_HAS_TIME, false),
                     progressPercent = intent.getLongExtra(EXTRA_PROGRESS_PERCENT, 0L),
                     elapsedSeconds = intent.getLongExtra(EXTRA_ELAPSED_SECONDS, 0L),
                     sessionStartedAtMillis = sessionStartedAt,
@@ -197,13 +198,17 @@ class WatchPomodoroForegroundService : Service() {
                 // refresh notification progress bar/Live Update segments every 15s (or immediately on phase reset).
                 if (now - lastNotifUpdateMillis >= 15_000L) {
                     lastNotifUpdateMillis = now
-                    val updatedNotif = WatchPomodoroNotificationHelper.buildSessionNotification(
-                        context = this@WatchPomodoroForegroundService,
-                        item = item,
-                        projectName = activeProjectName,
-                        nowMillis = now
-                    )
-                    manager?.notify(WatchPomodoroNotificationHelper.NOTIFICATION_ID, updatedNotif)
+                    runCatching {
+                        val updatedNotif = WatchPomodoroNotificationHelper.buildSessionNotification(
+                            context = this@WatchPomodoroForegroundService,
+                            item = item,
+                            projectName = activeProjectName,
+                            nowMillis = now
+                        )
+                        manager?.notify(WatchPomodoroNotificationHelper.NOTIFICATION_ID, updatedNotif)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Unable to refresh Watch Live Update: ${err.message}")
+                    }
                 }
             }
         }
@@ -234,6 +239,7 @@ class WatchPomodoroForegroundService : Service() {
         const val EXTRA_SESSION_STARTED_AT = "extra_session_started_at"
         const val EXTRA_PROJECTED_MINUTES = "extra_projected_minutes"
         const val EXTRA_DEADLINE_MILLIS = "extra_deadline_millis"
+        const val EXTRA_DEADLINE_HAS_TIME = "extra_deadline_has_time"
         const val EXTRA_PROGRESS_PERCENT = "extra_progress_percent"
         const val EXTRA_WORK_MINUTES = "extra_work_minutes"
         const val EXTRA_BREAK_MINUTES = "extra_break_minutes"
@@ -254,6 +260,7 @@ class WatchPomodoroForegroundService : Service() {
                 putExtra(EXTRA_SESSION_STARTED_AT, item.sessionStartedAtMillis)
                 putExtra(EXTRA_PROJECTED_MINUTES, item.projectedDurationMinutes)
                 putExtra(EXTRA_DEADLINE_MILLIS, item.deadlineMillis)
+                putExtra(EXTRA_DEADLINE_HAS_TIME, item.deadlineHasTime)
                 putExtra(EXTRA_PROGRESS_PERCENT, item.progressPercent)
                 putExtra(EXTRA_WORK_MINUTES, item.effectiveWorkMinutes)
                 putExtra(EXTRA_BREAK_MINUTES, item.effectiveBreakMinutes)
@@ -263,15 +270,21 @@ class WatchPomodoroForegroundService : Service() {
                 putExtra(EXTRA_PERIOD_INDEX, item.currentPeriodIndex)
                 putExtra(EXTRA_PHASE_ELAPSED_SECONDS, item.phaseElapsedSeconds)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Unable to start WatchForegroundService: ${err.message}")
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, WatchPomodoroForegroundService::class.java))
+            runCatching {
+                context.stopService(Intent(context, WatchPomodoroForegroundService::class.java))
+            }
         }
     }
 }

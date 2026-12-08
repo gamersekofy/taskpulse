@@ -675,19 +675,22 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean = false
     ) {
         scope.launch {
             if (getOrInitAuth().currentUser != null) {
                 val res = if (existingItem == null) {
                     firestoreRepo.createWorkItem(
                         projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
-                        pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount, deadlineMillis
+                        pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount,
+                        deadlineMillis, deadlineHasTime
                     ).map { }
                 } else {
                     firestoreRepo.updateWorkItemDetails(
                         existingItem, projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
-                        pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount, deadlineMillis
+                        pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount,
+                        deadlineMillis, deadlineHasTime
                     )
                 }
                 res.onSuccess { _events.tryEmit(if (existingItem == null) "Work item added" else "Work item updated") }
@@ -704,6 +707,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     scheduledStartMillis = scheduledStartMillis,
                     scheduleHasTime = scheduleHasTime,
                     deadlineMillis = deadlineMillis,
+                    deadlineHasTime = deadlineHasTime,
                     pomodoroWorkMinutes = pomodoroWorkMinutes,
                     pomodoroBreakMinutes = pomodoroBreakMinutes,
                     pomodoroWorkPeriods = pomodoroWorkPeriods,
@@ -723,6 +727,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                         scheduleHasTime = scheduleHasTime,
                         projectedDurationMinutes = safeDuration,
                         deadlineMillis = deadlineMillis,
+                        deadlineHasTime = deadlineHasTime,
                         pomodoroWorkMinutes = pomodoroWorkMinutes,
                         pomodoroBreakMinutes = pomodoroBreakMinutes,
                         pomodoroWorkPeriods = pomodoroWorkPeriods,
@@ -742,6 +747,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                                     scheduleHasTime = scheduleHasTime,
                                     projectedDurationMinutes = safeDuration,
                                     deadlineMillis = deadlineMillis,
+                                    deadlineHasTime = deadlineHasTime,
                                     pomodoroWorkMinutes = pomodoroWorkMinutes,
                                     pomodoroBreakMinutes = pomodoroBreakMinutes,
                                     pomodoroWorkPeriods = pomodoroWorkPeriods,

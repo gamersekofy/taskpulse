@@ -73,6 +73,7 @@ import com.example.wear.ui.screens.WatchProjectEditorScreen
 import com.example.wear.ui.screens.WatchProjectsPage
 import com.example.wear.ui.screens.WatchQuickAddScreen
 import com.example.wear.ui.screens.WatchSchedulePage
+import com.example.wear.ui.screens.WatchSearchPage
 import com.example.wear.ui.screens.WatchWorkItemDetailScreen
 import com.example.wear.ui.screens.WatchWorkItemEditorScreen
 import com.example.wear.ui.theme.TaskPulseWearTheme
@@ -185,7 +186,7 @@ class WatchMainActivity : ComponentActivity() {
                 WatchLaunchTarget.NewWorkItem(nextLaunchId++)
             focusItemId != null ->
                 WatchLaunchTarget.ItemDetail(nextLaunchId++, focusItemId)
-            targetTab in 0..2 ->
+            targetTab in 0..3 ->
                 WatchLaunchTarget.HomeTab(nextLaunchId++, targetTab)
             else -> null
         }
@@ -318,7 +319,7 @@ private fun WatchAppRoot(
     }
 
     val navController = rememberSwipeDismissableNavController()
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
 
     LaunchedEffect(launchTarget?.requestId) {
         val target = launchTarget ?: return@LaunchedEffect
@@ -393,12 +394,18 @@ private fun WatchAppRoot(
                                                 onAddProject = { navController.navigate(WatchRoutes.editProject()) }
                                             )
 
-                                            else -> WatchSchedulePage(
+                                            2 -> WatchSchedulePage(
                                                 data = dashboardData,
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onToggleFocus = toggleFocusWithPermission,
                                                 onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
                                                 onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) }
+                                            )
+
+                                            else -> WatchSearchPage(
+                                                data = dashboardData,
+                                                onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
+                                                onToggleFocus = toggleFocusWithPermission
                                             )
                                         }
                                     }
@@ -483,7 +490,7 @@ private fun WatchAppRoot(
                             projects = dashboardData.projects,
                             existingItems = dashboardData.workItems,
                             defaultProjectId = null,
-                            onSave = { projId, title, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis ->
+                            onSave = { projId, title, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime ->
                                 watchViewModel.saveWorkItem(
                                     existingItem = null,
                                     projectId = projId,
@@ -496,7 +503,8 @@ private fun WatchAppRoot(
                                     pomodoroBreakMinutes = breakMins,
                                     pomodoroWorkPeriods = workPeriods,
                                     pomodoroBreakCount = breakCount,
-                                    deadlineMillis = deadlineMillis
+                                    deadlineMillis = deadlineMillis,
+                                    deadlineHasTime = deadlineHasTime
                                 )
                                 navController.popBackStack()
                             },
@@ -538,7 +546,7 @@ private fun WatchAppRoot(
                             initialProjectId = projectId,
                             allWorkItems = dashboardData.workItems,
                             initialDraft = if (existing == null) pendingQuickAddDraft else null,
-                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis ->
+                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime ->
                                 watchViewModel.saveWorkItem(
                                     existingItem = existing,
                                     projectId = projId,
@@ -551,7 +559,8 @@ private fun WatchAppRoot(
                                     pomodoroBreakMinutes = breakMins,
                                     pomodoroWorkPeriods = workPeriods,
                                     pomodoroBreakCount = breakCount,
-                                    deadlineMillis = deadlineMillis
+                                    deadlineMillis = deadlineMillis,
+                                    deadlineHasTime = deadlineHasTime
                                 )
                                 watchViewModel.setPendingQuickAddDraft(null)
                                 navController.popBackStack()

@@ -31,12 +31,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -116,6 +118,7 @@ import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.ScheduleScreen
+import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.sheets.ProjectEditorSheet
 import com.example.ui.sheets.WorkItemDetailSheet
@@ -141,7 +144,8 @@ enum class PulseDestination(
 ) {
     FOCUS(R.string.nav_focus, Icons.Rounded.Timer, Icons.Outlined.Timer),
     PROJECTS(R.string.nav_projects, Icons.Rounded.Folder, Icons.Outlined.Folder),
-    SCHEDULE(R.string.nav_schedule, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth)
+    SCHEDULE(R.string.nav_schedule, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
+    SEARCH(R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search)
 }
 
 @Composable
@@ -746,6 +750,27 @@ private fun AuthenticatedTaskPulse(
                                 },
                                 onFabExpandedChange = { isFabExpanded = it }
                             )
+
+                            PulseDestination.SEARCH -> SearchScreen(
+                                data = data,
+                                nowMillis = nowMillis,
+                                onStartOrPauseItem = startOrPauseHandler,
+                                onAdvancePhase = { viewModel.advancePhase(it) },
+                                onCompleteItem = { viewModel.completeSession(it) },
+                                onReopenItem = { viewModel.reopenWorkItem(it) },
+                                onInspectItem = { inspectingWorkItemId = it.id },
+                                onEditItem = openEditWorkItem,
+                                onPostponeItem = { viewModel.postponeWorkItem(it) },
+                                onDuplicateItem = { viewModel.duplicateWorkItem(it) },
+                                onDeleteItem = { pendingDeleteWorkItem = it },
+                                onCreateWorkItem = {
+                                    editingWorkItem = null
+                                    pendingWorkItemDraft = null
+                                    defaultProjectIdForNewItem = data.projects.firstOrNull()?.id
+                                    showWorkItemEditor = true
+                                },
+                                onFabExpandedChange = { isFabExpanded = it }
+                            )
                         }
                     }
                 }
@@ -786,7 +811,7 @@ private fun AuthenticatedTaskPulse(
                 showWorkItemEditor = false
                 pendingWorkItemDraft = null
             },
-            onSave = { projId, title, notes, priority, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadline ->
+            onSave = { projId, title, notes, priority, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadline, deadlineHasTime ->
                 viewModel.saveWorkItem(
                     existingItem = editingWorkItem,
                     projectId = projId,
@@ -799,7 +824,8 @@ private fun AuthenticatedTaskPulse(
                     pomodoroBreakMinutes = breakMins,
                     pomodoroWorkPeriods = workPeriods,
                     pomodoroBreakCount = breakCount,
-                    deadlineMillis = deadline
+                    deadlineMillis = deadline,
+                    deadlineHasTime = deadlineHasTime
                 ) { ok ->
                     if (ok) {
                         showWorkItemEditor = false

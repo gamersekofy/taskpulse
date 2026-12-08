@@ -1,0 +1,404 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.WorkItem
+import com.example.data.WorkPriority
+import com.example.data.WorkStatus
+import com.example.data.toShared
+import com.example.shared.SearchDueWindow
+import com.example.shared.SearchStatusFilter
+import com.example.shared.SharedTaskMatchKind
+import com.example.shared.SharedTaskSearchEngine
+import com.example.shared.SharedTaskSearchFilter
+import com.example.ui.DashboardData
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.WorkItemExpressiveCard
+import com.example.ui.components.rememberExpressiveHaptics
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SearchScreen(
+    data: DashboardData,
+    nowMillis: Long,
+    onStartOrPauseItem: (WorkItem) -> Unit,
+    onAdvancePhase: (WorkItem) -> Unit,
+    onCompleteItem: (WorkItem) -> Unit,
+    onReopenItem: (WorkItem) -> Unit,
+    onInspectItem: (WorkItem) -> Unit,
+    onEditItem: (WorkItem) -> Unit,
+    onPostponeItem: (WorkItem) -> Unit,
+    onDuplicateItem: (WorkItem) -> Unit,
+    onDeleteItem: (WorkItem) -> Unit,
+    onCreateWorkItem: () -> Unit,
+    onFabExpandedChange: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberExpressiveHaptics()
+    val gridState = rememberLazyGridState()
+    val isAtTop by remember {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 120
+        }
+    }
+    LaunchedEffect(isAtTop) {
+        onFabExpandedChange(isAtTop)
+    }
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var statusFilterName by rememberSaveable { mutableStateOf(SearchStatusFilter.ALL.name) }
+    var selectedPrioritiesCsv by rememberSaveable { mutableStateOf("") }
+    var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var dueWindowName by rememberSaveable { mutableStateOf(SearchDueWindow.ALL.name) }
+
+    val statusFilter = SearchStatusFilter.entries.firstOrNull { it.name == statusFilterName } ?: SearchStatusFilter.ALL
+    val dueWindow = SearchDueWindow.entries.firstOrNull { it.name == dueWindowName } ?: SearchDueWindow.ALL
+    val selectedPriorities = remember(selectedPrioritiesCsv) {
+        selectedPrioritiesCsv.split(',').filter { it.isNotBlank() }.toSet()
+    }
+    val validProjectId = remember(selectedProjectId, data.projects) {
+        selectedProjectId?.takeIf { id -> data.projects.any { it.id == id } }
+    }
+
+    val activeFilter = remember(query, statusFilter, selectedPriorities, validProjectId, dueWindow) {
+        SharedTaskSearchFilter(
+            query = query,
+            status = statusFilter,
+            priorities = selectedPriorities,
+            projectId = validProjectId,
+            dueWindow = dueWindow
+        )
+    }
+
+    val sharedProjects = remember(data.projects) { data.projects.map { it.toShared() } }
+    val sharedItems = remember(data.workItems) { data.workItems.map { it.toShared() } }
+    val itemsById = remember(data.workItems) { data.workItems.associateBy { it.id } }
+
+    val results = remember(sharedItems, sharedProjects, activeFilter, nowMillis) {
+        SharedTaskSearchEngine.search(
+            items = sharedItems,
+            projects = sharedProjects,
+            filter = activeFilter,
+            nowMillis = nowMillis
+        )
+    }
+
+    val resetFilters = {
+        haptics.select()
+        query = ""
+        statusFilterName = SearchStatusFilter.ALL.name
+        selectedPrioritiesCsv = ""
+        selectedProjectId = null
+        dueWindowName = SearchDueWindow.ALL.name
+    }
+
+    LazyVerticalGrid(
+        state = gridState,
+        columns = GridCells.Adaptive(minSize = 330.dp),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { if (it.length <= 100) query = it },
+                    placeholder = { Text("Search tasks, notes, or projects...") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    query = ""
+                                },
+                                modifier = Modifier.testTag("search_clear_query_button")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search query")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("search_query_input")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FilterList,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (activeFilter.activeFilterCount > 0) {
+                                        "Filters (${activeFilter.activeFilterCount})"
+                                    } else {
+                                        "Filters"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                            if (!activeFilter.isDefault) {
+                                TextButton(
+                                    onClick = resetFilters,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("search_reset_filters_button")
+                                ) {
+                                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Reset")
+                                }
+                            }
+                        }
+
+                        // Status + Icon-only Priority filter row
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SearchStatusFilter.entries.forEach { st ->
+                                FilterChip(
+                                    selected = statusFilter == st,
+                                    onClick = {
+                                        haptics.select()
+                                        statusFilterName = st.name
+                                    },
+                                    label = { Text(st.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("search_status_chip_${st.name.lowercase()}")
+                                )
+                            }
+
+                            WorkPriority.entries.forEach { pri ->
+                                val isSelected = pri.name in selectedPriorities
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        haptics.select()
+                                        val next = if (isSelected) {
+                                            selectedPriorities - pri.name
+                                        } else {
+                                            selectedPriorities + pri.name
+                                        }
+                                        selectedPrioritiesCsv = next.joinToString(",")
+                                    },
+                                    label = {
+                                        Icon(
+                                            imageVector = pri.icon,
+                                            contentDescription = "${pri.label} priority filter",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("search_priority_chip_${pri.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        // Due / Schedule window filter chips
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SearchDueWindow.entries.forEach { win ->
+                                FilterChip(
+                                    selected = dueWindow == win,
+                                    onClick = {
+                                        haptics.select()
+                                        dueWindowName = win.name
+                                    },
+                                    label = { Text(win.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("search_due_chip_${win.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        // Project filter chips
+                        if (data.projects.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = validProjectId == null,
+                                    onClick = {
+                                        haptics.select()
+                                        selectedProjectId = null
+                                    },
+                                    label = { Text("All Projects", maxLines = 1) },
+                                    modifier = Modifier.testTag("search_project_chip_all")
+                                )
+                                data.projects.forEach { proj ->
+                                    FilterChip(
+                                        selected = validProjectId == proj.id,
+                                        onClick = {
+                                            haptics.select()
+                                            selectedProjectId = if (validProjectId == proj.id) null else proj.id
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = proj.icon.vector,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = proj.name,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("search_project_chip_${proj.id}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Result summary
+                val hasFuzzy = results.any { it.matchKind == SharedTaskMatchKind.FUZZY }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (results.size == 1) "1 matching task" else "${results.size} matching tasks",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (query.isNotBlank() && hasFuzzy) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ) {
+                            Text(
+                                text = "Fuzzy matches included",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (results.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyStateCard(
+                    title = if (activeFilter.isDefault) "No work items yet" else "No matching tasks",
+                    subtitle = if (activeFilter.isDefault) {
+                        "Add a work item to start tracking Pomodoro sessions and deadlines."
+                    } else {
+                        "Try adjusting your search query or resetting active filters."
+                    },
+                    actionLabel = if (activeFilter.isDefault) "Add Work Item" else "Clear Filters",
+                    onAction = if (activeFilter.isDefault) onCreateWorkItem else resetFilters
+                )
+            }
+        } else {
+            items(results, key = { it.item.id }) { res ->
+                val workItem = itemsById[res.item.id] ?: return@items
+                val project = data.projectFor(workItem.projectId)
+                WorkItemExpressiveCard(
+                    item = workItem,
+                    project = project,
+                    nowMillis = nowMillis,
+                    onStartOrPause = { onStartOrPauseItem(workItem) },
+                    onToggleComplete = {
+                        if (workItem.statusEnum == WorkStatus.DONE) {
+                            onReopenItem(workItem)
+                        } else {
+                            onCompleteItem(workItem)
+                        }
+                    },
+                    onClick = { onInspectItem(workItem) },
+                    onEdit = { onEditItem(workItem) },
+                    onAdvancePhase = { onAdvancePhase(workItem) },
+                    onPostpone = { onPostponeItem(workItem) },
+                    onDuplicate = { onDuplicateItem(workItem) },
+                    onDelete = { onDeleteItem(workItem) }
+                )
+            }
+        }
+    }
+}

@@ -9,6 +9,7 @@ import com.example.shared.SharedPomodoroSnapshot
 import com.example.shared.SharedProject
 import com.example.shared.SharedWorkItem
 import com.example.wear.ui.icons.WatchCategoryIcons
+import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -57,6 +58,12 @@ enum class WatchWorkPriority(val label: String) {
         fun safeValueOf(raw: String): WatchWorkPriority =
             entries.firstOrNull { it.name == raw } ?: MEDIUM
     }
+}
+
+fun WatchWorkPriority.icon(): ImageVector = when (this) {
+    WatchWorkPriority.LOW -> WatchSyncAndEditorIcons.PriorityLow
+    WatchWorkPriority.MEDIUM -> WatchCategoryIcons.Bolt
+    WatchWorkPriority.HIGH -> WatchSyncAndEditorIcons.PriorityHigh
 }
 
 enum class WatchWorkStatus(val label: String) {
@@ -121,6 +128,7 @@ data class FirestoreWorkItemDoc(
     val scheduleHasTime: Boolean = true,
     val projectedDurationMinutes: Long = 50L,
     val deadlineMillis: Long = 0L,
+    val deadlineHasTime: Boolean = false,
     val progressPercent: Long = 0L,
     val elapsedSeconds: Long = 0L,
     val sessionStartedAtMillis: Long = 0L,
@@ -146,6 +154,7 @@ data class FirestoreWorkItemDoc(
         scheduleHasTime = scheduleHasTime,
         projectedDurationMinutes = projectedDurationMinutes,
         deadlineMillis = deadlineMillis,
+        deadlineHasTime = deadlineHasTime,
         progressPercent = progressPercent,
         elapsedSeconds = elapsedSeconds,
         sessionStartedAtMillis = sessionStartedAtMillis,

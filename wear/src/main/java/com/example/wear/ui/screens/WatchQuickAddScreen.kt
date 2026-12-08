@@ -76,7 +76,8 @@ fun WatchQuickAddScreen(
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean
     ) -> Unit,
     onEditDetails: (NlpParsedTask) -> Unit
 ) {
@@ -140,6 +141,7 @@ fun WatchQuickAddScreen(
         parsed.scheduleHasTime,
         totalDurationMinutes,
         parsed.deadlineMillis,
+        parsed.deadlineHasTime,
         resolvedProject?.deadlineMillis,
         is24Hour
     ) {
@@ -148,6 +150,7 @@ fun WatchQuickAddScreen(
             scheduleHasTime = parsed.scheduleHasTime,
             totalDurationMinutes = totalDurationMinutes,
             itemDeadlineMillis = parsed.deadlineMillis,
+            itemDeadlineHasTime = parsed.deadlineHasTime,
             projectDeadlineMillis = resolvedProject?.deadlineMillis ?: 0L,
             is24Hour = is24Hour
         )
@@ -189,7 +192,8 @@ fun WatchQuickAddScreen(
                             parsed.pomodoroBreakMinutes,
                             parsed.pomodoroWorkPeriods,
                             parsed.pomodoroBreakCount,
-                            parsed.deadlineMillis
+                            parsed.deadlineMillis,
+                            parsed.deadlineHasTime
                         )
                     }
                 },

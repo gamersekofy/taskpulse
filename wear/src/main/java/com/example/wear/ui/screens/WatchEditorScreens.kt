@@ -83,6 +83,16 @@ import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
 import com.example.wear.ui.DeadlinePresets
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
+import com.example.wear.data.icon
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
@@ -141,7 +151,8 @@ fun WatchProjectEditorScreen(
         // Wear has no combined date/time dialog, so WatchDateTimePicker steps through both.
         WatchDateTimePicker(
             state = deadlinePickerState,
-            onPicked = { picked ->
+            allowDateOnly = false,
+            onPicked = { picked, _ ->
                 deadlineMillis = picked
                 showDeadlinePicker = false
             }
@@ -387,6 +398,7 @@ fun WatchProjectEditorScreen(
                         haptics.select()
                         val target = presets[index].second
                         if (target == DeadlinePresets.CUSTOM) {
+                            deadlinePickerState.resetStep()
                             showDeadlinePicker = true
                         } else {
                             deadlineMillis = target
@@ -429,7 +441,8 @@ fun WatchWorkItemEditorScreen(
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean
     ) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
@@ -467,6 +480,9 @@ fun WatchWorkItemEditorScreen(
     }
     var deadlineMillis by remember(draftKey) {
         mutableLongStateOf(existingItem?.deadlineMillis ?: draft?.deadlineMillis ?: 0L)
+    }
+    var deadlineHasTime by remember(draftKey) {
+        mutableStateOf(existingItem?.deadlineHasTime ?: draft?.deadlineHasTime ?: false)
     }
     var showDeadlinePicker by remember(draftKey) { mutableStateOf(false) }
     var showSchedulePicker by remember(draftKey) { mutableStateOf(false) }
@@ -534,8 +550,10 @@ fun WatchWorkItemEditorScreen(
         BackHandler { showDeadlinePicker = false }
         WatchDateTimePicker(
             state = deadlinePickerState,
-            onPicked = { picked ->
+            allowDateOnly = true,
+            onPicked = { picked, pickedHasTime ->
                 deadlineMillis = picked
+                deadlineHasTime = pickedHasTime
                 showDeadlinePicker = false
             }
         )
@@ -546,9 +564,10 @@ fun WatchWorkItemEditorScreen(
         BackHandler { showSchedulePicker = false }
         WatchDateTimePicker(
             state = schedulePickerState,
-            onPicked = { picked ->
+            allowDateOnly = true,
+            onPicked = { picked, pickedHasTime ->
                 scheduledStartMillis = picked
-                scheduleHasTime = true
+                scheduleHasTime = pickedHasTime
                 showSchedulePicker = false
             }
         )
@@ -575,6 +594,7 @@ fun WatchWorkItemEditorScreen(
         scheduleHasTime,
         totalDurationMinutes,
         deadlineMillis,
+        deadlineHasTime,
         projectDeadlineMillis,
         is24Hour
     ) {
@@ -583,6 +603,7 @@ fun WatchWorkItemEditorScreen(
             scheduleHasTime = scheduleHasTime,
             totalDurationMinutes = totalDurationMinutes,
             itemDeadlineMillis = deadlineMillis,
+            itemDeadlineHasTime = deadlineHasTime,
             projectDeadlineMillis = projectDeadlineMillis,
             is24Hour = is24Hour
         )
@@ -625,7 +646,8 @@ fun WatchWorkItemEditorScreen(
                             breakMinutes.toLong(),
                             workPeriods.toLong(),
                             breakCount.toLong(),
-                            deadlineMillis
+                            deadlineMillis,
+                            deadlineHasTime
                         )
                     }
                 },
@@ -755,7 +777,11 @@ fun WatchWorkItemEditorScreen(
                                 .testTag("watch_priority_${p.name.lowercase()}")
                         ) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(p.label, style = MaterialTheme.typography.labelSmall)
+                                Icon(
+                                    imageVector = p.icon(),
+                                    contentDescription = "${p.label} priority",
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -872,9 +898,11 @@ fun WatchWorkItemEditorScreen(
                         haptics.select()
                         val target = deadlineOptions[index].second
                         if (target == DeadlinePresets.CUSTOM) {
+                            deadlinePickerState.resetStep()
                             showDeadlinePicker = true
                         } else {
                             deadlineMillis = target
+                            deadlineHasTime = false
                         }
                     }
                 )
@@ -883,7 +911,11 @@ fun WatchWorkItemEditorScreen(
             if (deadlineMillis > 0L) {
                 item(key = "wi_deadline_value") {
                     Text(
-                        text = SharedTimeFormatting.formatDateTime(deadlineMillis, hasTime = false),
+                        text = SharedTimeFormatting.formatDateTime(
+                            millis = deadlineMillis,
+                            hasTime = deadlineHasTime,
+                            is24Hour = is24Hour
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp)
@@ -946,7 +978,10 @@ fun WatchWorkItemEditorScreen(
                                 scheduledStartMillis = tmrwAnytime
                                 scheduleHasTime = false
                             }
-                            else -> showSchedulePicker = true
+                            else -> {
+                                schedulePickerState.resetStep()
+                                showSchedulePicker = true
+                            }
                         }
                     }
                 )
@@ -1116,8 +1151,32 @@ private fun PomodoroStepperSubScreen(
         PomodoroTunerField.BREAK_COUNT -> breakCount to (0..workPeriods.coerceAtLeast(1))
         PomodoroTunerField.BREAK_MINUTES -> breakMinutes to (1..60)
     }
+    val progressionValues = remember(progression) { progression.toList() }
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+    var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .requestFocusOnHierarchyActive()
+            .focusRequester(rotaryFocusRequester)
+            .focusable()
+            .onRotaryScrollEvent { event ->
+                rotaryAccumulator += event.verticalScrollPixels
+                val threshold = 36f
+                if (kotlin.math.abs(rotaryAccumulator) >= threshold && progressionValues.isNotEmpty()) {
+                    val steps = (rotaryAccumulator / threshold).toInt()
+                    rotaryAccumulator -= steps * threshold
+                    val idx = progressionValues.indexOf(currentVal).let { if (it < 0) 0 else it }
+                    val nextIdx = (idx + steps).coerceIn(0, progressionValues.lastIndex)
+                    val nextVal = progressionValues[nextIdx]
+                    if (nextVal != currentVal) {
+                        onChange(nextVal)
+                    }
+                }
+                true
+            }
+    ) {
         Stepper(
             value = currentVal,
             onValueChange = onChange,
@@ -1140,9 +1199,9 @@ private fun PomodoroStepperSubScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = field.title,
@@ -1154,15 +1213,28 @@ private fun PomodoroStepperSubScreen(
                 )
                 Text(
                     text = "$currentVal ${field.unit}",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     textAlign = TextAlign.Center,
                     maxLines = 1
                 )
-                CompactButton(
-                    onClick = onDone,
-                    modifier = Modifier.testTag("watch_stepper_done_button")
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 64.dp, minHeight = 28.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable(onClick = onDone)
+                        .semantics { role = Role.Button }
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("watch_stepper_done_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Done")
+                    Text(
+                        text = "Done",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }

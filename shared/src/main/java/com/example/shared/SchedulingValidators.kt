@@ -22,6 +22,7 @@ object SchedulingValidators {
         scheduleHasTime: Boolean,
         totalDurationMinutes: Long,
         itemDeadlineMillis: Long,
+        itemDeadlineHasTime: Boolean = false,
         projectDeadlineMillis: Long,
         is24Hour: Boolean = false
     ): DeadlineWarning? {
@@ -33,19 +34,36 @@ object SchedulingValidators {
             SharedTimeFormatting.endOfDayForMillis(scheduledStartMillis)
         }
 
-        val exceedsItem = itemDeadlineMillis > 0L && effectiveEndMillis > itemDeadlineMillis
+        val exceedsItem = if (itemDeadlineMillis <= 0L) {
+            false
+        } else if (!itemDeadlineHasTime) {
+            // Day-only ("Anytime") deadline: allow scheduling anywhere on the same calendar day
+            // (and earlier days). Warn only if the scheduled window lands on or runs into a later day.
+            val deadlineDayEnd = SharedTimeFormatting.endOfDayForMillis(itemDeadlineMillis)
+            val startsSameDay = SharedTimeFormatting.isSameDay(scheduledStartMillis, itemDeadlineMillis)
+            val endsPastDeadlineDay = effectiveEndMillis > deadlineDayEnd
+            if (startsSameDay) {
+                // Allow any same-day start (even a block running late evening on the same day).
+                false
+            } else {
+                endsPastDeadlineDay
+            }
+        } else {
+            effectiveEndMillis > itemDeadlineMillis
+        }
+
         val exceedsProject = projectDeadlineMillis > 0L && effectiveEndMillis > projectDeadlineMillis
 
         if (!exceedsItem && !exceedsProject) return null
 
         val msg = when {
             exceedsItem && exceedsProject -> {
-                val itemStr = SharedTimeFormatting.formatDateTime(itemDeadlineMillis, hasTime = true, is24Hour = is24Hour)
+                val itemStr = SharedTimeFormatting.formatDateTime(itemDeadlineMillis, hasTime = itemDeadlineHasTime, is24Hour = is24Hour)
                 val projStr = SharedTimeFormatting.formatDateTime(projectDeadlineMillis, hasTime = true, is24Hour = is24Hour)
                 "Planned work finishes after both this item's deadline ($itemStr) and the project deadline ($projStr). You can still save if intentional."
             }
             exceedsItem -> {
-                val itemStr = SharedTimeFormatting.formatDateTime(itemDeadlineMillis, hasTime = true, is24Hour = is24Hour)
+                val itemStr = SharedTimeFormatting.formatDateTime(itemDeadlineMillis, hasTime = itemDeadlineHasTime, is24Hour = is24Hour)
                 if (scheduleHasTime) {
                     "Planned work window finishes after the item deadline ($itemStr). You can still save if intentional."
                 } else {

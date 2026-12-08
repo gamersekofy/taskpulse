@@ -25,6 +25,11 @@ import com.example.shared.SharedWorkItem
 import com.example.wear.R
 import com.example.wear.WatchMainActivity
 
+enum class WatchLiveSurfaceMode {
+    NATIVE_LIVE_UPDATE,
+    ONGOING_ACTIVITY_COMPAT
+}
+
 object WatchPomodoroNotificationHelper {
 
     const val CHANNEL_ID = "wear_pomodoro_live"
@@ -36,6 +41,33 @@ object WatchPomodoroNotificationHelper {
     const val ACTION_PAUSE_SESSION = "com.example.wear.liveupdates.ACTION_PAUSE"
     const val ACTION_NEXT_PHASE = "com.example.wear.liveupdates.ACTION_NEXT"
     const val ACTION_COMPLETE_SESSION = "com.example.wear.liveupdates.ACTION_COMPLETE"
+
+    internal fun resolveLiveSurfaceMode(
+        sdkInt: Int,
+        manufacturer: String,
+        canPostPromoted: Boolean
+    ): WatchLiveSurfaceMode {
+        return when {
+            sdkInt >= 37 -> WatchLiveSurfaceMode.NATIVE_LIVE_UPDATE
+            sdkInt >= 36 && !manufacturer.equals("samsung", ignoreCase = true) && canPostPromoted ->
+                WatchLiveSurfaceMode.NATIVE_LIVE_UPDATE
+            else -> WatchLiveSurfaceMode.ONGOING_ACTIVITY_COMPAT
+        }
+    }
+
+    internal fun shouldSetShortCriticalText(
+        remainingSeconds: Long,
+        overtimeSeconds: Long,
+        isPaused: Boolean
+    ): Boolean = isPaused || overtimeSeconds > 0L
+
+    fun canPostPromotedLiveUpdates(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 36) return false
+        return runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+            manager.canPostPromotedNotifications()
+        }.getOrDefault(false)
+    }
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -162,82 +194,94 @@ object WatchPomodoroNotificationHelper {
         )
 
         val overallThousand = (snap.overallFraction * 1000f).toInt().coerceIn(0, 1000)
-
-        // Wear OS 7+ (API 36+) native local Live Updates with ProgressStyle + Status Chip
-        if (Build.VERSION.SDK_INT >= 36) {
-            val segments = buildProgressSegments(snap.slots)
-            val restPoints = buildRestPoints(snap.slots)
-            val progressStyle = Notification.ProgressStyle()
-                .setStyledByProgress(false)
-                .setProgress(overallThousand)
-                .setProgressTrackerIcon(Icon.createWithResource(context, R.drawable.ic_tracker_pulse))
-                .setProgressSegments(segments)
-                .apply {
-                    if (restPoints.isNotEmpty()) setProgressPoints(restPoints)
-                }
-
-            val shortChip = SharedTimeFormatting.formatLiveChipText(
-                remainingSeconds = remainingSeconds,
-                overtimeSeconds = overtimeSeconds,
-                isPaused = false,
-                isBreak = isBreak
-            )
-
-            val targetEpochWhen = if (remainingSeconds > 0L) {
-                nowMillis + remainingSeconds * 1000L
-            } else {
-                nowMillis - overtimeSeconds * 1000L
-            }
-
-            val nextLabel = if (isBreak) {
-                "Skip Break"
-            } else if (snap.nextSlot != null) {
-                context.getString(R.string.notif_action_next)
-            } else {
-                context.getString(R.string.notif_action_done)
-            }
-            val secondaryIntent = if (snap.nextSlot != null) nextIntent else completeIntent
-
-            return Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification_pulse)
-                .setContentTitle(item.title)
-                .setSubText(subHeader)
-                .setContentText(statusBody)
-                .setCategory(Notification.CATEGORY_ALARM)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setUsesChronometer(true)
-                .setChronometerCountDown(remainingSeconds > 0L)
-                .setWhen(targetEpochWhen)
-                .setShowWhen(true)
-                .setContentIntent(contentIntent)
-                .setRequestPromotedOngoing(true)
-                .setShortCriticalText(shortChip)
-                .setStyle(progressStyle)
-                .addAction(
-                    Notification.Action.Builder(
-                        Icon.createWithResource(context, R.drawable.ic_notification_pulse),
-                        context.getString(R.string.notif_action_pause),
-                        pauseIntent
-                    ).build()
-                )
-                .addAction(
-                    Notification.Action.Builder(
-                        Icon.createWithResource(context, R.drawable.ic_tracker_pulse),
-                        nextLabel,
-                        secondaryIntent
-                    ).build()
-                )
-                .build()
-        }
-
-        // Wear OS 4-6 (including Samsung One UI Watch): Ongoing Activity + Live TimerPart
         val targetEpochWhen = if (remainingSeconds > 0L) {
             nowMillis + remainingSeconds * 1000L
         } else {
             nowMillis - overtimeSeconds * 1000L
         }
+        val useShortCriticalText = shouldSetShortCriticalText(
+            remainingSeconds = remainingSeconds,
+            overtimeSeconds = overtimeSeconds,
+            isPaused = false
+        )
+        val surfaceMode = resolveLiveSurfaceMode(
+            sdkInt = Build.VERSION.SDK_INT,
+            manufacturer = Build.MANUFACTURER.orEmpty(),
+            canPostPromoted = canPostPromotedLiveUpdates(context)
+        )
+
+        if (Build.VERSION.SDK_INT >= 36 && surfaceMode == WatchLiveSurfaceMode.NATIVE_LIVE_UPDATE) {
+            val nativeNotif = runCatching {
+                val segments = buildProgressSegments(snap.slots)
+                val restPoints = buildRestPoints(snap.slots)
+                val progressStyle = Notification.ProgressStyle()
+                    .setStyledByProgress(false)
+                    .setProgress(overallThousand)
+                    .setProgressTrackerIcon(Icon.createWithResource(context, R.drawable.ic_tracker_pulse))
+                    .setProgressSegments(segments)
+                    .apply {
+                        if (restPoints.isNotEmpty()) setProgressPoints(restPoints)
+                    }
+
+                val nextLabel = if (isBreak) {
+                    "Skip Break"
+                } else if (snap.nextSlot != null) {
+                    context.getString(R.string.notif_action_next)
+                } else {
+                    context.getString(R.string.notif_action_done)
+                }
+                val secondaryIntent = if (snap.nextSlot != null) nextIntent else completeIntent
+
+                val builder = Notification.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification_pulse)
+                    .setContentTitle(item.title)
+                    .setSubText(subHeader)
+                    .setContentText(statusBody)
+                    .setCategory(Notification.CATEGORY_ALARM)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setUsesChronometer(true)
+                    .setChronometerCountDown(remainingSeconds > 0L)
+                    .setWhen(targetEpochWhen)
+                    .setShowWhen(true)
+                    .setContentIntent(contentIntent)
+                    .setRequestPromotedOngoing(true)
+                    .setStyle(progressStyle)
+                    .addAction(
+                        Notification.Action.Builder(
+                            Icon.createWithResource(context, R.drawable.ic_notification_pulse),
+                            context.getString(R.string.notif_action_pause),
+                            pauseIntent
+                        ).build()
+                    )
+                    .addAction(
+                        Notification.Action.Builder(
+                            Icon.createWithResource(context, R.drawable.ic_tracker_pulse),
+                            nextLabel,
+                            secondaryIntent
+                        ).build()
+                    )
+
+                if (useShortCriticalText) {
+                    val shortChip = SharedTimeFormatting.formatLiveChipText(
+                        remainingSeconds = remainingSeconds,
+                        overtimeSeconds = overtimeSeconds,
+                        isPaused = false,
+                        isBreak = isBreak
+                    )
+                    builder.setShortCriticalText(shortChip)
+                }
+
+                builder.build()
+            }.getOrNull()
+
+            if (nativeNotif != null) {
+                return nativeNotif
+            }
+        }
+
+        // Wear OS 4-6 (including Samsung One UI Watch API 36): Ongoing Activity + Live TimerPart
         val compatBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_pulse)
             .setContentTitle(item.title)
@@ -259,28 +303,30 @@ object WatchPomodoroNotificationHelper {
                 if (snap.nextSlot != null) nextIntent else completeIntent
             )
 
-        val elapsedNow = SystemClock.elapsedRealtime()
-        val statusPart = if (overtimeSeconds > 0L) {
-            Status.StopwatchPart(elapsedNow - overtimeSeconds * 1000L)
-        } else {
-            Status.TimerPart(elapsedNow + remainingSeconds * 1000L)
+        runCatching {
+            val elapsedNow = SystemClock.elapsedRealtime()
+            val statusPart = if (overtimeSeconds > 0L) {
+                Status.StopwatchPart(elapsedNow - overtimeSeconds * 1000L)
+            } else {
+                Status.TimerPart(elapsedNow + remainingSeconds * 1000L)
+            }
+            val ongoingStatus = Status.Builder()
+                .addTemplate("#phase# • #time#")
+                .addPart("phase", Status.TextPart(if (isBreak) "Break" else "Focus"))
+                .addPart("time", statusPart)
+                .build()
+
+            val ongoingActivity = OngoingActivity.Builder(context.applicationContext, NOTIFICATION_ID, compatBuilder)
+                .setStaticIcon(R.drawable.ic_notification_pulse)
+                .setAnimatedIcon(R.drawable.ic_notification_pulse)
+                .setTouchIntent(contentIntent)
+                .setTitle(item.title)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setStatus(ongoingStatus)
+                .build()
+
+            ongoingActivity.apply(context.applicationContext)
         }
-        val ongoingStatus = Status.Builder()
-            .addTemplate("#phase# • #time#")
-            .addPart("phase", Status.TextPart(if (isBreak) "Break" else "Focus"))
-            .addPart("time", statusPart)
-            .build()
-
-        val ongoingActivity = OngoingActivity.Builder(context.applicationContext, NOTIFICATION_ID, compatBuilder)
-            .setStaticIcon(R.drawable.ic_notification_pulse)
-            .setAnimatedIcon(R.drawable.ic_notification_pulse)
-            .setTouchIntent(contentIntent)
-            .setTitle(item.title)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setStatus(ongoingStatus)
-            .build()
-
-        ongoingActivity.apply(context.applicationContext)
         return compatBuilder.build()
     }
 
@@ -348,7 +394,9 @@ object WatchPomodoroNotificationHelper {
             .setContentIntent(contentIntent)
             .build()
 
-        manager.notify(ENDING_SOON_ALERT_ID, notif)
+        runCatching {
+            manager.notify(ENDING_SOON_ALERT_ID, notif)
+        }
     }
 
     fun sendPhaseTransitionAlert(
@@ -387,7 +435,9 @@ object WatchPomodoroNotificationHelper {
             .setContentIntent(contentIntent)
             .build()
 
-        manager.notify(PHASE_TRANSITION_ALERT_ID, notif)
+        runCatching {
+            manager.notify(PHASE_TRANSITION_ALERT_ID, notif)
+        }
     }
 
     fun pulsePhaseTransitionHaptic(context: Context) {

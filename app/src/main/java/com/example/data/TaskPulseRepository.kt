@@ -190,7 +190,8 @@ class TaskPulseRepository(
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean = false
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems"
         return try {
@@ -219,6 +220,7 @@ class TaskPulseRepository(
                 "scheduleHasTime" to scheduleHasTime,
                 "projectedDurationMinutes" to safeDuration,
                 "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
+                "deadlineHasTime" to deadlineHasTime,
                 "progressPercent" to 0L,
                 "elapsedSeconds" to 0L,
                 "sessionStartedAtMillis" to 0L,
@@ -254,7 +256,8 @@ class TaskPulseRepository(
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean = false
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${existingItem.id}"
         return try {
@@ -289,6 +292,7 @@ class TaskPulseRepository(
                     "scheduleHasTime" to scheduleHasTime,
                     "projectedDurationMinutes" to safeDuration,
                     "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
+                    "deadlineHasTime" to deadlineHasTime,
                     "pomodoroWorkMinutes" to safeWorkMins,
                     "pomodoroBreakMinutes" to safeBreakMins,
                     "pomodoroWorkPeriods" to safePeriods,
@@ -348,7 +352,8 @@ class TaskPulseRepository(
             pomodoroBreakMinutes = item.effectiveBreakMinutes,
             pomodoroWorkPeriods = item.effectiveWorkPeriods,
             pomodoroBreakCount = item.effectiveBreakCount,
-            deadlineMillis = item.deadlineMillis
+            deadlineMillis = item.deadlineMillis,
+            deadlineHasTime = item.deadlineHasTime
         )
     }
 

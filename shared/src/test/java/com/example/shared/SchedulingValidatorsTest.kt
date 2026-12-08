@@ -27,21 +27,58 @@ class SchedulingValidatorsTest {
                 scheduleHasTime = true,
                 totalDurationMinutes = 60L,
                 itemDeadlineMillis = itemDeadline,
+                itemDeadlineHasTime = true,
                 projectDeadlineMillis = projectDeadline
             )
         )
 
-        // Exceeds item deadline (16:30 + 60m = 17:30 > 17:00)
+        // Exceeds timed item deadline (16:30 + 60m = 17:30 > 17:00)
         val itemWarn = SchedulingValidators.validateDeadlineConflict(
             scheduledStartMillis = at(1, 16, 30),
             scheduleHasTime = true,
             totalDurationMinutes = 60L,
             itemDeadlineMillis = itemDeadline,
+            itemDeadlineHasTime = true,
             projectDeadlineMillis = projectDeadline
         )
         assertNotNull(itemWarn)
         assertTrue(itemWarn!!.exceedsItemDeadline)
         assertTrue(!itemWarn.exceedsProjectDeadline)
+
+        // Anytime deadline on day 1 (e.g. anchored at 23:59:59): same-day schedule at 23:59 or day-only is allowed
+        val anytimeDay1 = at(dayOffset = 1, hour = 23, minute = 59)
+        assertNull(
+            SchedulingValidators.validateDeadlineConflict(
+                scheduledStartMillis = at(1, 23, 50),
+                scheduleHasTime = true,
+                totalDurationMinutes = 60L,
+                itemDeadlineMillis = anytimeDay1,
+                itemDeadlineHasTime = false,
+                projectDeadlineMillis = projectDeadline
+            )
+        )
+        assertNull(
+            SchedulingValidators.validateDeadlineConflict(
+                scheduledStartMillis = at(1, 9, 0),
+                scheduleHasTime = false,
+                totalDurationMinutes = 60L,
+                itemDeadlineMillis = anytimeDay1,
+                itemDeadlineHasTime = false,
+                projectDeadlineMillis = projectDeadline
+            )
+        )
+
+        // Anytime deadline on day 1, scheduled on day 2 -> warns cleanly
+        val nextDayWarn = SchedulingValidators.validateDeadlineConflict(
+            scheduledStartMillis = at(2, 9, 0),
+            scheduleHasTime = true,
+            totalDurationMinutes = 30L,
+            itemDeadlineMillis = anytimeDay1,
+            itemDeadlineHasTime = false,
+            projectDeadlineMillis = at(5, 23, 59)
+        )
+        assertNotNull(nextDayWarn)
+        assertTrue(nextDayWarn!!.exceedsItemDeadline)
 
         // Day-only on day 3 exceeds both item and project deadlines
         val bothWarn = SchedulingValidators.validateDeadlineConflict(
@@ -49,6 +86,7 @@ class SchedulingValidatorsTest {
             scheduleHasTime = false,
             totalDurationMinutes = 50L,
             itemDeadlineMillis = itemDeadline,
+            itemDeadlineHasTime = true,
             projectDeadlineMillis = projectDeadline
         )
         assertNotNull(bothWarn)

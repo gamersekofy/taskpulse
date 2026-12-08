@@ -225,7 +225,8 @@ object PhoneWearSyncManager {
                         pomodoroBreakMinutes = command.pomodoroBreakMinutes,
                         pomodoroWorkPeriods = command.pomodoroWorkPeriods,
                         pomodoroBreakCount = command.pomodoroBreakCount,
-                        deadlineMillis = command.deadlineMillis
+                        deadlineMillis = command.deadlineMillis,
+                        deadlineHasTime = command.deadlineHasTime
                     )
                 }
             }
@@ -243,7 +244,8 @@ object PhoneWearSyncManager {
                         pomodoroBreakMinutes = command.pomodoroBreakMinutes,
                         pomodoroWorkPeriods = command.pomodoroWorkPeriods,
                         pomodoroBreakCount = command.pomodoroBreakCount,
-                        deadlineMillis = command.deadlineMillis
+                        deadlineMillis = command.deadlineMillis,
+                        deadlineHasTime = command.deadlineHasTime
                     )
                 }
             }
@@ -407,6 +409,7 @@ object PhoneWearSyncManager {
         scheduleHasTime = scheduleHasTime,
         projectedDurationMinutes = projectedDurationMinutes,
         deadlineMillis = deadlineMillis,
+        deadlineHasTime = deadlineHasTime,
         progressPercent = progressPercent,
         elapsedSeconds = elapsedSeconds,
         sessionStartedAtMillis = sessionStartedAtMillis,

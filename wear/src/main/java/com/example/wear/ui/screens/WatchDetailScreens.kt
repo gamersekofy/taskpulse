@@ -87,6 +87,12 @@ private enum class WatchProjectFilter(val label: String) {
     DONE("Done")
 }
 
+internal fun projectDetailEmptyLabel(filterName: String): String = when (filterName) {
+    WatchProjectFilter.ACTIVE.name -> "No active work items."
+    WatchProjectFilter.DONE.name -> "No completed work items."
+    else -> "No work items."
+}
+
 @Composable
 fun WatchProjectDetailScreen(
     projectId: String,
@@ -290,13 +296,19 @@ fun WatchProjectDetailScreen(
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
                     ) {
-                        Text(
-                            text = "No ${filter.label.lowercase()} work items.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = projectDetailEmptyLabel(filter.name),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             } else {

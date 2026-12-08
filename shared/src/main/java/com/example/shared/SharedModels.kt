@@ -56,6 +56,7 @@ data class SharedWorkItem(
     val scheduleHasTime: Boolean = true,
     val projectedDurationMinutes: Long = 50L,
     val deadlineMillis: Long = 0L,
+    val deadlineHasTime: Boolean = false,
     val progressPercent: Long = 0L,
     val elapsedSeconds: Long = 0L,
     val sessionStartedAtMillis: Long = 0L,

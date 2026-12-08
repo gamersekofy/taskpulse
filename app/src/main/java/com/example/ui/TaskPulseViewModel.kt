@@ -170,6 +170,7 @@ class TaskPulseViewModel(
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
+        deadlineHasTime: Boolean = false,
         onComplete: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -185,7 +186,8 @@ class TaskPulseViewModel(
                     pomodoroBreakMinutes = pomodoroBreakMinutes,
                     pomodoroWorkPeriods = pomodoroWorkPeriods,
                     pomodoroBreakCount = pomodoroBreakCount,
-                    deadlineMillis = deadlineMillis
+                    deadlineMillis = deadlineMillis,
+                    deadlineHasTime = deadlineHasTime
                 ).onSuccess {
                     _events.tryEmit("Added \"$title\"")
                     onComplete(true)
@@ -206,7 +208,8 @@ class TaskPulseViewModel(
                     pomodoroBreakMinutes = pomodoroBreakMinutes,
                     pomodoroWorkPeriods = pomodoroWorkPeriods,
                     pomodoroBreakCount = pomodoroBreakCount,
-                    deadlineMillis = deadlineMillis
+                    deadlineMillis = deadlineMillis,
+                    deadlineHasTime = deadlineHasTime
                 ).onSuccess {
                     _events.tryEmit("Work item updated")
                     onComplete(true)
@@ -300,7 +303,8 @@ class TaskPulseViewModel(
                 pomodoroBreakMinutes = parsed.pomodoroBreakMinutes,
                 pomodoroWorkPeriods = parsed.pomodoroWorkPeriods,
                 pomodoroBreakCount = parsed.pomodoroBreakCount,
-                deadlineMillis = parsed.deadlineMillis
+                deadlineMillis = parsed.deadlineMillis,
+                deadlineHasTime = parsed.deadlineHasTime
             ).onSuccess {
                 val msg = if (createdProjectName != null) {
                     "Added \"$cleanTitle\" to #$createdProjectName"

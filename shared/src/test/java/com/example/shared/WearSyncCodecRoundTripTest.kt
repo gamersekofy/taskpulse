@@ -64,6 +64,7 @@ class WearSyncCodecRoundTripTest {
         scheduleHasTime = false,
         projectedDurationMinutes = 77L,
         deadlineMillis = 5_555_555L,
+        deadlineHasTime = true,
         progressPercent = 42L,
         elapsedSeconds = 6_666L,
         sessionStartedAtMillis = 7_777_777L,
@@ -91,6 +92,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.scheduleHasTime", expected.scheduleHasTime, actual.scheduleHasTime)
         assertEquals("$label.projectedDurationMinutes", expected.projectedDurationMinutes, actual.projectedDurationMinutes)
         assertEquals("$label.deadlineMillis", expected.deadlineMillis, actual.deadlineMillis)
+        assertEquals("$label.deadlineHasTime", expected.deadlineHasTime, actual.deadlineHasTime)
         assertEquals("$label.progressPercent", expected.progressPercent, actual.progressPercent)
         assertEquals("$label.elapsedSeconds", expected.elapsedSeconds, actual.elapsedSeconds)
         assertEquals("$label.sessionStartedAtMillis", expected.sessionStartedAtMillis, actual.sessionStartedAtMillis)
@@ -126,6 +128,7 @@ class WearSyncCodecRoundTripTest {
             scheduledStartMillis = 2_020_202L,
             scheduleHasTime = false,
             deadlineMillis = 3_030_303L,
+            deadlineHasTime = true,
             pomodoroWorkMinutes = 45L,
             pomodoroBreakMinutes = 11L,
             pomodoroWorkPeriods = 5L,
@@ -152,6 +155,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.scheduledStartMillis", expected.scheduledStartMillis, actual.scheduledStartMillis)
         assertEquals("$label.scheduleHasTime", expected.scheduleHasTime, actual.scheduleHasTime)
         assertEquals("$label.deadlineMillis", expected.deadlineMillis, actual.deadlineMillis)
+        assertEquals("$label.deadlineHasTime", expected.deadlineHasTime, actual.deadlineHasTime)
         assertEquals("$label.pomodoroWorkMinutes", expected.pomodoroWorkMinutes, actual.pomodoroWorkMinutes)
         assertEquals("$label.pomodoroBreakMinutes", expected.pomodoroBreakMinutes, actual.pomodoroBreakMinutes)
         assertEquals("$label.pomodoroWorkPeriods", expected.pomodoroWorkPeriods, actual.pomodoroWorkPeriods)
@@ -168,7 +172,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "SharedWorkItem gained a field: extend sentinelWorkItem() AND assertWorkItemEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            23,
+            24,
             SharedWorkItem::class.java.declaredFields.count { it.name != "Companion" }
         )
         assertEquals(
@@ -180,7 +184,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "WearCommand gained a field: extend sentinelCommand() AND assertCommandEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            22,
+            23,
             WearCommand::class.java.declaredFields.count { it.name != "Companion" }
         )
     }

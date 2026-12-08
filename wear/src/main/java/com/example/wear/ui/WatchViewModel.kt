@@ -77,7 +77,8 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         pomodoroBreakMinutes: Long,
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        deadlineHasTime: Boolean = false
     ) = coordinator.saveWorkItem(
         existingItem = existingItem,
         projectId = projectId,
@@ -90,7 +91,8 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         pomodoroBreakMinutes = pomodoroBreakMinutes,
         pomodoroWorkPeriods = pomodoroWorkPeriods,
         pomodoroBreakCount = pomodoroBreakCount,
-        deadlineMillis = deadlineMillis
+        deadlineMillis = deadlineMillis,
+        deadlineHasTime = deadlineHasTime
     )
 
     fun onSignedOut() = coordinator.onDirectSignOut()

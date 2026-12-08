@@ -64,6 +64,7 @@ data class WearCommand(
     val scheduledStartMillis: Long = 0L,
     val scheduleHasTime: Boolean = true,
     val deadlineMillis: Long = 0L,
+    val deadlineHasTime: Boolean = false,
     val pomodoroWorkMinutes: Long = 25L,
     val pomodoroBreakMinutes: Long = 5L,
     val pomodoroWorkPeriods: Long = 1L,
@@ -111,6 +112,7 @@ object WearSyncCodec {
                             put("scheduleHasTime", w.scheduleHasTime)
                             put("projectedDurationMinutes", w.projectedDurationMinutes)
                             put("deadlineMillis", w.deadlineMillis)
+                            put("deadlineHasTime", w.deadlineHasTime)
                             put("progressPercent", w.progressPercent)
                             put("elapsedSeconds", w.elapsedSeconds)
                             put("sessionStartedAtMillis", w.sessionStartedAtMillis)
@@ -172,6 +174,7 @@ object WearSyncCodec {
                             scheduleHasTime = obj.optBoolean("scheduleHasTime", true),
                             projectedDurationMinutes = obj.optLong("projectedDurationMinutes", 50L),
                             deadlineMillis = obj.optLong("deadlineMillis", 0L),
+                            deadlineHasTime = obj.optBoolean("deadlineHasTime", false),
                             progressPercent = obj.optLong("progressPercent", 0L),
                             elapsedSeconds = obj.optLong("elapsedSeconds", 0L),
                             sessionStartedAtMillis = obj.optLong("sessionStartedAtMillis", 0L),
@@ -223,6 +226,7 @@ object WearSyncCodec {
             put("scheduledStartMillis", cmd.scheduledStartMillis)
             put("scheduleHasTime", cmd.scheduleHasTime)
             put("deadlineMillis", cmd.deadlineMillis)
+            put("deadlineHasTime", cmd.deadlineHasTime)
             put("pomodoroWorkMinutes", cmd.pomodoroWorkMinutes)
             put("pomodoroBreakMinutes", cmd.pomodoroBreakMinutes)
             put("pomodoroWorkPeriods", cmd.pomodoroWorkPeriods)
@@ -255,6 +259,7 @@ object WearSyncCodec {
                 scheduledStartMillis = obj.optLong("scheduledStartMillis", 0L),
                 scheduleHasTime = obj.optBoolean("scheduleHasTime", true),
                 deadlineMillis = obj.optLong("deadlineMillis", 0L),
+                deadlineHasTime = obj.optBoolean("deadlineHasTime", false),
                 // Defaults mirror WearCommand's own so a partial command decodes to the same
                 // values a locally-constructed WearCommand would have.
                 pomodoroWorkMinutes = obj.optLong("pomodoroWorkMinutes", 25L),

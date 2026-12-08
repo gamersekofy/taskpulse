@@ -937,6 +937,7 @@ internal fun QuickCaptureCard(
                                 scheduledStartMillis = activeParsed.scheduledStartMillis,
                                 scheduleHasTime = activeParsed.scheduleHasTime,
                                 deadlineMillis = activeParsed.deadlineMillis,
+                                deadlineHasTime = activeParsed.deadlineHasTime,
                                 workMinutes = activeParsed.pomodoroWorkMinutes.toInt().coerceIn(5, 90),
                                 workPeriods = activeParsed.pomodoroWorkPeriods.toInt().coerceIn(1, 12),
                                 breakCount = activeParsed.pomodoroBreakCount.toInt().coerceIn(0, 12),

@@ -43,8 +43,12 @@ import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.wear.compose.material3.CircularProgressIndicatorDefaults
 import androidx.wear.compose.material3.CompactButton
+import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
@@ -144,7 +148,34 @@ fun WatchFocusPage(
     }
 
     ScreenScaffold(
-        scrollState = listState
+        scrollState = listState,
+        edgeButton = {
+            EdgeButton(
+                onClick = {
+                    haptics.select()
+                    onOpenAccount()
+                },
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                modifier = Modifier
+                    .testTag("watch_settings_button")
+                    .scrollable(
+                        listState,
+                        orientation = Orientation.Vertical,
+                        reverseDirection = true,
+                        overscrollEffect = rememberOverscrollEffect()
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(" Settings")
+            }
+        }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -348,27 +379,6 @@ fun WatchFocusPage(
                         onToggleFocus = {}
                     )
                 }
-            }
-
-            item(key = "focus_bottom_settings") {
-                FilledTonalButton(
-                    onClick = {
-                        haptics.select()
-                        onOpenAccount()
-                    },
-                    transformation = rememberSurfaceTransformation(transformationSpec),
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
-                        .testTag("watch_settings_button"),
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = null
-                        )
-                    },
-                    label = { Text("Settings") }
-                )
             }
         }
     }

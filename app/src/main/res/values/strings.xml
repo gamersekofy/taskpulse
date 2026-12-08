@@ -3,6 +3,7 @@
     <string name="nav_focus">Focus</string>
     <string name="nav_projects">Projects</string>
     <string name="nav_schedule">Schedule</string>
+    <string name="nav_search">Search</string>
     <string name="action_sign_in_google">Sign in with Google</string>
     <string name="action_sign_out">Sign out</string>
     <string name="action_add_project">New Project</string>
