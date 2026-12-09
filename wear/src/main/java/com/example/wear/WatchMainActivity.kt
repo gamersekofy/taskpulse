@@ -55,6 +55,7 @@ import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.example.wear.auth.WatchAuthHelper
 import com.example.wear.data.WatchWorkStatus
@@ -431,7 +432,14 @@ private fun WatchAppRoot(
                                 watchViewModel.deleteProject(projectId, children)
                                 navController.popBackStack()
                             },
-                            onAddWorkItem = { navController.navigate(WatchRoutes.editItem(projectId = projectId)) },
+                            onAddWorkItem = {
+                                val targetProjId = if (projectId == SharedRecurrenceEngine.INBOX_ROUTE_ID) {
+                                    SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                } else {
+                                    projectId
+                                }
+                                navController.navigate(WatchRoutes.editItem(projectId = targetProjId))
+                            },
                             onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                             onToggleFocus = toggleFocusWithPermission
                         )
@@ -490,7 +498,7 @@ private fun WatchAppRoot(
                             projects = dashboardData.projects,
                             existingItems = dashboardData.workItems,
                             defaultProjectId = null,
-                            onSave = { projId, title, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime ->
+                            onSave = { projId, title, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays ->
                                 watchViewModel.saveWorkItem(
                                     existingItem = null,
                                     projectId = projId,
@@ -504,7 +512,10 @@ private fun WatchAppRoot(
                                     pomodoroWorkPeriods = workPeriods,
                                     pomodoroBreakCount = breakCount,
                                     deadlineMillis = deadlineMillis,
-                                    deadlineHasTime = deadlineHasTime
+                                    deadlineHasTime = deadlineHasTime,
+                                    recurrenceType = recurrenceType,
+                                    recurrenceDaysMask = recurrenceDaysMask,
+                                    recurrenceIntervalDays = recurrenceIntervalDays
                                 )
                                 navController.popBackStack()
                             },
@@ -546,7 +557,7 @@ private fun WatchAppRoot(
                             initialProjectId = projectId,
                             allWorkItems = dashboardData.workItems,
                             initialDraft = if (existing == null) pendingQuickAddDraft else null,
-                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime ->
+                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays ->
                                 watchViewModel.saveWorkItem(
                                     existingItem = existing,
                                     projectId = projId,
@@ -560,7 +571,10 @@ private fun WatchAppRoot(
                                     pomodoroWorkPeriods = workPeriods,
                                     pomodoroBreakCount = breakCount,
                                     deadlineMillis = deadlineMillis,
-                                    deadlineHasTime = deadlineHasTime
+                                    deadlineHasTime = deadlineHasTime,
+                                    recurrenceType = recurrenceType,
+                                    recurrenceDaysMask = recurrenceDaysMask,
+                                    recurrenceIntervalDays = recurrenceIntervalDays
                                 )
                                 watchViewModel.setPendingQuickAddDraft(null)
                                 navController.popBackStack()

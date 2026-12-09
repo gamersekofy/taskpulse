@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
@@ -35,6 +36,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +57,7 @@ import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.shared.SearchDueWindow
 import com.example.shared.SearchStatusFilter
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTaskMatchKind
 import com.example.shared.SharedTaskSearchEngine
 import com.example.shared.SharedTaskSearchFilter
@@ -95,7 +98,7 @@ fun SearchScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var statusFilterName by rememberSaveable { mutableStateOf(SearchStatusFilter.ALL.name) }
     var selectedPrioritiesCsv by rememberSaveable { mutableStateOf("") }
-    var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedProjectIdsCsv by rememberSaveable { mutableStateOf("") }
     var dueWindowName by rememberSaveable { mutableStateOf(SearchDueWindow.ALL.name) }
 
     val statusFilter = SearchStatusFilter.entries.firstOrNull { it.name == statusFilterName } ?: SearchStatusFilter.ALL
@@ -103,16 +106,21 @@ fun SearchScreen(
     val selectedPriorities = remember(selectedPrioritiesCsv) {
         selectedPrioritiesCsv.split(',').filter { it.isNotBlank() }.toSet()
     }
-    val validProjectId = remember(selectedProjectId, data.projects) {
-        selectedProjectId?.takeIf { id -> data.projects.any { it.id == id } }
+    val validProjectIds = remember(selectedProjectIdsCsv, data.projects) {
+        val validCatalog = data.projects.mapTo(hashSetOf()) { it.id }
+        selectedProjectIdsCsv
+            .split(',')
+            .filterTo(linkedSetOf()) { id ->
+                id.isNotBlank() && (id == SharedRecurrenceEngine.INBOX_FILTER_KEY || id in validCatalog)
+            }
     }
 
-    val activeFilter = remember(query, statusFilter, selectedPriorities, validProjectId, dueWindow) {
+    val activeFilter = remember(query, statusFilter, selectedPriorities, validProjectIds, dueWindow) {
         SharedTaskSearchFilter(
             query = query,
             status = statusFilter,
             priorities = selectedPriorities,
-            projectId = validProjectId,
+            projectIds = validProjectIds,
             dueWindow = dueWindow
         )
     }
@@ -135,7 +143,7 @@ fun SearchScreen(
         query = ""
         statusFilterName = SearchStatusFilter.ALL.name
         selectedPrioritiesCsv = ""
-        selectedProjectId = null
+        selectedProjectIdsCsv = ""
         dueWindowName = SearchDueWindow.ALL.name
     }
 
@@ -183,8 +191,8 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -213,6 +221,7 @@ fun SearchScreen(
                             if (!activeFilter.isDefault) {
                                 TextButton(
                                     onClick = resetFilters,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("search_reset_filters_button")
@@ -224,11 +233,11 @@ fun SearchScreen(
                             }
                         }
 
-                        // Status + Icon-only Priority filter row
+                        // Status + Divider + Icon-only Priority filter row
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             SearchStatusFilter.entries.forEach { st ->
                                 FilterChip(
@@ -238,9 +247,20 @@ fun SearchScreen(
                                         statusFilterName = st.name
                                     },
                                     label = { Text(st.label, maxLines = 1) },
-                                    modifier = Modifier.testTag("search_status_chip_${st.name.lowercase()}")
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .testTag("search_status_chip_${st.name.lowercase()}")
                                 )
                             }
+
+                            VerticalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .height(22.dp)
+                                    .padding(horizontal = 2.dp)
+                            )
 
                             WorkPriority.entries.forEach { pri ->
                                 val isSelected = pri.name in selectedPriorities
@@ -262,7 +282,9 @@ fun SearchScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                     },
-                                    modifier = Modifier.testTag("search_priority_chip_${pri.name.lowercase()}")
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .testTag("search_priority_chip_${pri.name.lowercase()}")
                                 )
                             }
                         }
@@ -272,7 +294,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             SearchDueWindow.entries.forEach { win ->
                                 FilterChip(
@@ -287,53 +309,79 @@ fun SearchScreen(
                             }
                         }
 
-                        // Project filter chips
-                        if (data.projects.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                        // Multi-select Project + Inbox filter chips
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = validProjectIds.isEmpty(),
+                                onClick = {
+                                    haptics.select()
+                                    selectedProjectIdsCsv = ""
+                                },
+                                label = { Text("All", maxLines = 1) },
+                                modifier = Modifier.testTag("search_project_chip_all")
+                            )
+                            val inboxSelected = SharedRecurrenceEngine.INBOX_FILTER_KEY in validProjectIds
+                            FilterChip(
+                                selected = inboxSelected,
+                                onClick = {
+                                    haptics.select()
+                                    val next = if (inboxSelected) {
+                                        validProjectIds - SharedRecurrenceEngine.INBOX_FILTER_KEY
+                                    } else {
+                                        validProjectIds + SharedRecurrenceEngine.INBOX_FILTER_KEY
+                                    }
+                                    selectedProjectIdsCsv = next.joinToString(",")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Inbox,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(SharedRecurrenceEngine.INBOX_DISPLAY_NAME, maxLines = 1) },
+                                modifier = Modifier.testTag("search_project_chip_inbox")
+                            )
+                            data.projects.forEach { proj ->
+                                val isSelected = proj.id in validProjectIds
                                 FilterChip(
-                                    selected = validProjectId == null,
+                                    selected = isSelected,
                                     onClick = {
                                         haptics.select()
-                                        selectedProjectId = null
+                                        val next = if (isSelected) {
+                                            validProjectIds - proj.id
+                                        } else {
+                                            validProjectIds + proj.id
+                                        }
+                                        selectedProjectIdsCsv = next.joinToString(",")
                                     },
-                                    label = { Text("All Projects", maxLines = 1) },
-                                    modifier = Modifier.testTag("search_project_chip_all")
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = proj.icon.vector,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = proj.name,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("search_project_chip_${proj.id}")
                                 )
-                                data.projects.forEach { proj ->
-                                    FilterChip(
-                                        selected = validProjectId == proj.id,
-                                        onClick = {
-                                            haptics.select()
-                                            selectedProjectId = if (validProjectId == proj.id) null else proj.id
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = proj.icon.vector,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = proj.name,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("search_project_chip_${proj.id}")
-                                    )
-                                }
                             }
                         }
                     }
                 }
 
-                // Result summary
+                val clearFiltersAction = resetFilters
                 val hasFuzzy = results.any { it.matchKind == SharedTaskMatchKind.FUZZY }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

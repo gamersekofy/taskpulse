@@ -137,7 +137,7 @@ fun ScheduleScreen(
                     FilledTonalButton(
                         onClick = {
                             haptics.select()
-                            if (data.projects.isNotEmpty()) onAddWorkItem() else onCreateProject()
+                            onAddWorkItem()
                         },
                         shapes = ButtonDefaults.shapes(),
                         interactionSource = addInteraction,
@@ -147,7 +147,7 @@ fun ScheduleScreen(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (data.projects.isNotEmpty()) "Schedule" else "Project")
+                        Text("Schedule")
                     }
                 }
             }
@@ -158,8 +158,8 @@ fun ScheduleScreen(
                 EmptyStateCard(
                     title = "Nothing scheduled yet",
                     subtitle = "Plan when you want to tackle each work item with custom Pomodoro focus and break blocks.",
-                    actionLabel = if (data.projects.isEmpty()) "Create Project" else "Schedule Work Item",
-                    onAction = if (data.projects.isEmpty()) onCreateProject else onAddWorkItem
+                    actionLabel = "Schedule Work Item",
+                    onAction = onAddWorkItem
                 )
             }
         }

@@ -69,7 +69,7 @@
         },
         "projectId": {
           "type": "string",
-          "description": "ID of the parent Project document under the same user."
+          "description": "ID of the parent Project document under the same user, or empty string for Inbox items."
         },
         "title": {
           "type": "string",
@@ -104,6 +104,10 @@
         "deadlineMillis": {
           "type": "integer",
           "description": "Deadline in UTC epoch milliseconds (0 if unset)."
+        },
+        "deadlineHasTime": {
+          "type": "boolean",
+          "description": "True when deadlineMillis represents an explicit clock time; false for date-only/Anytime."
         },
         "progressPercent": {
           "type": "integer",
@@ -145,6 +149,19 @@
         "phaseElapsedSeconds": {
           "type": "integer",
           "description": "Seconds already elapsed in the current Pomodoro phase prior to sessionStartedAtMillis."
+        },
+        "recurrenceType": {
+          "type": "string",
+          "enum": ["NONE", "WEEKLY_DAYS", "INTERVAL_DAYS"],
+          "description": "Repeat schedule mode."
+        },
+        "recurrenceDaysMask": {
+          "type": "integer",
+          "description": "7-bit Mon..Sun bitmask when recurrenceType is WEEKLY_DAYS."
+        },
+        "recurrenceIntervalDays": {
+          "type": "integer",
+          "description": "Day interval (1-365) when recurrenceType is INTERVAL_DAYS."
         },
         "createdAt": {
           "type": "string",

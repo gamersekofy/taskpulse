@@ -16,6 +16,8 @@ import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.shared.NlpProjectHeuristics
 import com.example.shared.ProjectStatsCalculator
+import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTimeFormatting
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -37,11 +39,18 @@ data class DashboardData(
     val activeRunningItem: WorkItem?,
     val pausedItem: WorkItem?
 ) {
+    val inboxItems: List<WorkItem>
+        get() = workItems.filter { it.projectId.isBlank() }
+
     fun projectNameFor(projectId: String): String =
-        projects.firstOrNull { it.id == projectId }?.name ?: "Project"
+        if (projectId.isBlank()) {
+            SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+        } else {
+            projects.firstOrNull { it.id == projectId }?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+        }
 
     fun projectFor(projectId: String): Project? =
-        projects.firstOrNull { it.id == projectId }
+        if (projectId.isBlank()) null else projects.firstOrNull { it.id == projectId }
 }
 
 class TaskPulseViewModel(
@@ -171,6 +180,9 @@ class TaskPulseViewModel(
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
         deadlineHasTime: Boolean = false,
+        recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+        recurrenceDaysMask: Long = 0L,
+        recurrenceIntervalDays: Long = 1L,
         onComplete: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -187,7 +199,10 @@ class TaskPulseViewModel(
                     pomodoroWorkPeriods = pomodoroWorkPeriods,
                     pomodoroBreakCount = pomodoroBreakCount,
                     deadlineMillis = deadlineMillis,
-                    deadlineHasTime = deadlineHasTime
+                    deadlineHasTime = deadlineHasTime,
+                    recurrenceType = recurrenceType,
+                    recurrenceDaysMask = recurrenceDaysMask,
+                    recurrenceIntervalDays = recurrenceIntervalDays
                 ).onSuccess {
                     _events.tryEmit("Added \"$title\"")
                     onComplete(true)
@@ -209,7 +224,10 @@ class TaskPulseViewModel(
                     pomodoroWorkPeriods = pomodoroWorkPeriods,
                     pomodoroBreakCount = pomodoroBreakCount,
                     deadlineMillis = deadlineMillis,
-                    deadlineHasTime = deadlineHasTime
+                    deadlineHasTime = deadlineHasTime,
+                    recurrenceType = recurrenceType,
+                    recurrenceDaysMask = recurrenceDaysMask,
+                    recurrenceIntervalDays = recurrenceIntervalDays
                 ).onSuccess {
                     _events.tryEmit("Work item updated")
                     onComplete(true)
@@ -233,7 +251,11 @@ class TaskPulseViewModel(
             return
         }
         viewModelScope.launch {
-            var resolvedProjectId = parsed.matchedProjectId?.takeIf { id -> projects.any { it.id == id } }
+            var resolvedProjectId: String? = when (val matched = parsed.matchedProjectId) {
+                null -> null
+                SharedRecurrenceEngine.INBOX_PROJECT_ID -> SharedRecurrenceEngine.INBOX_PROJECT_ID
+                else -> matched.takeIf { id -> projects.any { it.id == id } }
+            }
             var createdProjectName: String? = null
 
             val suggestedName = parsed.suggestedProjectName?.trim().orEmpty()
@@ -265,32 +287,12 @@ class TaskPulseViewModel(
             }
 
             if (resolvedProjectId == null) {
-                resolvedProjectId = fallbackProjectId?.takeIf { id -> projects.any { it.id == id } }
-                    ?: projects.firstOrNull()?.id
+                resolvedProjectId = fallbackProjectId?.takeIf { id ->
+                    id == SharedRecurrenceEngine.INBOX_PROJECT_ID || projects.any { it.id == id }
+                } ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
             }
 
-            if (resolvedProjectId == null) {
-                val projRes = repository.createProject(
-                    name = "General",
-                    description = "Quick capture workspace",
-                    color = ProjectColor.CORAL,
-                    icon = ProjectIcon.BOLT,
-                    deadlineMillis = 0L
-                )
-                projRes.onSuccess { newId ->
-                    resolvedProjectId = newId
-                    createdProjectName = "General"
-                }.onFailure { e ->
-                    _events.tryEmit(e.message ?: "Could not create workspace")
-                    onComplete(false)
-                    return@launch
-                }
-            }
-
-            val finalProjectId = resolvedProjectId ?: run {
-                onComplete(false)
-                return@launch
-            }
+            val finalProjectId = resolvedProjectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
 
             repository.createWorkItem(
                 projectId = finalProjectId,
@@ -304,7 +306,10 @@ class TaskPulseViewModel(
                 pomodoroWorkPeriods = parsed.pomodoroWorkPeriods,
                 pomodoroBreakCount = parsed.pomodoroBreakCount,
                 deadlineMillis = parsed.deadlineMillis,
-                deadlineHasTime = parsed.deadlineHasTime
+                deadlineHasTime = parsed.deadlineHasTime,
+                recurrenceType = parsed.recurrenceType,
+                recurrenceDaysMask = parsed.recurrenceDaysMask,
+                recurrenceIntervalDays = parsed.recurrenceIntervalDays
             ).onSuccess {
                 val msg = if (createdProjectName != null) {
                     "Added \"$cleanTitle\" to #$createdProjectName"
@@ -347,10 +352,17 @@ class TaskPulseViewModel(
 
     fun advancePhase(item: WorkItem) {
         viewModelScope.launch {
-            repository.advancePomodoroPhase(item, autoContinue = item.statusEnum == WorkStatus.IN_PROGRESS)
+            val nowMillis = System.currentTimeMillis()
+            repository.advancePomodoroPhase(item, autoContinue = item.statusEnum == WorkStatus.IN_PROGRESS, nowMillis = nowMillis)
                 .onSuccess { next ->
                     val msg = if (next == null) {
-                        "Completed \"${item.title}\"!"
+                        if (item.isRecurring) {
+                            val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
+                            val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
+                            "Rolled \"${item.title}\" to $dayLabel"
+                        } else {
+                            "Completed \"${item.title}\"!"
+                        }
                     } else {
                         "Moved to ${next.label} (${next.durationMinutes}m)"
                     }
@@ -362,8 +374,18 @@ class TaskPulseViewModel(
 
     fun completeSession(item: WorkItem) {
         viewModelScope.launch {
-            repository.completeWorkSession(item)
-                .onSuccess { _events.tryEmit("Completed \"${item.title}\"!") }
+            val nowMillis = System.currentTimeMillis()
+            repository.completeWorkSession(item, nowMillis)
+                .onSuccess { rolledOver ->
+                    val msg = if (rolledOver) {
+                        val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
+                        val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
+                        "Rolled \"${item.title}\" to $dayLabel"
+                    } else {
+                        "Completed \"${item.title}\"!"
+                    }
+                    _events.tryEmit(msg)
+                }
                 .onFailure { e -> _events.tryEmit(e.message ?: "Could not complete work item") }
         }
     }
@@ -379,6 +401,11 @@ class TaskPulseViewModel(
     fun updateProgress(item: WorkItem, newPercent: Long) {
         viewModelScope.launch {
             repository.updateProgressPercent(item, newPercent)
+                .onSuccess { rolledOver ->
+                    if (rolledOver) {
+                        _events.tryEmit("Rolled \"${item.title}\" to next occurrence (${item.recurrenceSummary()})")
+                    }
+                }
                 .onFailure { e -> _events.tryEmit(e.message ?: "Could not update progress") }
         }
     }

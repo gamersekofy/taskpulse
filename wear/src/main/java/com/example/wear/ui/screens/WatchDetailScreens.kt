@@ -56,6 +56,7 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchDashboardData
@@ -105,7 +106,8 @@ fun WatchProjectDetailScreen(
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit
 ) {
-    val project = data.projectFor(projectId)
+    val isInbox = projectId == SharedRecurrenceEngine.INBOX_ROUTE_ID
+    val project = if (isInbox) null else data.projectFor(projectId)
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -114,8 +116,12 @@ fun WatchProjectDetailScreen(
     val filter = WatchProjectFilter.entries.firstOrNull { it.name == selectedFilterName } ?: WatchProjectFilter.ALL
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    val allItems = remember(data.workItems, projectId) {
-        data.workItems.filter { it.projectId == projectId }
+    val allItems = remember(data.workItems, projectId, isInbox) {
+        if (isInbox) {
+            data.workItems.filter { it.projectId.isBlank() }
+        } else {
+            data.workItems.filter { it.projectId == projectId }
+        }
     }
     val filteredItems = remember(allItems, filter) {
         when (filter) {
@@ -125,7 +131,11 @@ fun WatchProjectDetailScreen(
         }
     }
 
-    val accent = WatchProjectColor.safeValueOf(project?.colorKey ?: "CORAL")
+    val accent = if (isInbox) {
+        WatchProjectColor.SKY
+    } else {
+        WatchProjectColor.safeValueOf(project?.colorKey ?: "CORAL")
+    }
     val icon = WatchProjectIcon.safeValueOf(project?.iconKey ?: "ROCKET")
 
     ScreenScaffold(
@@ -143,7 +153,8 @@ fun WatchProjectDetailScreen(
         ) {
             item(key = "proj_header") {
                 Card(
-                    onClick = onEditProject,
+                    onClick = { if (!isInbox) onEditProject() },
+                    enabled = !isInbox,
                     transformation = rememberSurfaceTransformation(transformationSpec),
                     border = BorderStroke(1.dp, accent.accent.copy(alpha = 0.65f)),
                     modifier = Modifier
@@ -155,10 +166,18 @@ fun WatchProjectDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            WatchProjectBadge(color = accent, icon = icon, size = 30.dp)
+                            if (isInbox) {
+                                WatchProjectBadge(
+                                    color = accent,
+                                    vector = WatchSyncAndEditorIcons.Inbox,
+                                    size = 30.dp
+                                )
+                            } else {
+                                WatchProjectBadge(color = accent, icon = icon, size = 30.dp)
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = project?.name ?: "Project",
+                                    text = if (isInbox) SharedRecurrenceEngine.INBOX_DISPLAY_NAME else (project?.name ?: "Project"),
                                     style = WatchHeroSerifStyle,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -170,7 +189,15 @@ fun WatchProjectDetailScreen(
                                 )
                             }
                         }
-                        if (!project?.description.isNullOrBlank()) {
+                        if (isInbox) {
+                            Text(
+                                text = "Quick tasks & standalone reminders",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else if (!project?.description.isNullOrBlank()) {
                             Text(
                                 text = project?.description.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
@@ -213,45 +240,47 @@ fun WatchProjectDetailScreen(
                             contentDescription = "New work item"
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            haptics.select()
-                            onEditProject()
-                        },
-                        interactionSource = editInteraction,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .animateWidth(editInteraction)
-                            .testTag("watch_project_edit_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Edit project"
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            haptics.select()
-                            showDeleteDialog = true
-                        },
-                        interactionSource = deleteInteraction,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            // Explicit contrast: onErrorContainer on an errorContainer fill was
-                            // hard to read against the dark red button.
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .animateWidth(deleteInteraction)
-                            .testTag("watch_project_delete_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Delete project",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    if (!isInbox) {
+                        IconButton(
+                            onClick = {
+                                haptics.select()
+                                onEditProject()
+                            },
+                            interactionSource = editInteraction,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateWidth(editInteraction)
+                                .testTag("watch_project_edit_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit project"
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                haptics.select()
+                                showDeleteDialog = true
+                            },
+                            interactionSource = deleteInteraction,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                // Explicit contrast: onErrorContainer on an errorContainer fill was
+                                // hard to read against the dark red button.
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateWidth(deleteInteraction)
+                                .testTag("watch_project_delete_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Delete project",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -443,7 +472,7 @@ fun WatchWorkItemDetailScreen(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            contentPadding = WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
                 // Clip list content to the scaffold bounds so items scrolling out do not
@@ -462,7 +491,7 @@ fun WatchWorkItemDetailScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = project?.name ?: "Project",
+                            text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
                             style = WatchHeroSerifStyle.copy(fontSize = MaterialTheme.typography.labelLarge.fontSize),
                             color = accent.accent,
                             maxLines = 1,
@@ -499,6 +528,37 @@ fun WatchWorkItemDetailScreen(
                         }
                         if (item.scheduledStartMillis > 0L) {
                             WatchItemScheduleLabel(item = item)
+                        }
+                        if (SharedRecurrenceEngine.isRecurring(
+                                item.recurrenceType,
+                                item.recurrenceDaysMask,
+                                item.recurrenceIntervalDays
+                            )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = WatchSyncAndEditorIcons.Repeat,
+                                    contentDescription = null,
+                                    tint = accent.accent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Repeat: ${
+                                        SharedRecurrenceEngine.formatSummaryLabel(
+                                            item.recurrenceType,
+                                            item.recurrenceDaysMask,
+                                            item.recurrenceIntervalDays
+                                        )
+                                    }",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         WatchPomodoroSlotStrip(slots = snap.slots, accentColor = accent.accent)
                     }

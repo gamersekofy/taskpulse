@@ -68,7 +68,10 @@ data class WearCommand(
     val pomodoroWorkMinutes: Long = 25L,
     val pomodoroBreakMinutes: Long = 5L,
     val pomodoroWorkPeriods: Long = 1L,
-    val pomodoroBreakCount: Long = 0L
+    val pomodoroBreakCount: Long = 0L,
+    val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+    val recurrenceDaysMask: Long = 0L,
+    val recurrenceIntervalDays: Long = 1L
 )
 
 object WearSyncCodec {
@@ -123,6 +126,9 @@ object WearSyncCodec {
                             put("pomodoroPhase", w.pomodoroPhase)
                             put("currentPeriodIndex", w.currentPeriodIndex)
                             put("phaseElapsedSeconds", w.phaseElapsedSeconds)
+                            put("recurrenceType", w.recurrenceType)
+                            put("recurrenceDaysMask", w.recurrenceDaysMask)
+                            put("recurrenceIntervalDays", w.recurrenceIntervalDays)
                             put("createdAtMillis", w.createdAtMillis)
                             put("updatedAtMillis", w.updatedAtMillis)
                         }
@@ -187,6 +193,9 @@ object WearSyncCodec {
                             pomodoroPhase = obj.optString("pomodoroPhase", "WORK"),
                             currentPeriodIndex = obj.optLong("currentPeriodIndex", 1L),
                             phaseElapsedSeconds = obj.optLong("phaseElapsedSeconds", 0L),
+                            recurrenceType = obj.optString("recurrenceType", SharedRecurrenceEngine.RECURRENCE_NONE),
+                            recurrenceDaysMask = obj.optLong("recurrenceDaysMask", 0L),
+                            recurrenceIntervalDays = obj.optLong("recurrenceIntervalDays", 1L),
                             createdAtMillis = obj.optLong("createdAtMillis", 0L),
                             updatedAtMillis = obj.optLong("updatedAtMillis", 0L)
                         )
@@ -231,6 +240,9 @@ object WearSyncCodec {
             put("pomodoroBreakMinutes", cmd.pomodoroBreakMinutes)
             put("pomodoroWorkPeriods", cmd.pomodoroWorkPeriods)
             put("pomodoroBreakCount", cmd.pomodoroBreakCount)
+            put("recurrenceType", cmd.recurrenceType)
+            put("recurrenceDaysMask", cmd.recurrenceDaysMask)
+            put("recurrenceIntervalDays", cmd.recurrenceIntervalDays)
         }.toString()
     }
 
@@ -265,7 +277,10 @@ object WearSyncCodec {
                 pomodoroWorkMinutes = obj.optLong("pomodoroWorkMinutes", 25L),
                 pomodoroBreakMinutes = obj.optLong("pomodoroBreakMinutes", 5L),
                 pomodoroWorkPeriods = obj.optLong("pomodoroWorkPeriods", 1L),
-                pomodoroBreakCount = obj.optLong("pomodoroBreakCount", 0L)
+                pomodoroBreakCount = obj.optLong("pomodoroBreakCount", 0L),
+                recurrenceType = obj.optString("recurrenceType", SharedRecurrenceEngine.RECURRENCE_NONE),
+                recurrenceDaysMask = obj.optLong("recurrenceDaysMask", 0L),
+                recurrenceIntervalDays = obj.optLong("recurrenceIntervalDays", 1L)
             )
         } catch (_: Exception) {
             null

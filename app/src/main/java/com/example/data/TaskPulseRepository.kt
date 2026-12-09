@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.shared.SharedRecurrenceEngine
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -191,12 +192,15 @@ class TaskPulseRepository(
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean = false
+        deadlineHasTime: Boolean = false,
+        recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+        recurrenceDaysMask: Long = 0L,
+        recurrenceIntervalDays: Long = 1L
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems"
         return try {
             val uid = requireUserId()
-            require(projectId.isNotBlank()) { "Please select a project." }
+            val cleanProjectId = projectId.trim()
             val trimmedTitle = title.trim().take(100)
             require(trimmedTitle.isNotEmpty()) { "Work item title cannot be empty." }
             val trimmedNotes = notes.trim().take(500)
@@ -207,11 +211,20 @@ class TaskPulseRepository(
             val safeBreaks = pomodoroBreakCount.coerceIn(0L, safePeriods)
             val safeDuration = (safePeriods * safeWorkMins).coerceIn(1L, 1440L)
 
+            val cleanRecMask = SharedRecurrenceEngine.sanitizeMask(recurrenceDaysMask)
+            val rawRecType = SharedRecurrenceEngine.sanitizeType(recurrenceType)
+            val safeRecType = if (rawRecType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS && cleanRecMask == 0L) {
+                SharedRecurrenceEngine.RECURRENCE_NONE
+            } else {
+                rawRecType
+            }
+            val safeRecInterval = SharedRecurrenceEngine.sanitizeInterval(recurrenceIntervalDays)
+
             val docRef = db.collection("users").document(uid).collection("workItems").document()
             docPath = docRef.path
             val payload = mapOf(
                 "userId" to uid,
-                "projectId" to projectId,
+                "projectId" to cleanProjectId,
                 "title" to trimmedTitle,
                 "notes" to trimmedNotes,
                 "priority" to priority.name,
@@ -231,6 +244,9 @@ class TaskPulseRepository(
                 "pomodoroPhase" to PomodoroPhase.WORK.name,
                 "currentPeriodIndex" to 1L,
                 "phaseElapsedSeconds" to 0L,
+                "recurrenceType" to safeRecType,
+                "recurrenceDaysMask" to cleanRecMask,
+                "recurrenceIntervalDays" to safeRecInterval,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -257,13 +273,16 @@ class TaskPulseRepository(
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean = false
+        deadlineHasTime: Boolean = false,
+        recurrenceType: String = existingItem.recurrenceType,
+        recurrenceDaysMask: Long = existingItem.recurrenceDaysMask,
+        recurrenceIntervalDays: Long = existingItem.recurrenceIntervalDays
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${existingItem.id}"
         return try {
             val uid = requireUserId()
             require(existingItem.id.isNotBlank()) { "Work item ID is required." }
-            require(projectId.isNotBlank()) { "Project ID is required." }
+            val cleanProjectId = projectId.trim()
             val trimmedTitle = title.trim().take(100)
             require(trimmedTitle.isNotEmpty()) { "Work item title cannot be empty." }
 
@@ -280,11 +299,20 @@ class TaskPulseRepository(
                 existingItem.phaseEnum.name
             }
 
+            val cleanRecMask = SharedRecurrenceEngine.sanitizeMask(recurrenceDaysMask)
+            val rawRecType = SharedRecurrenceEngine.sanitizeType(recurrenceType)
+            val safeRecType = if (rawRecType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS && cleanRecMask == 0L) {
+                SharedRecurrenceEngine.RECURRENCE_NONE
+            } else {
+                rawRecType
+            }
+            val safeRecInterval = SharedRecurrenceEngine.sanitizeInterval(recurrenceIntervalDays)
+
             val docRef = db.collection("users").document(uid).collection("workItems").document(existingItem.id)
             docPath = docRef.path
             docRef.update(
                 mapOf(
-                    "projectId" to projectId,
+                    "projectId" to cleanProjectId,
                     "title" to trimmedTitle,
                     "notes" to notes.trim().take(500),
                     "priority" to priority.name,
@@ -300,6 +328,9 @@ class TaskPulseRepository(
                     "pomodoroPhase" to clampedPhase,
                     "currentPeriodIndex" to clampedIndex,
                     "phaseElapsedSeconds" to existingItem.phaseElapsedSeconds.coerceIn(0L, 86400L),
+                    "recurrenceType" to safeRecType,
+                    "recurrenceDaysMask" to cleanRecMask,
+                    "recurrenceIntervalDays" to safeRecInterval,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -353,7 +384,10 @@ class TaskPulseRepository(
             pomodoroWorkPeriods = item.effectiveWorkPeriods,
             pomodoroBreakCount = item.effectiveBreakCount,
             deadlineMillis = item.deadlineMillis,
-            deadlineHasTime = item.deadlineHasTime
+            deadlineHasTime = item.deadlineHasTime,
+            recurrenceType = item.recurrenceType,
+            recurrenceDaysMask = item.recurrenceDaysMask,
+            recurrenceIntervalDays = item.recurrenceIntervalDays
         )
     }
 
@@ -455,18 +489,19 @@ class TaskPulseRepository(
     suspend fun completeWorkSession(
         item: WorkItem,
         nowMillis: Long = System.currentTimeMillis()
-    ): Result<Unit> {
+    ): Result<Boolean> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${item.id}"
         return try {
             val uid = requireUserId()
             require(item.id.isNotBlank()) { "Work item ID is required." }
             val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
             docPath = docRef.path
+            val (update, rolledOver) = item.toShared().rolledOverOrCompletedAt(nowMillis)
             docRef.update(
-                item.toShared().completedAt(nowMillis).toFirestoreFields() +
+                update.toFirestoreFields() +
                     ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
-            Result.success(Unit)
+            Result.success(rolledOver)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -495,7 +530,7 @@ class TaskPulseRepository(
         }
     }
 
-    suspend fun updateProgressPercent(item: WorkItem, newPercent: Long): Result<Unit> {
+    suspend fun updateProgressPercent(item: WorkItem, newPercent: Long): Result<Boolean> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${item.id}"
         return try {
             val uid = requireUserId()
@@ -503,19 +538,26 @@ class TaskPulseRepository(
             val clamped = newPercent.coerceIn(0L, 100L)
             val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
             docPath = docRef.path
-            val targetStatus = if (clamped >= 100L) WorkStatus.DONE.name else item.status
-            val targetSessionStart = if (clamped >= 100L) 0L else item.sessionStartedAtMillis
-            val targetElapsed = if (clamped >= 100L) item.liveElapsedSeconds(System.currentTimeMillis()) else item.elapsedSeconds
-            docRef.update(
-                mapOf(
-                    "status" to targetStatus,
-                    "progressPercent" to clamped,
-                    "elapsedSeconds" to targetElapsed.coerceIn(0L, 8640000L),
-                    "sessionStartedAtMillis" to targetSessionStart.coerceAtLeast(0L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
+            val nowMillis = System.currentTimeMillis()
+            if (clamped >= 100L) {
+                val (update, rolledOver) = item.toShared().rolledOverOrCompletedAt(nowMillis)
+                docRef.update(
+                    update.toFirestoreFields() +
+                        ("updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+                Result.success(rolledOver)
+            } else {
+                docRef.update(
+                    mapOf(
+                        "status" to item.status,
+                        "progressPercent" to clamped,
+                        "elapsedSeconds" to item.elapsedSeconds.coerceIn(0L, 8640000L),
+                        "sessionStartedAtMillis" to item.sessionStartedAtMillis.coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(false)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -66,4 +66,31 @@ class OfflineNlpTaskParserTest {
         assertEquals("HIGH", parsed.priority)
         assertTrue(parsed.priorityExplicit)
     }
+
+    @Test
+    fun parsesInboxTagAndWeeklyOrIntervalRecurrence() {
+        val now = mondayMorning()
+        val sampleProj = SharedProject(id = "p1", name = "Work")
+
+        val inboxWeekly = OfflineNlpTaskParser.parse(
+            input = "Standup sync #inbox every Monday and Wednesday 9:30am",
+            projects = listOf(sampleProj),
+            nowMillis = now
+        )
+        assertEquals(SharedRecurrenceEngine.INBOX_PROJECT_ID, inboxWeekly.matchedProjectId)
+        assertEquals("Standup sync", inboxWeekly.title)
+        assertEquals(SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS, inboxWeekly.recurrenceType)
+        assertEquals(SharedRecurrenceEngine.BIT_MON or SharedRecurrenceEngine.BIT_WED, inboxWeekly.recurrenceDaysMask)
+        assertTrue(inboxWeekly.scheduledStartMillis > 0L)
+
+        val intervalTask = OfflineNlpTaskParser.parse(
+            input = "Water plants every 3 days",
+            projects = listOf(sampleProj),
+            nowMillis = now
+        )
+        assertEquals("Water plants", intervalTask.title)
+        assertEquals(SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS, intervalTask.recurrenceType)
+        assertEquals(3L, intervalTask.recurrenceIntervalDays)
+        assertTrue(intervalTask.scheduledStartMillis > 0L)
+    }
 }

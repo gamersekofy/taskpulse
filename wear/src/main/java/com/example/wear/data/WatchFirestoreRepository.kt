@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.example.wear.R
 import com.google.firebase.Firebase
@@ -174,11 +175,15 @@ class WatchFirestoreRepository(
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean = false
+        deadlineHasTime: Boolean = false,
+        recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+        recurrenceDaysMask: Long = 0L,
+        recurrenceIntervalDays: Long = 1L
     ): Result<String> = runCatching {
         val uid = requireUserId()
+        val cleanProjectId = projectId.trim()
         val trimmedTitle = title.trim().take(100)
-        require(projectId.isNotBlank() && trimmedTitle.isNotEmpty())
+        require(trimmedTitle.isNotEmpty())
 
         val safePeriods = pomodoroWorkPeriods.coerceIn(1L, 12L)
         val safeWorkMins = pomodoroWorkMinutes.coerceIn(1L, 120L)
@@ -186,11 +191,20 @@ class WatchFirestoreRepository(
         val safeBreaks = pomodoroBreakCount.coerceIn(0L, safePeriods)
         val safeDuration = (safePeriods * safeWorkMins).coerceIn(1L, 1440L)
 
+        val cleanRecMask = SharedRecurrenceEngine.sanitizeMask(recurrenceDaysMask)
+        val rawRecType = SharedRecurrenceEngine.sanitizeType(recurrenceType)
+        val safeRecType = if (rawRecType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS && cleanRecMask == 0L) {
+            SharedRecurrenceEngine.RECURRENCE_NONE
+        } else {
+            rawRecType
+        }
+        val safeRecInterval = SharedRecurrenceEngine.sanitizeInterval(recurrenceIntervalDays)
+
         val docRef = db.collection("users").document(uid).collection("workItems").document()
         docRef.set(
             mapOf(
                 "userId" to uid,
-                "projectId" to projectId,
+                "projectId" to cleanProjectId,
                 "title" to trimmedTitle,
                 "notes" to notes.trim().take(500),
                 "priority" to WatchWorkPriority.safeValueOf(priorityKey).name,
@@ -210,6 +224,9 @@ class WatchFirestoreRepository(
                 "pomodoroPhase" to "WORK",
                 "currentPeriodIndex" to 1L,
                 "phaseElapsedSeconds" to 0L,
+                "recurrenceType" to safeRecType,
+                "recurrenceDaysMask" to cleanRecMask,
+                "recurrenceIntervalDays" to safeRecInterval,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -230,11 +247,15 @@ class WatchFirestoreRepository(
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean = false
+        deadlineHasTime: Boolean = false,
+        recurrenceType: String = existingItem.recurrenceType,
+        recurrenceDaysMask: Long = existingItem.recurrenceDaysMask,
+        recurrenceIntervalDays: Long = existingItem.recurrenceIntervalDays
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
+        val cleanProjectId = projectId.trim()
         val trimmedTitle = title.trim().take(100)
-        require(existingItem.id.isNotBlank() && projectId.isNotBlank() && trimmedTitle.isNotEmpty())
+        require(existingItem.id.isNotBlank() && trimmedTitle.isNotEmpty())
 
         val safePeriods = pomodoroWorkPeriods.coerceIn(1L, 12L)
         val safeWorkMins = pomodoroWorkMinutes.coerceIn(1L, 120L)
@@ -245,10 +266,19 @@ class WatchFirestoreRepository(
         val clampedIndex = existingItem.currentPeriodIndex.coerceIn(1L, safePeriods)
         val clampedPhase = if (safeBreaks == 0L && existingItem.pomodoroPhase == "BREAK") "WORK" else existingItem.pomodoroPhase
 
+        val cleanRecMask = SharedRecurrenceEngine.sanitizeMask(recurrenceDaysMask)
+        val rawRecType = SharedRecurrenceEngine.sanitizeType(recurrenceType)
+        val safeRecType = if (rawRecType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS && cleanRecMask == 0L) {
+            SharedRecurrenceEngine.RECURRENCE_NONE
+        } else {
+            rawRecType
+        }
+        val safeRecInterval = SharedRecurrenceEngine.sanitizeInterval(recurrenceIntervalDays)
+
         db.collection("users").document(uid).collection("workItems").document(existingItem.id)
             .update(
                 mapOf(
-                    "projectId" to projectId,
+                    "projectId" to cleanProjectId,
                     "title" to trimmedTitle,
                     "notes" to notes.trim().take(500),
                     "priority" to WatchWorkPriority.safeValueOf(priorityKey).name,
@@ -264,6 +294,9 @@ class WatchFirestoreRepository(
                     "pomodoroPhase" to clampedPhase,
                     "currentPeriodIndex" to clampedIndex,
                     "phaseElapsedSeconds" to existingItem.phaseElapsedSeconds.coerceIn(0L, 86_400L),
+                    "recurrenceType" to safeRecType,
+                    "recurrenceDaysMask" to cleanRecMask,
+                    "recurrenceIntervalDays" to safeRecInterval,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -345,15 +378,16 @@ class WatchFirestoreRepository(
     suspend fun completeWorkSession(
         item: SharedWorkItem,
         nowMillis: Long = System.currentTimeMillis()
-    ): Result<Unit> = runCatching {
+    ): Result<Boolean> = runCatching {
         val uid = requireUserId()
         require(item.id.isNotBlank())
+        val (update, rolledOver) = item.rolledOverOrCompletedAt(nowMillis)
         db.collection("users").document(uid).collection("workItems").document(item.id)
             .update(
-                item.completedAt(nowMillis).toFirestoreFields() +
+                update.toFirestoreFields() +
                     ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
-        Unit
+        rolledOver
     }
 
     suspend fun reopenWorkItem(item: SharedWorkItem): Result<Unit> = runCatching {
@@ -398,28 +432,37 @@ class WatchFirestoreRepository(
             pomodoroWorkPeriods = item.effectiveWorkPeriods,
             pomodoroBreakCount = item.effectiveBreakCount,
             deadlineMillis = item.deadlineMillis,
-            deadlineHasTime = item.deadlineHasTime
+            deadlineHasTime = item.deadlineHasTime,
+            recurrenceType = item.recurrenceType,
+            recurrenceDaysMask = item.recurrenceDaysMask,
+            recurrenceIntervalDays = item.recurrenceIntervalDays
         )
     }
 
-    suspend fun updateProgressPercent(item: SharedWorkItem, newPercent: Long): Result<Unit> = runCatching {
+    suspend fun updateProgressPercent(item: SharedWorkItem, newPercent: Long): Result<Boolean> = runCatching {
         val uid = requireUserId()
         require(item.id.isNotBlank())
         val clamped = newPercent.coerceIn(0L, 100L)
-        val targetStatus = if (clamped >= 100L) WatchWorkStatus.DONE.name else item.status
-        val targetSessionStart = if (clamped >= 100L) 0L else item.sessionStartedAtMillis
-        val targetElapsed = if (clamped >= 100L) item.liveElapsedSeconds(System.currentTimeMillis()) else item.elapsedSeconds
-        db.collection("users").document(uid).collection("workItems").document(item.id)
-            .update(
+        val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
+        if (clamped >= 100L) {
+            val (update, rolledOver) = item.rolledOverOrCompletedAt(System.currentTimeMillis())
+            docRef.update(
+                update.toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+            rolledOver
+        } else {
+            docRef.update(
                 mapOf(
-                    "status" to targetStatus,
+                    "status" to item.status,
                     "progressPercent" to clamped,
-                    "elapsedSeconds" to targetElapsed.coerceIn(0L, 8_640_000L),
-                    "sessionStartedAtMillis" to targetSessionStart.coerceAtLeast(0L),
+                    "elapsedSeconds" to item.elapsedSeconds.coerceIn(0L, 8_640_000L),
+                    "sessionStartedAtMillis" to item.sessionStartedAtMillis.coerceAtLeast(0L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-        Unit
+            false
+        }
     }
 
     suspend fun deleteWorkItem(workItemId: String): Result<Unit> = runCatching {

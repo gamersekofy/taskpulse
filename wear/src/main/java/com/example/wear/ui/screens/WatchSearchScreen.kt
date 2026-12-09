@@ -1,7 +1,6 @@
 package com.example.wear.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +44,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import com.example.shared.SearchDueWindow
 import com.example.shared.SearchStatusFilter
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTaskSearchEngine
 import com.example.shared.SharedTaskSearchFilter
 import com.example.shared.SharedWorkItem
@@ -79,7 +79,7 @@ fun WatchSearchPage(
     var query by rememberSaveable { mutableStateOf("") }
     var statusFilterName by rememberSaveable { mutableStateOf(SearchStatusFilter.ALL.name) }
     var selectedPriorities by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedProjectIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var dueWindowName by rememberSaveable { mutableStateOf(SearchDueWindow.ALL.name) }
     var showFilters by remember { mutableStateOf(false) }
 
@@ -88,12 +88,19 @@ fun WatchSearchPage(
     val dueWindow = SearchDueWindow.entries.firstOrNull { it.name == dueWindowName }
         ?: SearchDueWindow.ALL
 
-    val effectiveFilter = remember(query, statusFilter, selectedPriorities, selectedProjectId, dueWindow) {
+    val validProjectIds = remember(selectedProjectIds, data.projects) {
+        val known = data.projects.mapTo(mutableSetOf()) { it.id }
+        selectedProjectIds.filterTo(linkedSetOf()) { id ->
+            id == SharedRecurrenceEngine.INBOX_FILTER_KEY || id in known
+        }
+    }
+
+    val effectiveFilter = remember(query, statusFilter, selectedPriorities, validProjectIds, dueWindow) {
         SharedTaskSearchFilter(
             query = query,
             status = statusFilter,
             priorities = selectedPriorities,
-            projectId = selectedProjectId?.takeIf { id -> data.projects.any { it.id == id } },
+            projectIds = validProjectIds,
             dueWindow = dueWindow
         )
     }
@@ -109,10 +116,16 @@ fun WatchSearchPage(
         BackHandler { showFilters = false }
         WatchSearchFilterSubScreen(
             projects = data.projects,
-            selectedProjectId = effectiveFilter.projectId,
+            selectedProjectIds = effectiveFilter.projectIds,
             selectedDueWindow = dueWindow,
-            onSelectProject = { projId ->
-                selectedProjectId = projId
+            onToggleProject = { projId ->
+                selectedProjectIds = if (projId == null) {
+                    emptyList()
+                } else {
+                    val current = validProjectIds.toMutableSet()
+                    if (projId in current) current.remove(projId) else current.add(projId)
+                    current.toList()
+                }
             },
             onSelectDueWindow = { window ->
                 dueWindowName = window.name
@@ -121,7 +134,7 @@ fun WatchSearchPage(
                 query = ""
                 statusFilterName = SearchStatusFilter.ALL.name
                 selectedPriorities = emptySet()
-                selectedProjectId = null
+                selectedProjectIds = emptyList()
                 dueWindowName = SearchDueWindow.ALL.name
                 showFilters = false
             },
@@ -140,10 +153,15 @@ fun WatchSearchPage(
         )
     }
 
-    val extraFilterSummary = remember(effectiveFilter.projectId, dueWindow, data.projects) {
+    val extraFilterSummary = remember(effectiveFilter.projectIds, dueWindow, data.projects) {
         buildList {
-            effectiveFilter.projectId?.let { id ->
-                data.projectFor(id)?.name?.let { add(it) }
+            if (SharedRecurrenceEngine.INBOX_FILTER_KEY in effectiveFilter.projectIds) {
+                add(SharedRecurrenceEngine.INBOX_DISPLAY_NAME)
+            }
+            effectiveFilter.projectIds.forEach { id ->
+                if (id != SharedRecurrenceEngine.INBOX_FILTER_KEY) {
+                    data.projectFor(id)?.name?.let { add(it) }
+                }
             }
             if (dueWindow != SearchDueWindow.ALL) {
                 add(dueWindow.label)
@@ -333,7 +351,7 @@ fun WatchSearchPage(
                             query = ""
                             statusFilterName = SearchStatusFilter.ALL.name
                             selectedPriorities = emptySet()
-                            selectedProjectId = null
+                            selectedProjectIds = emptyList()
                             dueWindowName = SearchDueWindow.ALL.name
                         },
                         transformation = rememberSurfaceTransformation(transformationSpec),
@@ -387,9 +405,9 @@ fun WatchSearchPage(
 @Composable
 private fun WatchSearchFilterSubScreen(
     projects: List<SharedProject>,
-    selectedProjectId: String?,
+    selectedProjectIds: Set<String>,
     selectedDueWindow: SearchDueWindow,
-    onSelectProject: (String?) -> Unit,
+    onToggleProject: (String?) -> Unit,
     onSelectDueWindow: (SearchDueWindow) -> Unit,
     onResetAll: () -> Unit,
     onDone: () -> Unit
@@ -446,72 +464,175 @@ private fun WatchSearchFilterSubScreen(
 
             items(SearchDueWindow.entries, key = { "due_${it.name}" }) { window ->
                 val selected = selectedDueWindow == window
-                FilledTonalButton(
-                    onClick = {
-                        haptics.select()
-                        onSelectDueWindow(window)
-                    },
-                    border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-                    transformation = rememberSurfaceTransformation(transformationSpec),
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
-                        .testTag("watch_search_due_${window.name.lowercase()}"),
-                    label = {
-                        Text(
-                            text = window.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = if (selected) {
-                        { Text("Selected", color = MaterialTheme.colorScheme.primary) }
-                    } else null
+                val itemModifier = Modifier
+                    .transformedHeight(this, transformationSpec)
+                    .fillMaxWidth()
+                    .testTag("watch_search_due_${window.name.lowercase()}")
+                val transform = rememberSurfaceTransformation(transformationSpec)
+                if (selected) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            onSelectDueWindow(window)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        label = {
+                            Text(
+                                text = window.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                } else {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onSelectDueWindow(window)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        label = {
+                            Text(
+                                text = window.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+            }
+
+            item(key = "sf_proj_label") {
+                Text(
+                    text = "WORKSPACE",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
 
-            if (projects.isNotEmpty()) {
-                item(key = "sf_proj_label") {
-                    Text(
-                        text = "PROJECT",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+            item(key = "sf_proj_all") {
+                val selected = selectedProjectIds.isEmpty()
+                val itemModifier = Modifier
+                    .transformedHeight(this, transformationSpec)
+                    .fillMaxWidth()
+                    .testTag("watch_search_project_all")
+                val transform = rememberSurfaceTransformation(transformationSpec)
+                if (selected) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            onToggleProject(null)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        label = { Text("All Workspaces") }
                     )
-                }
-
-                item(key = "sf_proj_all") {
-                    val selected = selectedProjectId == null
+                } else {
                     FilledTonalButton(
                         onClick = {
                             haptics.select()
-                            onSelectProject(null)
+                            onToggleProject(null)
                         },
-                        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier
-                            .transformedHeight(this, transformationSpec)
-                            .fillMaxWidth()
-                            .testTag("watch_search_project_all"),
-                        label = { Text("All Projects") }
+                        transformation = transform,
+                        modifier = itemModifier,
+                        label = { Text("All Workspaces") }
                     )
                 }
+            }
 
-                items(projects, key = { "sf_p_${it.id}" }) { proj ->
-                    val accent = WatchProjectColor.safeValueOf(proj.colorKey)
-                    val icon = WatchProjectIcon.safeValueOf(proj.iconKey)
-                    val selected = selectedProjectId == proj.id
+            item(key = "sf_proj_inbox") {
+                val selected = SharedRecurrenceEngine.INBOX_FILTER_KEY in selectedProjectIds
+                val itemModifier = Modifier
+                    .transformedHeight(this, transformationSpec)
+                    .fillMaxWidth()
+                    .testTag("watch_search_project_inbox")
+                val transform = rememberSurfaceTransformation(transformationSpec)
+                if (selected) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            onToggleProject(SharedRecurrenceEngine.INBOX_FILTER_KEY)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = {
+                            WatchProjectBadge(
+                                color = WatchProjectColor.SKY,
+                                vector = WatchSyncAndEditorIcons.Inbox,
+                                size = 22.dp
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                } else {
                     FilledTonalButton(
                         onClick = {
                             haptics.select()
-                            onSelectProject(proj.id)
+                            onToggleProject(SharedRecurrenceEngine.INBOX_FILTER_KEY)
                         },
-                        border = if (selected) BorderStroke(1.5.dp, accent.accent) else null,
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier
-                            .transformedHeight(this, transformationSpec)
-                            .fillMaxWidth()
-                            .testTag("watch_search_project_${proj.id}"),
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = {
+                            WatchProjectBadge(
+                                color = WatchProjectColor.SKY,
+                                vector = WatchSyncAndEditorIcons.Inbox,
+                                size = 22.dp
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+            }
+
+            items(projects, key = { "sf_p_${it.id}" }) { proj ->
+                val accent = WatchProjectColor.safeValueOf(proj.colorKey)
+                val icon = WatchProjectIcon.safeValueOf(proj.iconKey)
+                val selected = proj.id in selectedProjectIds
+                val itemModifier = Modifier
+                    .transformedHeight(this, transformationSpec)
+                    .fillMaxWidth()
+                    .testTag("watch_search_project_${proj.id}")
+                val transform = rememberSurfaceTransformation(transformationSpec)
+                if (selected) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            onToggleProject(proj.id)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = { WatchProjectBadge(color = accent, icon = icon, size = 22.dp) },
+                        label = {
+                            Text(
+                                text = proj.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                } else {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onToggleProject(proj.id)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
                         icon = { WatchProjectBadge(color = accent, icon = icon, size = 22.dp) },
                         label = {
                             Text(

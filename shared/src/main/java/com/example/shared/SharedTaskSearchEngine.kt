@@ -22,7 +22,7 @@ data class SharedTaskSearchFilter(
     val query: String = "",
     val status: SearchStatusFilter = SearchStatusFilter.ALL,
     val priorities: Set<String> = emptySet(),
-    val projectId: String? = null,
+    val projectIds: Set<String> = emptySet(),
     val dueWindow: SearchDueWindow = SearchDueWindow.ALL
 ) {
     val activeFilterCount: Int
@@ -30,7 +30,7 @@ data class SharedTaskSearchFilter(
             var count = 0
             if (status != SearchStatusFilter.ALL) count++
             if (priorities.isNotEmpty()) count++
-            if (!projectId.isNullOrBlank()) count++
+            if (projectIds.isNotEmpty()) count++
             if (dueWindow != SearchDueWindow.ALL) count++
             return count
         }
@@ -77,6 +77,11 @@ object SharedTaskSearchEngine {
         for (item in items) {
             if (!matchesFilters(item, filter, nowMillis)) continue
             val project = projectsById[item.projectId]
+            val projectDisplayName = project?.name ?: if (item.projectId.isBlank()) {
+                SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+            } else {
+                ""
+            }
 
             if (normalizedQuery.isEmpty()) {
                 matches += SharedSearchResult(
@@ -86,7 +91,7 @@ object SharedTaskSearchEngine {
                     score = baselineScore(item, nowMillis)
                 )
             } else {
-                val queryEval = evaluateQuery(item, project?.name.orEmpty(), normalizedQuery, queryTokens)
+                val queryEval = evaluateQuery(item, projectDisplayName, normalizedQuery, queryTokens)
                 if (queryEval != null) {
                     matches += SharedSearchResult(
                         item = item,
@@ -123,8 +128,12 @@ object SharedTaskSearchEngine {
             return false
         }
 
-        if (!filter.projectId.isNullOrBlank() && item.projectId != filter.projectId) {
-            return false
+        if (filter.projectIds.isNotEmpty()) {
+            val matchesInbox = SharedRecurrenceEngine.INBOX_FILTER_KEY in filter.projectIds && item.projectId.isBlank()
+            val matchesProj = item.projectId.isNotBlank() && item.projectId in filter.projectIds
+            if (!matchesInbox && !matchesProj) {
+                return false
+            }
         }
 
         when (filter.dueWindow) {

@@ -3,6 +3,7 @@ package com.example.wear.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import com.example.shared.NlpParsedTask
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchSyncCoordinator
@@ -78,7 +79,10 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean = false
+        deadlineHasTime: Boolean = false,
+        recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+        recurrenceDaysMask: Long = 0L,
+        recurrenceIntervalDays: Long = 1L
     ) = coordinator.saveWorkItem(
         existingItem = existingItem,
         projectId = projectId,
@@ -92,7 +96,10 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         pomodoroWorkPeriods = pomodoroWorkPeriods,
         pomodoroBreakCount = pomodoroBreakCount,
         deadlineMillis = deadlineMillis,
-        deadlineHasTime = deadlineHasTime
+        deadlineHasTime = deadlineHasTime,
+        recurrenceType = recurrenceType,
+        recurrenceDaysMask = recurrenceDaysMask,
+        recurrenceIntervalDays = recurrenceIntervalDays
     )
 
     fun onSignedOut() = coordinator.onDirectSignOut()

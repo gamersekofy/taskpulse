@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -56,6 +57,7 @@ import androidx.wear.input.RemoteInputIntentHelper
 import com.example.shared.SharedDeadlineUrgency
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchProjectColor
@@ -131,6 +133,19 @@ fun WatchProjectBadge(
     icon: WatchProjectIcon,
     size: Dp = 28.dp
 ) {
+    WatchProjectBadge(
+        color = color,
+        vector = icon.vector,
+        size = size
+    )
+}
+
+@Composable
+fun WatchProjectBadge(
+    color: WatchProjectColor,
+    vector: ImageVector,
+    size: Dp = 28.dp
+) {
     Box(
         modifier = Modifier
             .size(size)
@@ -139,7 +154,7 @@ fun WatchProjectBadge(
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = icon.vector,
+            imageVector = vector,
             contentDescription = null,
             tint = color.badgeInk,
             modifier = Modifier.size(size * 0.58f)
@@ -260,7 +275,13 @@ fun WatchWorkItemCard(
     onToggleFocus: () -> Unit
 ) {
     val accent = item.accentColor(project)
-    val icon = WatchProjectIcon.safeValueOf(project?.iconKey ?: "ROCKET")
+    val badgeVector = project?.let { WatchProjectIcon.safeValueOf(it.iconKey).vector } ?: WatchSyncAndEditorIcons.Inbox
+    val workspaceLabel = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+    val isRecurring = SharedRecurrenceEngine.isRecurring(
+        item.recurrenceType,
+        item.recurrenceDaysMask,
+        item.recurrenceIntervalDays
+    )
     val status = item.statusEnum()
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
     val isPaused = status == WatchWorkStatus.PAUSED
@@ -297,7 +318,7 @@ fun WatchWorkItemCard(
                         modifier = Modifier.size(24.dp)
                     )
                 } else {
-                    WatchProjectBadge(color = accent, icon = icon, size = 24.dp)
+                    WatchProjectBadge(color = accent, vector = badgeVector, size = 24.dp)
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
@@ -310,14 +331,26 @@ fun WatchWorkItemCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (project != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            text = project.name,
+                            text = workspaceLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = accent.accent,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (isRecurring) {
+                            Icon(
+                                imageVector = WatchSyncAndEditorIcons.Repeat,
+                                contentDescription = "Recurring",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
                     }
                 }
 

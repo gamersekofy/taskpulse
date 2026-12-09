@@ -38,17 +38,21 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +64,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuite
@@ -85,7 +90,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.shared.SharedRecurrenceEngine
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.Lifecycle
@@ -285,7 +292,7 @@ private fun AuthenticatedTaskPulse(
 
     LaunchedEffect(launchAction, dashboardState) {
         if (launchAction == null) return@LaunchedEffect
-        val readyData = (dashboardState as? UiState.Success<DashboardData>)?.data ?: return@LaunchedEffect
+        if (dashboardState !is UiState.Success<DashboardData>) return@LaunchedEffect
         when (launchAction) {
             MainActivity.ACTION_QUICK_CAPTURE -> {
                 currentDestination = PulseDestination.FOCUS
@@ -293,15 +300,10 @@ private fun AuthenticatedTaskPulse(
                 onConsumeLaunchAction()
             }
             MainActivity.ACTION_NEW_WORK_ITEM -> {
-                if (readyData.projects.isEmpty()) {
-                    editingProject = null
-                    showProjectEditor = true
-                } else {
-                    editingWorkItem = null
-                    pendingWorkItemDraft = null
-                    defaultProjectIdForNewItem = readyData.projects.firstOrNull()?.id
-                    showWorkItemEditor = true
-                }
+                editingWorkItem = null
+                pendingWorkItemDraft = null
+                defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                showWorkItemEditor = true
                 onConsumeLaunchAction()
             }
         }
@@ -512,37 +514,140 @@ private fun AuthenticatedTaskPulse(
                 }
             },
             topBar = {
-                CenterAlignedTopAppBar(
+                var showTopOverflowMenu by remember { mutableStateOf(false) }
+                TopAppBar(
                     windowInsets = topBarWindowInsets,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background
                     ),
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = stringResource(currentDestination.labelRes),
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    actions = {
+                        when (currentDestination) {
+                            PulseDestination.FOCUS, PulseDestination.SCHEDULE -> {
+                                IconButton(
+                                    onClick = {
+                                        haptics.select()
+                                        currentDestination = PulseDestination.SEARCH
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("top_bar_search_button")
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Bolt,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Search tasks"
                                     )
                                 }
                             }
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge
-                            )
+                            PulseDestination.PROJECTS -> {
+                                IconButton(
+                                    onClick = {
+                                        haptics.select()
+                                        editingProject = null
+                                        showProjectEditor = true
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("top_bar_new_project_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "New Project"
+                                    )
+                                }
+                            }
+                            PulseDestination.SEARCH -> {
+                                IconButton(
+                                    onClick = {
+                                        haptics.select()
+                                        editingWorkItem = null
+                                        pendingWorkItemDraft = null
+                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        showWorkItemEditor = true
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("top_bar_new_work_item_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "New Work Item"
+                                    )
+                                }
+                            }
                         }
-                    },
-                    actions = {
+
+                        Box {
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    showTopOverflowMenu = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("top_bar_overflow_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "More actions"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showTopOverflowMenu,
+                                onDismissRequest = { showTopOverflowMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Quick Capture") },
+                                    leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        haptics.select()
+                                        currentDestination = PulseDestination.FOCUS
+                                        autoFocusQuickCapture = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("New Work Item") },
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        haptics.select()
+                                        editingWorkItem = null
+                                        pendingWorkItemDraft = null
+                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        showWorkItemEditor = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("New Project") },
+                                    leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        haptics.select()
+                                        editingProject = null
+                                        showProjectEditor = true
+                                    }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        haptics.select()
+                                        showSettings = true
+                                    }
+                                )
+                            }
+                        }
+
                         val initials = (user.displayName?.firstOrNull()
                             ?: user.email?.firstOrNull()
                             ?: 'T').uppercaseChar().toString()
@@ -571,30 +676,24 @@ private fun AuthenticatedTaskPulse(
             },
             floatingActionButton = {
                 if (successData != null) {
-                    val hasProjects = successData.projects.isNotEmpty()
                     val fabInteraction = remember { MutableInteractionSource() }
                     ExtendedFloatingActionButton(
                         onClick = {
                             haptics.select()
-                            if (!hasProjects) {
-                                editingProject = null
-                                showProjectEditor = true
-                            } else {
-                                editingWorkItem = null
-                                pendingWorkItemDraft = null
-                                defaultProjectIdForNewItem = successData.projects.firstOrNull()?.id
-                                showWorkItemEditor = true
-                            }
+                            editingWorkItem = null
+                            pendingWorkItemDraft = null
+                            defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                            showWorkItemEditor = true
                         },
                         expanded = isFabExpanded,
                         interactionSource = fabInteraction,
                         shape = RoundedCornerShape(24.dp),
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
-                        icon = { Icon(Icons.Rounded.Add, contentDescription = if (hasProjects) "Add Work Item" else "New Project") },
+                        icon = { Icon(Icons.Rounded.Add, contentDescription = "Add Work Item") },
                         text = {
                             Text(
-                                text = if (hasProjects) "Work Item" else "New Project",
+                                text = "Work Item",
                                 style = MaterialTheme.typography.labelLarge
                             )
                         },
@@ -665,7 +764,7 @@ private fun AuthenticatedTaskPulse(
                                 onCreateWorkItem = {
                                     editingWorkItem = null
                                     pendingWorkItemDraft = null
-                                    defaultProjectIdForNewItem = data.projects.firstOrNull()?.id
+                                    defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                     showWorkItemEditor = true
                                 },
                                 onCreateProject = {
@@ -676,13 +775,13 @@ private fun AuthenticatedTaskPulse(
                                     viewModel.quickCreateFromNlp(
                                         parsed = parsed,
                                         projects = data.projects,
-                                        fallbackProjectId = data.projects.firstOrNull()?.id
+                                        fallbackProjectId = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                     )
                                 },
                                 onRefineParsedDraft = { draft ->
                                     editingWorkItem = null
                                     pendingWorkItemDraft = draft
-                                    defaultProjectIdForNewItem = draft.projectId ?: data.projects.firstOrNull()?.id
+                                    defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
                                     showWorkItemEditor = true
                                 },
                                 autoFocusQuickCapture = autoFocusQuickCapture,
@@ -741,7 +840,7 @@ private fun AuthenticatedTaskPulse(
                                 onAddWorkItem = {
                                     editingWorkItem = null
                                     pendingWorkItemDraft = null
-                                    defaultProjectIdForNewItem = data.projects.firstOrNull()?.id
+                                    defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                     showWorkItemEditor = true
                                 },
                                 onCreateProject = {
@@ -766,7 +865,7 @@ private fun AuthenticatedTaskPulse(
                                 onCreateWorkItem = {
                                     editingWorkItem = null
                                     pendingWorkItemDraft = null
-                                    defaultProjectIdForNewItem = data.projects.firstOrNull()?.id
+                                    defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                     showWorkItemEditor = true
                                 },
                                 onFabExpandedChange = { isFabExpanded = it }
@@ -811,7 +910,7 @@ private fun AuthenticatedTaskPulse(
                 showWorkItemEditor = false
                 pendingWorkItemDraft = null
             },
-            onSave = { projId, title, notes, priority, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadline, deadlineHasTime ->
+            onSave = { projId, title, notes, priority, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadline, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays ->
                 viewModel.saveWorkItem(
                     existingItem = editingWorkItem,
                     projectId = projId,
@@ -825,7 +924,10 @@ private fun AuthenticatedTaskPulse(
                     pomodoroWorkPeriods = workPeriods,
                     pomodoroBreakCount = breakCount,
                     deadlineMillis = deadline,
-                    deadlineHasTime = deadlineHasTime
+                    deadlineHasTime = deadlineHasTime,
+                    recurrenceType = recurrenceType,
+                    recurrenceDaysMask = recurrenceDaysMask,
+                    recurrenceIntervalDays = recurrenceIntervalDays
                 ) { ok ->
                     if (ok) {
                         showWorkItemEditor = false

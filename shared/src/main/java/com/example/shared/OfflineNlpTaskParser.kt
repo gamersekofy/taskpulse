@@ -25,6 +25,9 @@ data class NlpParsedTask(
     val pomodoroBreakCount: Long = 1L,
     val pomodoroBreakMinutes: Long = 5L,
     val durationExplicit: Boolean = false,
+    val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+    val recurrenceDaysMask: Long = 0L,
+    val recurrenceIntervalDays: Long = 1L,
     val source: NlpParseSource = NlpParseSource.OFFLINE
 )
 
@@ -88,6 +91,16 @@ object OfflineNlpTaskParser {
         """\b(?:at\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?|\d{1,2}:\d{2}|noon|midnight)|(\d{1,2}(?::\d{2})?\s*(?:am|pm))|(\d{1,2}:\d{2})|(this\s+(?:morning|afternoon|evening)))\b""",
         RegexOption.IGNORE_CASE
     )
+    private val RECURRENCE_INTERVAL_DAYS_REGEX = Regex("""\bevery\s+(\d{1,3})\s+days?\b""", RegexOption.IGNORE_CASE)
+    private val RECURRENCE_INTERVAL_WEEKS_REGEX = Regex("""\bevery\s+(\d{1,2})\s+weeks?\b""", RegexOption.IGNORE_CASE)
+    private val RECURRENCE_WEEKLY_LITERAL_REGEX = Regex("""\b(?:every\s+week|weekly)\b""", RegexOption.IGNORE_CASE)
+    private val RECURRENCE_WEEKDAYS_REGEX = Regex("""\b(?:every\s+weekday|on\s+weekdays|weekdays)\b""", RegexOption.IGNORE_CASE)
+    private val RECURRENCE_WEEKENDS_REGEX = Regex("""\b(?:every\s+weekend|on\s+weekends|weekends)\b""", RegexOption.IGNORE_CASE)
+    private val RECURRENCE_DAILY_REGEX = Regex("""\b(?:every\s+day|each\s+day|daily)\b""", RegexOption.IGNORE_CASE)
+    private val RECURRENCE_EVERY_DAYS_LIST_REGEX = Regex(
+        """\bevery\s+((?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat)(?:\s*(?:,|&|and|/)\s*(?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat))*)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun parse(
         input: String,
@@ -101,17 +114,21 @@ object OfflineNlpTaskParser {
 
         var working = raw
 
-        // 1. Extract #project tag
+        // 1. Extract #project tag (#inbox resolves explicitly to Inbox without creating a project)
         var matchedProjectId: String? = null
         var suggestedProjectName: String? = null
         val tagMatch = HASHTAG_REGEX.find(working)
         if (tagMatch != null) {
             val tagName = tagMatch.groupValues[1].trim()
-            val matched = matchProject(tagName, projects)
-            if (matched != null) {
-                matchedProjectId = matched.id
+            if (tagName.equals("inbox", ignoreCase = true)) {
+                matchedProjectId = SharedRecurrenceEngine.INBOX_PROJECT_ID
             } else {
-                suggestedProjectName = tagName
+                val matched = matchProject(tagName, projects)
+                if (matched != null) {
+                    matchedProjectId = matched.id
+                } else {
+                    suggestedProjectName = tagName
+                }
             }
             working = working.removeRange(tagMatch.range)
         }
@@ -202,7 +219,69 @@ object OfflineNlpTaskParser {
             }
         }
 
-        // 5. Extract scheduled time/day ("When I Want to Work")
+        // 5. Extract recurrence ("daily", "every 3 days", "weekdays", "every Mon & Thu", etc.)
+        var recurrenceType = SharedRecurrenceEngine.RECURRENCE_NONE
+        var recurrenceDaysMask = 0L
+        var recurrenceIntervalDays = 1L
+
+        val everyDaysListMatch = RECURRENCE_EVERY_DAYS_LIST_REGEX.find(working)
+        val everyIntervalDaysMatch = RECURRENCE_INTERVAL_DAYS_REGEX.find(working)
+        val everyIntervalWeeksMatch = RECURRENCE_INTERVAL_WEEKS_REGEX.find(working)
+        val weekdaysMatch = RECURRENCE_WEEKDAYS_REGEX.find(working)
+        val weekendsMatch = RECURRENCE_WEEKENDS_REGEX.find(working)
+        val weeklyLiteralMatch = RECURRENCE_WEEKLY_LITERAL_REGEX.find(working)
+        val dailyMatch = RECURRENCE_DAILY_REGEX.find(working)
+
+        when {
+            everyDaysListMatch != null -> {
+                val daysListText = everyDaysListMatch.groupValues[1].lowercase(Locale.US)
+                var mask = 0L
+                for ((tok, calDay) in WEEKDAYS) {
+                    if (Regex("""\b$tok\b""").containsMatchIn(daysListText)) {
+                        mask = mask or SharedRecurrenceEngine.calendarDayToBit(calDay)
+                    }
+                }
+                if (mask != 0L) {
+                    recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS
+                    recurrenceDaysMask = mask
+                    working = working.removeRange(everyDaysListMatch.range)
+                }
+            }
+            everyIntervalDaysMatch != null -> {
+                val count = everyIntervalDaysMatch.groupValues[1].toLongOrNull()?.coerceIn(1L, 365L) ?: 1L
+                recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                recurrenceIntervalDays = count
+                working = working.removeRange(everyIntervalDaysMatch.range)
+            }
+            everyIntervalWeeksMatch != null -> {
+                val weeks = everyIntervalWeeksMatch.groupValues[1].toLongOrNull()?.coerceIn(1L, 52L) ?: 1L
+                recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                recurrenceIntervalDays = (weeks * 7L).coerceIn(1L, 365L)
+                working = working.removeRange(everyIntervalWeeksMatch.range)
+            }
+            weekdaysMatch != null -> {
+                recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS
+                recurrenceDaysMask = SharedRecurrenceEngine.WEEKDAYS_MASK
+                working = working.removeRange(weekdaysMatch.range)
+            }
+            weekendsMatch != null -> {
+                recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS
+                recurrenceDaysMask = SharedRecurrenceEngine.WEEKENDS_MASK
+                working = working.removeRange(weekendsMatch.range)
+            }
+            weeklyLiteralMatch != null -> {
+                recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                recurrenceIntervalDays = 7L
+                working = working.removeRange(weeklyLiteralMatch.range)
+            }
+            dailyMatch != null -> {
+                recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                recurrenceIntervalDays = 1L
+                working = working.removeRange(dailyMatch.range)
+            }
+        }
+
+        // 6. Extract scheduled time/day ("When I Want to Work")
         var scheduledStartMillis = 0L
         var scheduleHasTime = true
 
@@ -240,12 +319,40 @@ object OfflineNlpTaskParser {
                 if (timeOnlyMatch != null) {
                     val parsed = parseDateTimeExpression(timeOnlyMatch.value, nowMillis, defaultDayOnlyToEndOfDay = true)
                     if (parsed != null) {
-                        scheduledStartMillis = parsed.millis
+                        scheduledStartMillis = if (recurrenceType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS) {
+                            val baseDay = SharedRecurrenceEngine.initialOccurrenceMillis(
+                                recurrenceType = recurrenceType,
+                                recurrenceDaysMask = recurrenceDaysMask,
+                                recurrenceIntervalDays = recurrenceIntervalDays,
+                                nowMillis = nowMillis
+                            )
+                            val timeSrc = Calendar.getInstance().apply { timeInMillis = parsed.millis }
+                            Calendar.getInstance().apply {
+                                timeInMillis = baseDay
+                                set(Calendar.HOUR_OF_DAY, timeSrc.get(Calendar.HOUR_OF_DAY))
+                                set(Calendar.MINUTE, timeSrc.get(Calendar.MINUTE))
+                                set(Calendar.SECOND, 0)
+                                set(Calendar.MILLISECOND, 0)
+                            }.timeInMillis
+                        } else {
+                            parsed.millis
+                        }
                         scheduleHasTime = true
                         working = working.removeRange(timeOnlyMatch.range)
                     }
                 }
             }
+        }
+
+        // If a recurring phrase was given without an explicit start date, anchor it to the first upcoming occurrence.
+        if (scheduledStartMillis <= 0L && SharedRecurrenceEngine.isRecurring(recurrenceType, recurrenceDaysMask, recurrenceIntervalDays)) {
+            scheduledStartMillis = SharedRecurrenceEngine.initialOccurrenceMillis(
+                recurrenceType = recurrenceType,
+                recurrenceDaysMask = recurrenceDaysMask,
+                recurrenceIntervalDays = recurrenceIntervalDays,
+                nowMillis = nowMillis
+            )
+            scheduleHasTime = false
         }
 
         // Clean up punctuation, double spaces, and dangling connectors
@@ -267,6 +374,9 @@ object OfflineNlpTaskParser {
             pomodoroBreakCount = breakCount,
             pomodoroBreakMinutes = breakMinutes,
             durationExplicit = durationExplicit,
+            recurrenceType = recurrenceType,
+            recurrenceDaysMask = recurrenceDaysMask,
+            recurrenceIntervalDays = recurrenceIntervalDays,
             source = NlpParseSource.OFFLINE
         )
     }

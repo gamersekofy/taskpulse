@@ -115,17 +115,45 @@ class SharedTaskSearchEngineTest {
         )
         assertEquals(listOf("w1", "w2"), dueToday.map { it.item.id }.sorted())
 
+        val inboxItem = SharedWorkItem(
+            id = "w_inbox",
+            projectId = "",
+            title = "Pay internet bill",
+            priority = "HIGH",
+            status = "TODO"
+        )
         val combined = SharedTaskSearchEngine.search(
-            items = items,
+            items = items + inboxItem,
             projects = projects,
             filter = SharedTaskSearchFilter(
                 priorities = setOf("MEDIUM"),
-                projectId = "p2",
+                projectIds = setOf("p2"),
                 dueWindow = SearchDueWindow.UNSCHEDULED
             ),
             nowMillis = now
         )
         assertEquals(listOf("w2"), combined.map { it.item.id })
+
+        val inboxOnly = SharedTaskSearchEngine.search(
+            items = items + inboxItem,
+            projects = projects,
+            filter = SharedTaskSearchFilter(
+                projectIds = setOf(SharedRecurrenceEngine.INBOX_FILTER_KEY)
+            ),
+            nowMillis = now
+        )
+        assertEquals(listOf("w_inbox"), inboxOnly.map { it.item.id })
+
+        val multiWorkspace = SharedTaskSearchEngine.search(
+            items = items + inboxItem,
+            projects = projects,
+            filter = SharedTaskSearchFilter(
+                projectIds = setOf(SharedRecurrenceEngine.INBOX_FILTER_KEY, "p2")
+            ),
+            nowMillis = now
+        )
+        assertEquals(setOf("w2", "w_inbox"), multiWorkspace.map { it.item.id }.toSet())
+
         assertTrue(SharedTaskSearchFilter(query = "abc", status = SearchStatusFilter.ACTIVE).activeFilterCount == 1)
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.shared.SharedPomodoroSnapshot
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.example.wear.ui.icons.WatchCategoryIcons
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
@@ -139,6 +140,9 @@ data class FirestoreWorkItemDoc(
     val pomodoroPhase: String = "WORK",
     val currentPeriodIndex: Long = 1L,
     val phaseElapsedSeconds: Long = 0L,
+    val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+    val recurrenceDaysMask: Long = 0L,
+    val recurrenceIntervalDays: Long = 1L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -165,6 +169,9 @@ data class FirestoreWorkItemDoc(
         pomodoroPhase = pomodoroPhase,
         currentPeriodIndex = currentPeriodIndex,
         phaseElapsedSeconds = phaseElapsedSeconds,
+        recurrenceType = recurrenceType,
+        recurrenceDaysMask = recurrenceDaysMask,
+        recurrenceIntervalDays = recurrenceIntervalDays,
         createdAtMillis = createdAt?.toDate()?.time ?: 0L,
         updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
     )
@@ -200,15 +207,22 @@ data class WatchDashboardData(
     val isReady: Boolean
         get() = isDirectCloudSignedIn || userId.isNotBlank() || projects.isNotEmpty() || workItems.isNotEmpty()
 
+    val inboxItems: List<SharedWorkItem>
+        get() = workItems.filter { it.projectId.isBlank() }
+
     fun projectFor(projectId: String): SharedProject? =
-        projects.firstOrNull { it.id == projectId }
+        if (projectId.isBlank()) null else projects.firstOrNull { it.id == projectId }
 
     fun projectNameFor(projectId: String): String =
-        projectFor(projectId)?.name ?: "Project"
+        if (projectId.isBlank()) {
+            SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+        } else {
+            projectFor(projectId)?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+        }
 }
 
 fun SharedWorkItem.accentColor(project: SharedProject?): WatchProjectColor =
-    WatchProjectColor.safeValueOf(project?.colorKey ?: "CORAL")
+    WatchProjectColor.safeValueOf(project?.colorKey ?: "SKY")
 
 fun SharedWorkItem.statusEnum(): WatchWorkStatus = WatchWorkStatus.safeValueOf(status)
 fun SharedWorkItem.priorityEnum(): WatchWorkPriority = WatchWorkPriority.safeValueOf(priority)

@@ -55,6 +55,7 @@ import com.example.shared.SharedPomodoroEngine
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedPomodoroSnapshot
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
@@ -276,12 +277,28 @@ data class WorkItem(
     val pomodoroPhase: String = PomodoroPhase.WORK.name,
     val currentPeriodIndex: Long = 1L,
     val phaseElapsedSeconds: Long = 0L,
+    val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+    val recurrenceDaysMask: Long = 0L,
+    val recurrenceIntervalDays: Long = 1L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val priorityEnum: WorkPriority get() = WorkPriority.safeValueOf(priority)
     val statusEnum: WorkStatus get() = WorkStatus.safeValueOf(status)
     val phaseEnum: PomodoroPhase get() = PomodoroPhase.safeValueOf(pomodoroPhase)
+
+    val isRecurring: Boolean
+        get() = SharedRecurrenceEngine.isRecurring(
+            recurrenceType = recurrenceType,
+            recurrenceDaysMask = recurrenceDaysMask,
+            recurrenceIntervalDays = recurrenceIntervalDays
+        )
+
+    fun recurrenceSummary(): String = SharedRecurrenceEngine.formatSummaryLabel(
+        recurrenceType = recurrenceType,
+        recurrenceDaysMask = recurrenceDaysMask,
+        recurrenceIntervalDays = recurrenceIntervalDays
+    )
 
     // All Pomodoro math lives in :shared (`SharedPomodoroEngine`) so the phone, the watch,
     // the Live Updates notification, and the Glance widgets cannot silently diverge.
@@ -305,11 +322,18 @@ data class WorkItem(
             pomodoroWorkMinutes = pomodoroWorkMinutes,
             pomodoroBreakMinutes = pomodoroBreakMinutes,
             pomodoroWorkPeriods = pomodoroWorkPeriods,
-            pomodoroBreakCount = pomodoroBreakCount
+            pomodoroBreakCount = pomodoroBreakCount,
+            recurrenceType = recurrenceType,
+            recurrenceDaysMask = recurrenceDaysMask,
+            recurrenceIntervalDays = recurrenceIntervalDays
         )
 
     /** Projection carrying the live-session cursor fields needed to compute a snapshot. */
     private fun sharedLiveProjection(): SharedWorkItem = sharedProjection.copy(
+        scheduledStartMillis = scheduledStartMillis,
+        scheduleHasTime = scheduleHasTime,
+        deadlineMillis = deadlineMillis,
+        deadlineHasTime = deadlineHasTime,
         pomodoroPhase = pomodoroPhase,
         currentPeriodIndex = currentPeriodIndex,
         phaseElapsedSeconds = phaseElapsedSeconds,
@@ -421,6 +445,9 @@ fun WorkItem.toShared(): SharedWorkItem = SharedWorkItem(
     pomodoroPhase = pomodoroPhase,
     currentPeriodIndex = currentPeriodIndex,
     phaseElapsedSeconds = phaseElapsedSeconds,
+    recurrenceType = recurrenceType,
+    recurrenceDaysMask = recurrenceDaysMask,
+    recurrenceIntervalDays = recurrenceIntervalDays,
     createdAtMillis = createdAt?.toDate()?.time ?: 0L,
     updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
 )

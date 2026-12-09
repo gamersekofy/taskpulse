@@ -63,10 +63,12 @@ import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.SyncConnectionMode
 import com.example.wear.data.WatchDashboardData
+import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchProjectStats
 import com.example.wear.data.WatchWorkPriority
@@ -155,10 +157,7 @@ fun WatchFocusPage(
                     haptics.select()
                     onOpenAccount()
                 },
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
+                colors = ButtonDefaults.buttonColors(),
                 modifier = Modifier
                     .testTag("watch_settings_button")
                     .scrollable(
@@ -168,30 +167,41 @@ fun WatchFocusPage(
                         overscrollEffect = rememberOverscrollEffect()
                     )
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(" Settings")
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = if (activeItem != null) {
-                // Keep top=0 so the active ring centers in the bezel, while preserving bottom
-                // padding so scrolled items clear the pager indicator and bottom curve.
-                WatchListDefaults.edgeAwareContentPadding(
-                    PaddingValues(
+                // Keep top=0 so the active ring centers in the bezel, while using tight bottom
+                // spacing right above the EdgeButton.
+                WatchListDefaults.edgeAwareContentPaddingForEdgeButton(
+                    base = PaddingValues(
                         start = 10.dp,
                         end = 10.dp,
                         top = 0.dp,
                         bottom = contentPadding.calculateBottomPadding()
-                    )
+                    ),
+                    extraTop = 0.dp
                 )
             } else {
-                WatchListDefaults.edgeAwareContentPadding(contentPadding)
+                WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding)
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -419,21 +429,19 @@ private fun ActivePomodoroHeroRing(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (project != null) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(accent.badgeBg)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = project.name,
-                        style = WatchHeroSerifStyle.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
-                        color = accent.badgeInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(accent.badgeBg)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                    style = WatchHeroSerifStyle.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
+                    color = accent.badgeInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             ActivePomodoroReadout(
@@ -704,7 +712,7 @@ private fun IdleHeroFocusCard(
 
             Text(
                 text = buildString {
-                    if (project != null) append("${project.name} • ")
+                    append("${project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME} • ")
                     append("${item.effectiveWorkPeriods}×${item.effectiveWorkMinutes}m")
                     if (item.effectiveBreakCount > 0L) append(" + ${item.effectiveBreakCount}×${item.effectiveBreakMinutes}m rest")
                 },
@@ -800,6 +808,73 @@ fun WatchProjectsPage(
                         )
                     }
                 )
+            }
+
+            item(key = "projects_inbox_card") {
+                val inboxItems = data.inboxItems
+                val inboxDone = remember(inboxItems) {
+                    inboxItems.count { it.statusEnum() == WatchWorkStatus.DONE }
+                }
+                val inboxMinutes = remember(inboxItems) {
+                    inboxItems.sumOf { it.totalPomodoroMinutes }
+                }
+                val inboxFraction = if (inboxItems.isEmpty()) 0f else inboxDone.toFloat() / inboxItems.size.toFloat()
+                val inboxPct = (inboxFraction * 100f).toInt()
+                val inboxAccent = WatchProjectColor.SKY
+                Card(
+                    onClick = {
+                        haptics.select()
+                        onOpenProject(SharedRecurrenceEngine.INBOX_ROUTE_ID)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_project_card_inbox")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            WatchProjectBadge(
+                                color = inboxAccent,
+                                vector = WatchSyncAndEditorIcons.Inbox,
+                                size = 28.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$inboxDone/${inboxItems.size} items • ${SharedTimeFormatting.formatMinutesCompact(inboxMinutes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "$inboxPct%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = inboxAccent.accent
+                            )
+                        }
+                        WatchLinearProgressBar(
+                            fraction = inboxFraction,
+                            fillColor = inboxAccent.accent,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
+                    }
+                }
             }
 
             if (data.projectsWithStats.isEmpty()) {

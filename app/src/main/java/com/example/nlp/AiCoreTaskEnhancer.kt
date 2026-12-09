@@ -7,6 +7,7 @@ import com.example.data.toShared
 import com.example.shared.NlpParseSource
 import com.example.shared.NlpParsedTask
 import com.example.shared.OfflineNlpTaskParser
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
@@ -183,11 +184,15 @@ object AiCoreTaskEnhancer {
         if (matchedProjectId == null && suggestedProjectName == null) {
             val aiProject = obj.optString("project", "").trim().removePrefix("#").trim()
             if (aiProject.isNotBlank() && !aiProject.equals("null", ignoreCase = true)) {
-                val match = OfflineNlpTaskParser.matchProject(aiProject, projects.map { it.toShared() })
-                if (match != null) {
-                    matchedProjectId = match.id
+                if (aiProject.equals(SharedRecurrenceEngine.INBOX_DISPLAY_NAME, ignoreCase = true)) {
+                    matchedProjectId = SharedRecurrenceEngine.INBOX_PROJECT_ID
                 } else {
-                    suggestedProjectName = aiProject
+                    val match = OfflineNlpTaskParser.matchProject(aiProject, projects.map { it.toShared() })
+                    if (match != null) {
+                        matchedProjectId = match.id
+                    } else {
+                        suggestedProjectName = aiProject
+                    }
                 }
                 changed = true
             }
@@ -252,6 +257,47 @@ object AiCoreTaskEnhancer {
             }
         }
 
+        var recurrenceType = offline.recurrenceType
+        var recurrenceDaysMask = offline.recurrenceDaysMask
+        var recurrenceIntervalDays = offline.recurrenceIntervalDays
+        if (!SharedRecurrenceEngine.isRecurring(recurrenceType, recurrenceDaysMask, recurrenceIntervalDays)) {
+            val aiRecType = obj.optString("recurrenceType", "NONE").uppercase(Locale.US)
+            when (aiRecType) {
+                SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS -> {
+                    val daysArr = obj.optJSONArray("recurrenceDays")
+                    var mask = 0L
+                    if (daysArr != null) {
+                        for (i in 0 until daysArr.length()) {
+                            val token = daysArr.optString(i, "").trim().uppercase(Locale.US)
+                            mask = mask or when {
+                                token.startsWith("MON") -> SharedRecurrenceEngine.BIT_MON
+                                token.startsWith("TUE") -> SharedRecurrenceEngine.BIT_TUE
+                                token.startsWith("WED") -> SharedRecurrenceEngine.BIT_WED
+                                token.startsWith("THU") -> SharedRecurrenceEngine.BIT_THU
+                                token.startsWith("FRI") -> SharedRecurrenceEngine.BIT_FRI
+                                token.startsWith("SAT") -> SharedRecurrenceEngine.BIT_SAT
+                                token.startsWith("SUN") -> SharedRecurrenceEngine.BIT_SUN
+                                else -> 0L
+                            }
+                        }
+                    }
+                    if (mask != 0L) {
+                        recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS
+                        recurrenceDaysMask = mask
+                        changed = true
+                    }
+                }
+                SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS -> {
+                    val interval = obj.optInt("recurrenceIntervalDays", 0).toLong()
+                    if (interval in 1L..365L) {
+                        recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                        recurrenceIntervalDays = interval
+                        changed = true
+                    }
+                }
+            }
+        }
+
         if (!changed) return offline
 
         return offline.copy(
@@ -268,6 +314,9 @@ object AiCoreTaskEnhancer {
             pomodoroWorkMinutes = workMinutes,
             pomodoroBreakCount = breakCount,
             durationExplicit = durationExplicit,
+            recurrenceType = recurrenceType,
+            recurrenceDaysMask = recurrenceDaysMask,
+            recurrenceIntervalDays = recurrenceIntervalDays,
             source = NlpParseSource.AICORE
         )
     }
@@ -333,7 +382,8 @@ object AiCoreTaskEnhancer {
                     append("Extract task fields as strict JSON with keys: ")
                     append("title (string), project (string|null), priority (LOW|MEDIUM|HIGH), ")
                     append("scheduleDate (yyyy-MM-dd|null), scheduleTime (HH:mm|null), ")
-                    append("deadlineDate (yyyy-MM-dd|null), deadlineTime (HH:mm|null), durationMinutes (int|null).\n")
+                    append("deadlineDate (yyyy-MM-dd|null), deadlineTime (HH:mm|null), durationMinutes (int|null), ")
+                    append("recurrenceType (NONE|WEEKLY_DAYS|INTERVAL_DAYS), recurrenceDays (string[] of MON..SUN), recurrenceIntervalDays (int|null).\n")
                     append("Now: ").append(nowStr).append('\n')
                     if (projectNames.isNotBlank()) {
                         append("Existing projects: ").append(projectNames).append('\n')

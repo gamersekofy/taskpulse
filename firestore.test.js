@@ -279,3 +279,65 @@ test("Supports CLASS project icon and day-only scheduleHasTime flag on WorkItem"
     })
   );
 });
+
+test("Supports Inbox work items (projectId == '') and recurring completion rollover", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const projRef = aliceDb.collection("users").doc(ALICE_UID).collection("projects").doc("proj_1");
+  const inboxRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_inbox");
+
+  await assertSucceeds(
+    inboxRef.set({
+      ...sampleWorkItem(ALICE_UID, ""),
+      deadlineHasTime: false,
+      recurrenceType: "WEEKLY_DAYS",
+      recurrenceDaysMask: 5,
+      recurrenceIntervalDays: 1,
+    })
+  );
+
+  // Move Inbox task into a project and back into Inbox
+  await assertSucceeds(projRef.set(sampleProject()));
+  await assertSucceeds(
+    inboxRef.update({
+      projectId: "proj_1",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertSucceeds(
+    inboxRef.update({
+      projectId: "",
+      updatedAt: new Date(Date.now() - 80),
+    })
+  );
+
+  // Recurring completion rollover updates schedule/deadline and resets cursor to TODO
+  await assertSucceeds(
+    inboxRef.update({
+      status: "TODO",
+      progressPercent: 0,
+      elapsedSeconds: 1500,
+      sessionStartedAtMillis: 0,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 1,
+      phaseElapsedSeconds: 0,
+      scheduledStartMillis: Date.now() + 172800000,
+      deadlineMillis: Date.now() + 259200000,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+
+  // Reject invalid recurrence values
+  await assertFails(
+    inboxRef.update({
+      recurrenceType: "HOURLY",
+      updatedAt: new Date(Date.now() - 20),
+    })
+  );
+  await assertFails(
+    inboxRef.update({
+      recurrenceIntervalDays: 999,
+      updatedAt: new Date(Date.now() - 10),
+    })
+  );
+});
+

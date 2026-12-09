@@ -75,6 +75,9 @@ class WearSyncCodecRoundTripTest {
         pomodoroPhase = "BREAK",
         currentPeriodIndex = 2L,
         phaseElapsedSeconds = 888L,
+        recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS,
+        recurrenceDaysMask = 21L,
+        recurrenceIntervalDays = 3L,
         createdAtMillis = 8_888_888L,
         updatedAtMillis = 9_999_999L
     )
@@ -103,6 +106,9 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.pomodoroPhase", expected.pomodoroPhase, actual.pomodoroPhase)
         assertEquals("$label.currentPeriodIndex", expected.currentPeriodIndex, actual.currentPeriodIndex)
         assertEquals("$label.phaseElapsedSeconds", expected.phaseElapsedSeconds, actual.phaseElapsedSeconds)
+        assertEquals("$label.recurrenceType", expected.recurrenceType, actual.recurrenceType)
+        assertEquals("$label.recurrenceDaysMask", expected.recurrenceDaysMask, actual.recurrenceDaysMask)
+        assertEquals("$label.recurrenceIntervalDays", expected.recurrenceIntervalDays, actual.recurrenceIntervalDays)
         assertEquals("$label.createdAtMillis", expected.createdAtMillis, actual.createdAtMillis)
         assertEquals("$label.updatedAtMillis", expected.updatedAtMillis, actual.updatedAtMillis)
     }
@@ -132,7 +138,10 @@ class WearSyncCodecRoundTripTest {
             pomodoroWorkMinutes = 45L,
             pomodoroBreakMinutes = 11L,
             pomodoroWorkPeriods = 5L,
-            pomodoroBreakCount = 2L
+            pomodoroBreakCount = 2L,
+            recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS,
+            recurrenceDaysMask = 12L,
+            recurrenceIntervalDays = 4L
         )
 
     /** Assertions for every [WearCommand] field. */
@@ -160,6 +169,9 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.pomodoroBreakMinutes", expected.pomodoroBreakMinutes, actual.pomodoroBreakMinutes)
         assertEquals("$label.pomodoroWorkPeriods", expected.pomodoroWorkPeriods, actual.pomodoroWorkPeriods)
         assertEquals("$label.pomodoroBreakCount", expected.pomodoroBreakCount, actual.pomodoroBreakCount)
+        assertEquals("$label.recurrenceType", expected.recurrenceType, actual.recurrenceType)
+        assertEquals("$label.recurrenceDaysMask", expected.recurrenceDaysMask, actual.recurrenceDaysMask)
+        assertEquals("$label.recurrenceIntervalDays", expected.recurrenceIntervalDays, actual.recurrenceIntervalDays)
     }
 
     // ---- Coverage guards -----------------------------------------------------
@@ -172,7 +184,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "SharedWorkItem gained a field: extend sentinelWorkItem() AND assertWorkItemEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            24,
+            27,
             SharedWorkItem::class.java.declaredFields.count { it.name != "Companion" }
         )
         assertEquals(
@@ -184,7 +196,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "WearCommand gained a field: extend sentinelCommand() AND assertCommandEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            23,
+            26,
             WearCommand::class.java.declaredFields.count { it.name != "Companion" }
         )
     }
@@ -330,6 +342,9 @@ class WearSyncCodecRoundTripTest {
         assertEquals("progressPercent", d.progressPercent, item.progressPercent)
         assertEquals("elapsedSeconds", d.elapsedSeconds, item.elapsedSeconds)
         assertEquals("sessionStartedAtMillis", d.sessionStartedAtMillis, item.sessionStartedAtMillis)
+        assertEquals("recurrenceType", d.recurrenceType, item.recurrenceType)
+        assertEquals("recurrenceDaysMask", d.recurrenceDaysMask, item.recurrenceDaysMask)
+        assertEquals("recurrenceIntervalDays", d.recurrenceIntervalDays, item.recurrenceIntervalDays)
     }
 
     @Test

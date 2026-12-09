@@ -34,12 +34,14 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventRepeat
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
@@ -92,6 +94,7 @@ import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.shared.SharedDeadlineUrgency
+import com.example.shared.SharedRecurrenceEngine
 import com.example.ui.TimeFormatting
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CountdownCondensedLargeStyle
@@ -242,37 +245,18 @@ fun LiveSessionHeroCard(
                             .padding(end = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (project != null) {
                             ProjectAccentBadge(project = project)
+                        } else {
+                            InboxAccentBadge()
                         }
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = if (snap.overtimeSeconds > 0L) "OVERTIME" else if (isBreak) "REST LEFT" else "PERIOD LEFT",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = if (snap.overtimeSeconds > 0L) {
-                                "+${TimeFormatting.formatDurationClock(snap.overtimeSeconds)}"
-                            } else {
-                                TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
-                            },
-                            style = CountdownCondensedMediumStyle,
-                            color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (project != null) {
-                        ProjectAccentBadge(project = project)
+                        if (item.isRecurring) {
+                            MetaPill(icon = Icons.Rounded.Repeat, text = item.recurrenceSummary())
+                        }
                     }
                     Text(
                         text = item.title,
@@ -281,6 +265,45 @@ fun LiveSessionHeroCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = if (snap.overtimeSeconds > 0L) "OVERTIME" else if (isBreak) "REST LEFT" else "PERIOD LEFT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (snap.overtimeSeconds > 0L) {
+                            "+${TimeFormatting.formatDurationClock(snap.overtimeSeconds)}"
+                        } else {
+                            TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
+                        },
+                        style = CountdownCondensedMediumStyle,
+                        color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (project != null) {
+                        ProjectAccentBadge(project = project)
+                    } else {
+                        InboxAccentBadge()
+                    }
+                    if (item.isRecurring) {
+                        MetaPill(icon = Icons.Rounded.Repeat, text = item.recurrenceSummary())
+                    }
+                }
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -634,15 +657,13 @@ fun WorkItemExpressiveCard(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (project != null) {
-                                Text(
-                                    text = project.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = accent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (project != null) accent else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
@@ -843,6 +864,13 @@ fun WorkItemExpressiveCard(
                         }
                     )
 
+                    if (item.isRecurring) {
+                        MetaPill(
+                            icon = Icons.Rounded.Repeat,
+                            text = item.recurrenceSummary()
+                        )
+                    }
+
                     DeadlineBadge(
                         deadlineMillis = item.deadlineMillis,
                         nowMillis = nowMillis,
@@ -897,6 +925,33 @@ fun ProjectAccentBadge(project: Project) {
             )
             Text(
                 text = project.name,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun InboxAccentBadge() {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Inbox,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

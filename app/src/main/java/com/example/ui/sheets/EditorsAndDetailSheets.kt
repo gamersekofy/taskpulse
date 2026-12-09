@@ -38,10 +38,13 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -110,10 +113,15 @@ import com.example.data.ProjectIcon
 import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import com.example.data.toShared
 import com.example.shared.SchedulingValidators
+import com.example.shared.SharedRecurrenceEngine
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
+import com.example.ui.components.InboxAccentBadge
 import com.example.ui.components.PomodoroTimelineStrip
 import com.example.ui.components.ProjectAccentBadge
 import com.example.ui.components.bouncyPressScale
@@ -141,7 +149,10 @@ data class WorkItemDraft(
     val workMinutes: Int = 25,
     val workPeriods: Int = 2,
     val breakCount: Int = 1,
-    val breakMinutes: Int = 5
+    val breakMinutes: Int = 5,
+    val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+    val recurrenceDaysMask: Long = 0L,
+    val recurrenceIntervalDays: Long = 1L
 )
 
 private enum class ProjectDeadlinePreset(val label: String) {
@@ -561,7 +572,10 @@ fun WorkItemEditorSheet(
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean
+        deadlineHasTime: Boolean,
+        recurrenceType: String,
+        recurrenceDaysMask: Long,
+        recurrenceIntervalDays: Long
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -573,10 +587,18 @@ fun WorkItemEditorSheet(
 
     var selectedProjectId by remember(existingItem, initialDraft, defaultProjectId, projects) {
         mutableStateOf(
-            existingItem?.projectId
-                ?: initialDraft?.projectId?.takeIf { id -> projects.any { it.id == id } }
-                ?: defaultProjectId?.takeIf { id -> projects.any { it.id == id } }
-                ?: projects.firstOrNull()?.id.orEmpty()
+            when {
+                existingItem != null -> existingItem.projectId.takeIf { id ->
+                    id == SharedRecurrenceEngine.INBOX_PROJECT_ID || projects.any { it.id == id }
+                } ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                initialDraft?.projectId != null -> initialDraft.projectId.takeIf { id ->
+                    id == SharedRecurrenceEngine.INBOX_PROJECT_ID || projects.any { it.id == id }
+                } ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                defaultProjectId != null -> defaultProjectId.takeIf { id ->
+                    id == SharedRecurrenceEngine.INBOX_PROJECT_ID || projects.any { it.id == id }
+                } ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                else -> SharedRecurrenceEngine.INBOX_PROJECT_ID
+            }
         )
     }
     var title by remember(existingItem, initialDraft) {
@@ -662,6 +684,35 @@ fun WorkItemEditorSheet(
         mutableIntStateOf((existingItem?.effectiveBreakMinutes?.toInt() ?: initialDraft?.breakMinutes ?: fallbackBreakMinutes).coerceIn(1, 30))
     }
 
+    var recurrenceType by remember(existingItem, initialDraft) {
+        mutableStateOf(
+            SharedRecurrenceEngine.sanitizeType(
+                existingItem?.recurrenceType
+                    ?: initialDraft?.recurrenceType
+                    ?: SharedRecurrenceEngine.RECURRENCE_NONE
+            )
+        )
+    }
+    var recurrenceDaysMask by remember(existingItem, initialDraft) {
+        mutableLongStateOf(
+            SharedRecurrenceEngine.sanitizeMask(
+                existingItem?.recurrenceDaysMask
+                    ?: initialDraft?.recurrenceDaysMask
+                    ?: 0L
+            )
+        )
+    }
+    var recurrenceIntervalDays by remember(existingItem, initialDraft) {
+        mutableIntStateOf(
+            SharedRecurrenceEngine.sanitizeInterval(
+                existingItem?.recurrenceIntervalDays
+                    ?: initialDraft?.recurrenceIntervalDays
+                    ?: 1L
+            ).toInt()
+        )
+    }
+
+    var pickingWorkspace by remember { mutableStateOf(false) }
     var pickingSchedule by remember { mutableStateOf(false) }
     var pickingDeadline by remember { mutableStateOf(false) }
 
@@ -761,21 +812,83 @@ fun WorkItemEditorSheet(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            val darkTheme = isSystemInDarkTheme()
+            val selectorInteraction = remember { MutableInteractionSource() }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(interactionSource = selectorInteraction, indication = null) {
+                        haptics.select()
+                        pickingWorkspace = true
+                    }
+                    .bouncyPressScale(selectorInteraction)
+                    .testTag("work_item_project_selector")
             ) {
-                projects.forEach { proj ->
-                    FilterChip(
-                        selected = proj.id == selectedProjectId,
-                        onClick = {
-                            haptics.select()
-                            selectedProjectId = proj.id
-                        },
-                        leadingIcon = {
-                            Icon(proj.icon.vector, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text(proj.name) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (selectedProject != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = selectedProject.accent.vibrantColor(darkTheme),
+                                contentColor = selectedProject.accent.onVibrantColor(darkTheme),
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = selectedProject.icon.vector,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = selectedProject.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Inbox,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Choose project or Inbox",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -996,6 +1109,161 @@ fun WorkItemEditorSheet(
                 }
             }
 
+            // 3. Repeat / Recurrence Section
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Repeat,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text("Repeat", style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text(
+                            text = SharedRecurrenceEngine.formatSummaryLabel(
+                                recurrenceType = recurrenceType,
+                                recurrenceDaysMask = recurrenceDaysMask,
+                                recurrenceIntervalDays = recurrenceIntervalDays.toLong()
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    val repeatModes = remember {
+                        listOf(
+                            SharedRecurrenceEngine.RECURRENCE_NONE to "One time",
+                            SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS to "Weekly days",
+                            SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS to "Every N days"
+                        )
+                    }
+                    ButtonGroup(
+                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        repeatModes.forEachIndexed { idx, (mode, label) ->
+                            val interaction = remember(mode) { MutableInteractionSource() }
+                            val shapes = when (idx) {
+                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                repeatModes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                            }
+                            TonalToggleButton(
+                                checked = recurrenceType == mode,
+                                onCheckedChange = {
+                                    haptics.select()
+                                    recurrenceType = mode
+                                    if (mode == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS && recurrenceDaysMask == 0L) {
+                                        val todayBit = SharedRecurrenceEngine.calendarDayToBit(
+                                            Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+                                        )
+                                        recurrenceDaysMask = if (todayBit != 0L) todayBit else SharedRecurrenceEngine.BIT_MON
+                                    }
+                                    if (mode != SharedRecurrenceEngine.RECURRENCE_NONE && scheduledStartMillis <= 0L) {
+                                        scheduledStartMillis = SharedRecurrenceEngine.initialOccurrenceMillis(
+                                            recurrenceType = mode,
+                                            recurrenceDaysMask = recurrenceDaysMask,
+                                            recurrenceIntervalDays = recurrenceIntervalDays.toLong(),
+                                            nowMillis = System.currentTimeMillis()
+                                        )
+                                        scheduleHasTime = false
+                                        schedulePreset = SchedulePreset.CUSTOM
+                                    }
+                                },
+                                shapes = shapes,
+                                interactionSource = interaction,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .animateWidth(interaction)
+                                    .testTag("repeat_mode_${mode.lowercase()}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+
+                    if (recurrenceType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            SharedRecurrenceEngine.dayLabelsShort.forEachIndexed { dayIdx, dayName ->
+                                val selected = SharedRecurrenceEngine.isDaySelected(recurrenceDaysMask, dayIdx)
+                                val bg by animateColorAsState(
+                                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    label = "repeat_day_bg_$dayIdx"
+                                )
+                                val fg by animateColorAsState(
+                                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    label = "repeat_day_fg_$dayIdx"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptics.select()
+                                            recurrenceDaysMask = SharedRecurrenceEngine.toggleDayBit(recurrenceDaysMask, dayIdx)
+                                        }
+                                        .testTag("repeat_day_${dayName.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = bg,
+                                        contentColor = fg,
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = dayName.take(1),
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (recurrenceType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS) {
+                        PomodoroCountStepper(
+                            label = "Repeat every (days)",
+                            value = recurrenceIntervalDays,
+                            min = 1,
+                            max = 365,
+                            onChange = { next ->
+                                haptics.sliderStep()
+                                recurrenceIntervalDays = next
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
             // Customizable Pomodoro Timer Section
 
             Surface(
@@ -1175,9 +1443,15 @@ fun WorkItemEditorSheet(
             val saveInteraction = remember { MutableInteractionSource() }
             Button(
                 onClick = {
-                    if (title.isNotBlank() && selectedProjectId.isNotBlank()) {
+                    if (title.isNotBlank()) {
                         focusManager.clearFocus()
                         haptics.confirm()
+                        val effectiveMask = SharedRecurrenceEngine.sanitizeMask(recurrenceDaysMask)
+                        val effectiveRecurrenceType = when {
+                            recurrenceType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS && effectiveMask == 0L ->
+                                SharedRecurrenceEngine.RECURRENCE_NONE
+                            else -> recurrenceType
+                        }
                         onSave(
                             selectedProjectId,
                             title.trim(),
@@ -1190,11 +1464,14 @@ fun WorkItemEditorSheet(
                             workPeriods.toLong(),
                             breakCount.toLong(),
                             deadlineMillis,
-                            deadlineHasTime
+                            deadlineHasTime,
+                            effectiveRecurrenceType,
+                            if (effectiveRecurrenceType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS) effectiveMask else 0L,
+                            recurrenceIntervalDays.toLong().coerceIn(1L, 365L)
                         )
                     }
                 },
-                enabled = title.isNotBlank() && selectedProjectId.isNotBlank(),
+                enabled = title.isNotBlank(),
                 shapes = ButtonDefaults.shapes(),
                 interactionSource = saveInteraction,
                 modifier = Modifier
@@ -1210,6 +1487,19 @@ fun WorkItemEditorSheet(
             }
         }
         }
+    }
+
+    if (pickingWorkspace) {
+        WorkspacePickerSheet(
+            projects = projects,
+            selectedProjectId = selectedProjectId,
+            onSelect = { projId ->
+                haptics.select()
+                selectedProjectId = projId
+                pickingWorkspace = false
+            },
+            onDismiss = { pickingWorkspace = false }
+        )
     }
 
     if (pickingSchedule) {
@@ -1240,6 +1530,161 @@ fun WorkItemEditorSheet(
                 pickingDeadline = false
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkspacePickerSheet(
+    projects: List<Project>,
+    selectedProjectId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val darkTheme = isSystemInDarkTheme()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Select Workspace",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "__inbox__") {
+                    val isSelected = selectedProjectId.isBlank()
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { onSelect(SharedRecurrenceEngine.INBOX_PROJECT_ID) }
+                            .testTag("workspace_option_inbox")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Inbox, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Tasks without a project",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+                items(projects, key = { it.id }) { proj ->
+                    val isSelected = proj.id == selectedProjectId
+                    val accent = proj.accent.vibrantColor(darkTheme)
+                    val onAccent = proj.accent.onVibrantColor(darkTheme)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { onSelect(proj.id) }
+                            .testTag("workspace_option_${proj.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = accent,
+                                contentColor = onAccent,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(proj.icon.vector, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = proj.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (proj.description.isNotBlank()) {
+                                    Text(
+                                        text = proj.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = accent
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1311,7 +1756,7 @@ private fun PomodoroCountStepper(
                 Text(
                     text = value.toString(),
                     style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.width(28.dp),
+                    modifier = Modifier.widthIn(min = 36.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
                 FilledIconButton(
@@ -1382,6 +1827,8 @@ fun WorkItemDetailSheet(
             ) {
             if (project != null) {
                 ProjectAccentBadge(project = project)
+            } else {
+                InboxAccentBadge()
             }
 
             Text(
@@ -1456,6 +1903,29 @@ fun WorkItemDetailSheet(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     DeadlineBadge(item.deadlineMillis, nowMillis, isDone)
+                    if (item.isRecurring) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Repeat,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = item.recurrenceSummary(),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

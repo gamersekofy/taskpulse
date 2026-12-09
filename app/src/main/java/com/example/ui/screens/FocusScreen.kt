@@ -38,7 +38,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -94,6 +96,7 @@ import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.nlp.AiCoreTaskEnhancer
 import com.example.shared.NlpParsedTask
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.TodayProgressCalculator
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
@@ -254,21 +257,17 @@ fun FocusScreen(
                         SectionHeaderRow(
                             title = "Scheduled & Ready",
                             countLabel = "${queueItems.size} active",
-                            onAddClick = if (data.projects.isNotEmpty()) onCreateWorkItem else onCreateProject
+                            onAddClick = onCreateWorkItem
                         )
                     }
 
                     if (queueItems.isEmpty() && activeOrPaused == null) {
                         item {
                             EmptyStateCard(
-                                title = if (data.projects.isEmpty()) "Start your first project" else "Your focus queue is clear",
-                                subtitle = if (data.projects.isEmpty()) {
-                                    "Create a project, plan custom Pomodoro focus & rest periods, and stay ahead of every deadline."
-                                } else {
-                                    "Add a work item with your preferred start time, Pomodoro sessions, and deadline."
-                                },
-                                actionLabel = if (data.projects.isEmpty()) "Create Project" else "Add Work Item",
-                                onAction = if (data.projects.isEmpty()) onCreateProject else onCreateWorkItem
+                                title = "Your focus queue is clear",
+                                subtitle = "Add a work item to Inbox or a project with your preferred start time, Pomodoro sessions, and deadline.",
+                                actionLabel = "Add Work Item",
+                                onAction = onCreateWorkItem
                             )
                         }
                     } else {
@@ -422,21 +421,17 @@ fun FocusScreen(
                     SectionHeaderRow(
                         title = "Scheduled & Ready",
                         countLabel = "${queueItems.size} active",
-                        onAddClick = if (data.projects.isNotEmpty()) onCreateWorkItem else onCreateProject
+                        onAddClick = onCreateWorkItem
                     )
                 }
 
                 if (queueItems.isEmpty() && activeOrPaused == null) {
                     item {
                         EmptyStateCard(
-                            title = if (data.projects.isEmpty()) "Start your first project" else "Your focus queue is clear",
-                            subtitle = if (data.projects.isEmpty()) {
-                                "Create a project, plan custom Pomodoro focus & rest periods, and stay ahead of every deadline."
-                            } else {
-                                "Add a work item with your preferred start time, Pomodoro sessions, and deadline."
-                            },
-                            actionLabel = if (data.projects.isEmpty()) "Create Project" else "Add Work Item",
-                            onAction = if (data.projects.isEmpty()) onCreateProject else onCreateWorkItem
+                            title = "Your focus queue is clear",
+                            subtitle = "Add a work item to Inbox or a project with your preferred start time, Pomodoro sessions, and deadline.",
+                            actionLabel = "Add Work Item",
+                            onAction = onCreateWorkItem
                         )
                     }
                 } else {
@@ -578,23 +573,6 @@ private fun FocusHeroSection(
                                 Text("Start Focus")
                             }
                         }
-                        data.projects.isEmpty() -> {
-                            Button(
-                                onClick = {
-                                    haptics.select()
-                                    onCreateProject()
-                                },
-                                shapes = ButtonDefaults.shapes(),
-                                interactionSource = primaryInteraction,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .bouncyPressScale(primaryInteraction)
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("New Project")
-                            }
-                        }
                         else -> {
                             Button(
                                 onClick = {
@@ -661,6 +639,7 @@ internal fun QuickCaptureCard(
     var suppressDeadline by remember { mutableStateOf(false) }
     var suppressDuration by remember { mutableStateOf(false) }
     var suppressPriority by remember { mutableStateOf(false) }
+    var suppressRecurrence by remember { mutableStateOf(false) }
 
     val blurQuickCapture: () -> Unit = {
         isBlurSinkActive = true
@@ -689,6 +668,7 @@ internal fun QuickCaptureCard(
             suppressDeadline = false
             suppressDuration = false
             suppressPriority = false
+            suppressRecurrence = false
             aiEnhanced = null
         }
     }
@@ -735,7 +715,10 @@ internal fun QuickCaptureCard(
             pomodoroBreakCount = if (useDefaults) defaultBreaksForPeriods.toLong() else base.pomodoroBreakCount,
             durationExplicit = if (suppressDuration) false else base.durationExplicit,
             priority = if (suppressPriority) "MEDIUM" else base.priority,
-            priorityExplicit = if (suppressPriority) false else base.priorityExplicit
+            priorityExplicit = if (suppressPriority) false else base.priorityExplicit,
+            recurrenceType = if (suppressRecurrence) SharedRecurrenceEngine.RECURRENCE_NONE else base.recurrenceType,
+            recurrenceDaysMask = if (suppressRecurrence) 0L else base.recurrenceDaysMask,
+            recurrenceIntervalDays = if (suppressRecurrence) 1L else base.recurrenceIntervalDays
         )
     }
 
@@ -827,17 +810,25 @@ internal fun QuickCaptureCard(
             )
 
             if (rawInput.isNotBlank()) {
-                val matchedProject = activeParsed.matchedProjectId?.let { id -> data.projectFor(id) }
+                val matchedProject = activeParsed.matchedProjectId?.takeIf { it.isNotBlank() }?.let { id -> data.projectFor(id) }
+                val isExplicitInbox = activeParsed.matchedProjectId == SharedRecurrenceEngine.INBOX_PROJECT_ID
                 val projectChipLabel = when {
                     matchedProject != null -> "#${matchedProject.name}"
+                    isExplicitInbox -> "#${SharedRecurrenceEngine.INBOX_DISPLAY_NAME}"
                     !activeParsed.suggestedProjectName.isNullOrBlank() -> "+#${activeParsed.suggestedProjectName}"
                     else -> null
                 }
+                val isRecurring = SharedRecurrenceEngine.isRecurring(
+                    recurrenceType = activeParsed.recurrenceType,
+                    recurrenceDaysMask = activeParsed.recurrenceDaysMask,
+                    recurrenceIntervalDays = activeParsed.recurrenceIntervalDays
+                )
                 val hasChips = projectChipLabel != null ||
                     activeParsed.scheduledStartMillis > 0L ||
                     activeParsed.deadlineMillis > 0L ||
                     activeParsed.durationExplicit ||
-                    activeParsed.priorityExplicit
+                    activeParsed.priorityExplicit ||
+                    isRecurring
 
                 if (hasChips) {
                     Row(
@@ -853,8 +844,32 @@ internal fun QuickCaptureCard(
                                 selected = true,
                                 onClick = { suppressProject = true },
                                 label = { Text(projectChipLabel, maxLines = 1) },
-                                leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isExplicitInbox) Icons.Rounded.Inbox else Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
                                 trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove project tag", modifier = Modifier.size(14.dp)) }
+                            )
+                        }
+                        if (isRecurring) {
+                            InputChip(
+                                selected = true,
+                                onClick = { suppressRecurrence = true },
+                                label = {
+                                    Text(
+                                        SharedRecurrenceEngine.formatSummaryLabel(
+                                            activeParsed.recurrenceType,
+                                            activeParsed.recurrenceDaysMask,
+                                            activeParsed.recurrenceIntervalDays
+                                        ),
+                                        maxLines = 1
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Repeat, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove repeat schedule", modifier = Modifier.size(14.dp)) }
                             )
                         }
                         if (activeParsed.deadlineMillis > 0L) {
@@ -941,7 +956,10 @@ internal fun QuickCaptureCard(
                                 workMinutes = activeParsed.pomodoroWorkMinutes.toInt().coerceIn(5, 90),
                                 workPeriods = activeParsed.pomodoroWorkPeriods.toInt().coerceIn(1, 12),
                                 breakCount = activeParsed.pomodoroBreakCount.toInt().coerceIn(0, 12),
-                                breakMinutes = activeParsed.pomodoroBreakMinutes.toInt().coerceIn(1, 30)
+                                breakMinutes = activeParsed.pomodoroBreakMinutes.toInt().coerceIn(1, 30),
+                                recurrenceType = activeParsed.recurrenceType,
+                                recurrenceDaysMask = activeParsed.recurrenceDaysMask,
+                                recurrenceIntervalDays = activeParsed.recurrenceIntervalDays
                             )
                             rawInput = ""
                             onRefine(draft)

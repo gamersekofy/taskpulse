@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.example.shared.applySessionUpdate
 import com.example.shared.WearCommand
@@ -437,13 +438,23 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.advancePomodoroPhase(item, autoContinue = item.status == WatchWorkStatus.IN_PROGRESS.name, nowMillis = now)
                 .onSuccess { next ->
-                    _events.tryEmit(next?.let { "Moved to ${it.label}" } ?: "Work item completed!")
+                    val msg = next?.let { "Moved to ${it.label}" } ?: if (item.isRecurring) {
+                        "Rolled to next occurrence"
+                    } else {
+                        "Work item completed!"
+                    }
+                    _events.tryEmit(msg)
                 }
                 .onFailure { enqueueOrWarn(cmd, it.message) }
         } else {
             val next = applyOptimisticAdvance(item.id, now)
             sendOrQueueCommand(cmd)
-            _events.tryEmit(next?.let { "Moved to ${it.label}" } ?: "Work item completed!")
+            val msg = next?.let { "Moved to ${it.label}" } ?: if (item.isRecurring) {
+                "Rolled to next occurrence"
+            } else {
+                "Work item completed!"
+            }
+            _events.tryEmit(msg)
         }
     }
 
@@ -460,12 +471,14 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         )
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.completeWorkSession(item, now)
-                .onSuccess { _events.tryEmit("Completed \"${item.title}\"") }
+                .onSuccess { rolledOver ->
+                    _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
+                }
                 .onFailure { enqueueOrWarn(cmd, it.message) }
         } else {
-            applyOptimisticComplete(item.id, now)
+            val rolledOver = applyOptimisticComplete(item.id, now)
             sendOrQueueCommand(cmd)
-            _events.tryEmit("Completed \"${item.title}\"")
+            _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
         }
     }
 
@@ -545,22 +558,30 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             progressPercent = clamped
         )
         scope.launch {
+            val now = System.currentTimeMillis()
             if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.updateProgressPercent(item, clamped)
+                    .onSuccess { rolledOver ->
+                        if (rolledOver) _events.tryEmit("Rolled to next occurrence")
+                    }
                     .onFailure { enqueueOrWarn(cmd, it.message) }
             } else {
+                var rolledOver = false
                 updateLocalSnapshot { snap ->
                     snap.copy(workItems = snap.workItems.map {
                         if (it.id == item.id) {
-                            it.copy(
-                                progressPercent = clamped,
-                                status = if (clamped >= 100L) WatchWorkStatus.DONE.name else it.status,
-                                sessionStartedAtMillis = if (clamped >= 100L) 0L else it.sessionStartedAtMillis
-                            )
+                            if (clamped >= 100L) {
+                                val (update, rolled) = it.rolledOverOrCompletedAt(now)
+                                rolledOver = rolled
+                                it.applySessionUpdate(update)
+                            } else {
+                                it.copy(progressPercent = clamped)
+                            }
                         } else it
                     })
                 }
                 sendOrQueueCommand(cmd)
+                if (rolledOver) _events.tryEmit("Rolled to next occurrence")
             }
         }
     }
@@ -676,7 +697,10 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean = false
+        deadlineHasTime: Boolean = false,
+        recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+        recurrenceDaysMask: Long = 0L,
+        recurrenceIntervalDays: Long = 1L
     ) {
         scope.launch {
             if (getOrInitAuth().currentUser != null) {
@@ -684,13 +708,13 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     firestoreRepo.createWorkItem(
                         projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
                         pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount,
-                        deadlineMillis, deadlineHasTime
+                        deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays
                     ).map { }
                 } else {
                     firestoreRepo.updateWorkItemDetails(
                         existingItem, projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
                         pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount,
-                        deadlineMillis, deadlineHasTime
+                        deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays
                     )
                 }
                 res.onSuccess { _events.tryEmit(if (existingItem == null) "Work item added" else "Work item updated") }
@@ -711,7 +735,10 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     pomodoroWorkMinutes = pomodoroWorkMinutes,
                     pomodoroBreakMinutes = pomodoroBreakMinutes,
                     pomodoroWorkPeriods = pomodoroWorkPeriods,
-                    pomodoroBreakCount = pomodoroBreakCount
+                    pomodoroBreakCount = pomodoroBreakCount,
+                    recurrenceType = recurrenceType,
+                    recurrenceDaysMask = recurrenceDaysMask,
+                    recurrenceIntervalDays = recurrenceIntervalDays
                 )
                 val safeDuration = (pomodoroWorkPeriods.coerceIn(1L, 12L) * pomodoroWorkMinutes.coerceIn(1L, 120L)).coerceIn(1L, 1440L)
                 if (existingItem == null) {
@@ -731,7 +758,10 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                         pomodoroWorkMinutes = pomodoroWorkMinutes,
                         pomodoroBreakMinutes = pomodoroBreakMinutes,
                         pomodoroWorkPeriods = pomodoroWorkPeriods,
-                        pomodoroBreakCount = pomodoroBreakCount
+                        pomodoroBreakCount = pomodoroBreakCount,
+                        recurrenceType = recurrenceType,
+                        recurrenceDaysMask = recurrenceDaysMask,
+                        recurrenceIntervalDays = recurrenceIntervalDays
                     )
                     updateLocalSnapshot { it.copy(workItems = it.workItems + tempItem) }
                 } else {
@@ -751,7 +781,10 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                                     pomodoroWorkMinutes = pomodoroWorkMinutes,
                                     pomodoroBreakMinutes = pomodoroBreakMinutes,
                                     pomodoroWorkPeriods = pomodoroWorkPeriods,
-                                    pomodoroBreakCount = pomodoroBreakCount
+                                    pomodoroBreakCount = pomodoroBreakCount,
+                                    recurrenceType = recurrenceType,
+                                    recurrenceDaysMask = recurrenceDaysMask,
+                                    recurrenceIntervalDays = recurrenceIntervalDays
                                 )
                             } else it
                         })
@@ -825,16 +858,20 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         return nextResult
     }
 
-    private fun applyOptimisticComplete(itemId: String, now: Long) {
+    private fun applyOptimisticComplete(itemId: String, now: Long): Boolean {
+        var rolledOver = false
         updateLocalSnapshot { snap ->
             snap.copy(
                 workItems = snap.workItems.map { item ->
                     if (item.id == itemId) {
-                        item.applySessionUpdate(item.completedAt(now))
+                        val (update, rolled) = item.rolledOverOrCompletedAt(now)
+                        rolledOver = rolled
+                        item.applySessionUpdate(update)
                     } else item
                 }
             )
         }
+        return rolledOver
     }
 
     private suspend fun enqueueOrWarn(cmd: WearCommand, message: String?) {

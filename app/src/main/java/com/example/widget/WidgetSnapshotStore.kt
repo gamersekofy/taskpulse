@@ -179,7 +179,7 @@ object WidgetSnapshotCodec {
         return WidgetFocusItemSnapshot(
             id = item.id,
             title = item.title,
-            projectName = project?.name?.ifBlank { "TaskPulse" } ?: "TaskPulse",
+            projectName = project?.name?.ifBlank { "Inbox" } ?: "Inbox",
             projectColorKey = project?.colorKey ?: ProjectColor.CORAL.name,
             status = item.statusEnum.name,
             phase = snap.currentPhase.name,
@@ -285,7 +285,7 @@ object WidgetSnapshotCodec {
     private fun decodeItem(obj: JSONObject): WidgetFocusItemSnapshot = WidgetFocusItemSnapshot(
         id = obj.optString("id", ""),
         title = obj.optString("title", ""),
-        projectName = obj.optString("projectName", "TaskPulse"),
+        projectName = obj.optString("projectName", "Inbox"),
         projectColorKey = obj.optString("projectColorKey", ProjectColor.CORAL.name),
         status = obj.optString("status", WorkStatus.TODO.name),
         phase = obj.optString("phase", PomodoroPhase.WORK.name),
@@ -351,7 +351,7 @@ object WidgetSnapshotStore {
         val updatedHero = WidgetFocusItemSnapshot(
             id = activeItem.id,
             title = activeItem.title,
-            projectName = projectName.ifBlank { "TaskPulse" },
+            projectName = projectName.ifBlank { "Inbox" },
             projectColorKey = projectColorKey,
             status = activeItem.statusEnum.name,
             phase = snap.currentPhase.name,

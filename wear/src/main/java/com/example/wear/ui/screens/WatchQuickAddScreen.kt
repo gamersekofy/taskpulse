@@ -44,6 +44,7 @@ import com.example.shared.NlpParsedTask
 import com.example.shared.OfflineNlpTaskParser
 import com.example.shared.SchedulingValidators
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchProjectColor
@@ -77,7 +78,10 @@ fun WatchQuickAddScreen(
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean
+        deadlineHasTime: Boolean,
+        recurrenceType: String,
+        recurrenceDaysMask: Long,
+        recurrenceIntervalDays: Long
     ) -> Unit,
     onEditDetails: (NlpParsedTask) -> Unit
 ) {
@@ -96,15 +100,21 @@ fun WatchQuickAddScreen(
         OfflineNlpTaskParser.parse(rawText, projects)
     }
 
-    val resolvedProjectId = overrideProjectId?.takeIf { id -> projects.any { it.id == id } }
-        ?: parsed.matchedProjectId?.takeIf { id -> projects.any { it.id == id } }
-        ?: defaultProjectId?.takeIf { id -> projects.any { it.id == id } }
-        ?: projects.firstOrNull()?.id.orEmpty()
+    val resolvedProjectId = remember(overrideProjectId, parsed.matchedProjectId, defaultProjectId, projects) {
+        val candidate = overrideProjectId ?: parsed.matchedProjectId ?: defaultProjectId
+        when {
+            candidate == null -> SharedRecurrenceEngine.INBOX_PROJECT_ID
+            candidate == SharedRecurrenceEngine.INBOX_PROJECT_ID ||
+                candidate == SharedRecurrenceEngine.INBOX_ROUTE_ID -> SharedRecurrenceEngine.INBOX_PROJECT_ID
+            projects.any { it.id == candidate } -> candidate
+            else -> SharedRecurrenceEngine.INBOX_PROJECT_ID
+        }
+    }
 
     val resolvedProject = projects.firstOrNull { it.id == resolvedProjectId }
 
     val effectiveDraft = remember(parsed, resolvedProjectId) {
-        parsed.copy(matchedProjectId = resolvedProjectId.ifBlank { null })
+        parsed.copy(matchedProjectId = resolvedProjectId)
     }
 
     val launchInput = rememberWatchTextInputLauncher(
@@ -122,7 +132,7 @@ fun WatchQuickAddScreen(
         }
     }
 
-    if (showProjectPicker && projects.isNotEmpty()) {
+    if (showProjectPicker) {
         BackHandler { showProjectPicker = false }
         WatchProjectPickerSubScreen(
             projects = projects,
@@ -193,7 +203,10 @@ fun WatchQuickAddScreen(
                             parsed.pomodoroWorkPeriods,
                             parsed.pomodoroBreakCount,
                             parsed.deadlineMillis,
-                            parsed.deadlineHasTime
+                            parsed.deadlineHasTime,
+                            parsed.recurrenceType,
+                            parsed.recurrenceDaysMask,
+                            parsed.recurrenceIntervalDays
                         )
                     }
                 },
@@ -213,7 +226,7 @@ fun WatchQuickAddScreen(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            contentPadding = WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
@@ -261,7 +274,7 @@ fun WatchQuickAddScreen(
 
             if (canSave) {
                 item(key = "qa_preview") {
-                    val accent = WatchProjectColor.safeValueOf(resolvedProject?.colorKey ?: "CORAL")
+                    val accent = WatchProjectColor.safeValueOf(resolvedProject?.colorKey ?: "SKY")
                     Card(
                         onClick = { onEditDetails(effectiveDraft) },
                         transformation = rememberSurfaceTransformation(transformationSpec),
@@ -298,35 +311,52 @@ fun WatchQuickAddScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (SharedRecurrenceEngine.isRecurring(
+                                    parsed.recurrenceType,
+                                    parsed.recurrenceDaysMask,
+                                    parsed.recurrenceIntervalDays
+                                )
+                            ) {
+                                Text(
+                                    text = "Repeat: ${
+                                        SharedRecurrenceEngine.formatSummaryLabel(
+                                            parsed.recurrenceType,
+                                            parsed.recurrenceDaysMask,
+                                            parsed.recurrenceIntervalDays
+                                        )
+                                    }",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.accent
+                                )
+                            }
                         }
                     }
                 }
 
-                if (projects.isNotEmpty()) {
-                    item(key = "qa_project") {
-                        val projAccent = WatchProjectColor.safeValueOf(resolvedProject?.colorKey ?: "CORAL")
-                        val projIcon = WatchProjectIcon.safeValueOf(resolvedProject?.iconKey ?: "ROCKET")
-                        FilledTonalButton(
-                            onClick = {
-                                haptics.select()
-                                showProjectPicker = true
-                            },
-                            transformation = rememberSurfaceTransformation(transformationSpec),
-                            modifier = Modifier
-                                .transformedHeight(this, transformationSpec)
-                                .fillMaxWidth()
-                                .testTag("watch_quick_add_project_picker"),
-                            icon = { WatchProjectBadge(color = projAccent, icon = projIcon, size = 24.dp) },
-                            label = {
-                                Text(
-                                    text = resolvedProject?.name ?: "Select project",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            secondaryLabel = { Text("Tap to change project") }
-                        )
-                    }
+                item(key = "qa_project") {
+                    val projAccent = WatchProjectColor.safeValueOf(resolvedProject?.colorKey ?: "SKY")
+                    val badgeVector = resolvedProject?.let { WatchProjectIcon.safeValueOf(it.iconKey).vector }
+                        ?: WatchSyncAndEditorIcons.Inbox
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            showProjectPicker = true
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_quick_add_project_picker"),
+                        icon = { WatchProjectBadge(color = projAccent, vector = badgeVector, size = 24.dp) },
+                        label = {
+                            Text(
+                                text = resolvedProject?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        secondaryLabel = { Text("Tap to change workspace") }
+                    )
                 }
 
                 if (deadlineWarning != null) {

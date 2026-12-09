@@ -12,8 +12,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import android.text.format.DateFormat
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.example.wear.ui.LocalIs24HourFormat
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -173,9 +176,10 @@ fun WatchDateTimePicker(
         }
 
         WatchDateTimeStep.TIME -> {
+            val is24Hour = LocalIs24HourFormat.current ?: DateFormat.is24HourFormat(LocalContext.current)
             TimePicker(
                 initialTime = state.initialTime,
-                timePickerType = TimePickerType.HoursMinutesAmPm12H,
+                timePickerType = if (is24Hour) TimePickerType.HoursMinutes24H else TimePickerType.HoursMinutesAmPm12H,
                 onTimePicked = { time -> onPicked(toEpochMillis(state.pickedDate, time, zone), true) }
             )
         }

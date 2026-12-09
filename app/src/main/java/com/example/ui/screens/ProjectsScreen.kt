@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -78,9 +79,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import com.example.data.Project
+import com.example.data.ProjectColor
 import com.example.data.ProjectWithStats
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.shared.SharedRecurrenceEngine
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
@@ -123,16 +126,32 @@ fun ProjectsScreen(
     var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var isDetailOpenOnPhone by rememberSaveable { mutableStateOf(false) }
 
-    val selectedStats = data.projectsWithStats.firstOrNull { it.project.id == selectedProjectId }
-        ?: data.projectsWithStats.firstOrNull()
+    val inboxItems = data.inboxItems
+    val inboxDoneCount = inboxItems.count { it.statusEnum == WorkStatus.DONE }
+    val inboxStats = ProjectWithStats(
+        project = Project(
+            id = SharedRecurrenceEngine.INBOX_ROUTE_ID,
+            name = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+            description = "Quick captures and tasks not assigned to a project",
+            colorKey = ProjectColor.SKY.name
+        ),
+        items = inboxItems,
+        doneCount = inboxDoneCount,
+        totalCount = inboxItems.size,
+        totalProjectedMinutes = inboxItems.sumOf { it.totalPomodoroMinutes },
+        totalElapsedSeconds = inboxItems.sumOf { it.elapsedSeconds },
+        completionFraction = if (inboxItems.isEmpty()) 0f else inboxDoneCount.toFloat() / inboxItems.size
+    )
+    val allWorkspaces = listOf(inboxStats) + data.projectsWithStats
+
+    val selectedStats = allWorkspaces.firstOrNull { it.project.id == selectedProjectId }
+        ?: inboxStats
 
     // Close detail pane automatically if the inspected project was deleted
-    LaunchedEffect(data.projectsWithStats, selectedProjectId) {
-        if (selectedProjectId != null && data.projectsWithStats.none { it.project.id == selectedProjectId }) {
-            selectedProjectId = data.projectsWithStats.firstOrNull()?.project?.id
-            if (data.projectsWithStats.isEmpty()) {
-                isDetailOpenOnPhone = false
-            }
+    LaunchedEffect(allWorkspaces, selectedProjectId) {
+        if (selectedProjectId != null && allWorkspaces.none { it.project.id == selectedProjectId }) {
+            selectedProjectId = SharedRecurrenceEngine.INBOX_ROUTE_ID
+            isDetailOpenOnPhone = false
         }
     }
 
@@ -163,8 +182,9 @@ fun ProjectsScreen(
                         .fillMaxHeight()
                 ) {
                     ProjectsListPane(
+                        inboxStats = inboxStats,
                         projectsWithStats = data.projectsWithStats,
-                        selectedProjectId = selectedStats?.project?.id,
+                        selectedProjectId = selectedStats.project.id,
                         highlightSelection = true,
                         nowMillis = nowMillis,
                         onSelectProject = { projectId ->
@@ -206,7 +226,7 @@ fun ProjectsScreen(
                 }
             }
         } else {
-            val showingDetail = isDetailOpenOnPhone && selectedStats != null
+            val showingDetail = isDetailOpenOnPhone
 
             BackHandler(enabled = showingDetail) {
                 isDetailOpenOnPhone = false
@@ -259,8 +279,9 @@ fun ProjectsScreen(
                         )
                     } else {
                         ProjectsListPane(
+                            inboxStats = inboxStats,
                             projectsWithStats = data.projectsWithStats,
-                            selectedProjectId = selectedStats?.project?.id,
+                            selectedProjectId = selectedStats.project.id,
                             highlightSelection = false,
                             nowMillis = nowMillis,
                             onSelectProject = { projectId ->
@@ -283,6 +304,7 @@ fun ProjectsScreen(
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProjectsListPane(
+    inboxStats: ProjectWithStats,
     projectsWithStats: List<ProjectWithStats>,
     selectedProjectId: String?,
     highlightSelection: Boolean,
@@ -348,6 +370,20 @@ private fun ProjectsListPane(
             }
         }
 
+        item(key = SharedRecurrenceEngine.INBOX_ROUTE_ID) {
+            WorkspaceSummaryCard(
+                stats = inboxStats,
+                isInbox = true,
+                isSelected = highlightSelection && inboxStats.project.id == selectedProjectId,
+                darkTheme = darkTheme,
+                nowMillis = nowMillis,
+                onSelect = { onSelectProject(inboxStats.project.id) },
+                onAddWorkItem = { onAddWorkItemForProject(SharedRecurrenceEngine.INBOX_PROJECT_ID) },
+                onEditProject = {},
+                onRequestDeleteProject = {}
+            )
+        }
+
         if (projectsWithStats.isEmpty()) {
             item {
                 EmptyStateCard(
@@ -359,190 +395,17 @@ private fun ProjectsListPane(
             }
         } else {
             items(projectsWithStats, key = { it.project.id }) { stats ->
-                val project = stats.project
-                val isSelected = highlightSelection && project.id == selectedProjectId
-                val accent = project.accent
-                val accentVibrant = accent.vibrantColor(darkTheme)
-                val accentOnVibrant = accent.onVibrantColor(darkTheme)
-                var showProjectMenu by remember { mutableStateOf(false) }
-
-                Card(
-                    shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        }
-                    ),
-                    border = BorderStroke(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) accentVibrant else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(28.dp))
-                        .consumeSecondaryClickForContextMenu {
-                            haptics.thud()
-                            showProjectMenu = true
-                        }
-                        .combinedClickable(
-                            onClick = {
-                                haptics.select()
-                                onSelectProject(project.id)
-                            },
-                            onLongClick = {
-                                haptics.thud()
-                                showProjectMenu = true
-                            }
-                        )
-                        .testTag("project_card_${project.id}")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = accentVibrant,
-                                    contentColor = accentOnVibrant,
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(project.icon.vector, contentDescription = null)
-                                    }
-                                }
-                                Column {
-                                    Text(
-                                        text = project.name,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${stats.doneCount}/${stats.totalCount} items • ${TimeFormatting.formatMinutesCompact(stats.totalProjectedMinutes)} est.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "${(stats.completionFraction * 100).toInt()}%",
-                                    style = CondensedStatStyle,
-                                    color = accentVibrant
-                                )
-
-                                Box {
-                                    IconButton(
-                                        onClick = {
-                                            haptics.select()
-                                            showProjectMenu = true
-                                        },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("project_menu_${project.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "More options for ${project.name}",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-
-                                    DropdownMenu(
-                                        expanded = showProjectMenu,
-                                        onDismissRequest = { showProjectMenu = false }
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Open Project") },
-                                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
-                                            onClick = {
-                                                showProjectMenu = false
-                                                onSelectProject(project.id)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Add Work Item") },
-                                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                                            onClick = {
-                                                showProjectMenu = false
-                                                onAddWorkItemForProject(project.id)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Edit Project") },
-                                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                            onClick = {
-                                                showProjectMenu = false
-                                                onEditProject(project)
-                                            }
-                                        )
-                                        HorizontalDivider()
-                                        DropdownMenuItem(
-                                            text = { Text("Delete Project", color = MaterialTheme.colorScheme.error) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.Delete,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.error
-                                                )
-                                            },
-                                            onClick = {
-                                                showProjectMenu = false
-                                                haptics.reject()
-                                                pendingDeleteStats = stats
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (project.description.isNotBlank()) {
-                            Text(
-                                text = project.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        LinearWavyProgressIndicator(
-                            progress = { stats.completionFraction },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp),
-                            color = accentVibrant,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            amplitude = { 0f }
-                        )
-
-                        if (project.deadlineMillis > 0L) {
-                            DeadlineBadge(
-                                deadlineMillis = project.deadlineMillis,
-                                nowMillis = nowMillis,
-                                isDone = stats.totalCount > 0 && stats.doneCount == stats.totalCount
-                            )
-                        }
-                    }
-                }
+                WorkspaceSummaryCard(
+                    stats = stats,
+                    isInbox = false,
+                    isSelected = highlightSelection && stats.project.id == selectedProjectId,
+                    darkTheme = darkTheme,
+                    nowMillis = nowMillis,
+                    onSelect = { onSelectProject(stats.project.id) },
+                    onAddWorkItem = { onAddWorkItemForProject(stats.project.id) },
+                    onEditProject = { onEditProject(stats.project) },
+                    onRequestDeleteProject = { pendingDeleteStats = stats }
+                )
             }
         }
     }
@@ -602,6 +465,8 @@ private fun ProjectDetailPane(
     }
 
     val project = stats.project
+    val isInbox = project.id == SharedRecurrenceEngine.INBOX_ROUTE_ID
+    val targetProjectIdForNewItem = if (isInbox) SharedRecurrenceEngine.INBOX_PROJECT_ID else project.id
     val accentVibrant = project.accent.vibrantColor(darkTheme)
     val accentOnVibrant = project.accent.onVibrantColor(darkTheme)
     var filter by remember(project.id) { mutableStateOf(ProjectItemFilter.ALL) }
@@ -676,7 +541,7 @@ private fun ProjectDetailPane(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = project.icon.vector,
+                                        imageVector = if (isInbox) Icons.Rounded.Inbox else project.icon.vector,
                                         contentDescription = null
                                     )
                                 }
@@ -690,24 +555,26 @@ private fun ProjectDetailPane(
                             )
                         }
 
-                        Row {
-                            IconButton(
-                                onClick = {
-                                    haptics.select()
-                                    onEditProject(project)
-                                },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit project")
-                            }
-                            IconButton(
-                                onClick = {
-                                    haptics.reject()
-                                    confirmDelete = true
-                                },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete project")
+                        if (!isInbox) {
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        haptics.select()
+                                        onEditProject(project)
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit project")
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptics.reject()
+                                        confirmDelete = true
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete project")
+                                }
                             }
                         }
                     }
@@ -756,7 +623,7 @@ private fun ProjectDetailPane(
                         Button(
                             onClick = {
                                 haptics.select()
-                                onAddWorkItem(project.id)
+                                onAddWorkItem(targetProjectIdForNewItem)
                             },
                             shapes = ButtonDefaults.shapes(),
                             interactionSource = addInteraction,
@@ -808,17 +675,21 @@ private fun ProjectDetailPane(
         if (filteredItems.isEmpty()) {
             item {
                 EmptyStateCard(
-                    title = "No work items here yet",
-                    subtitle = "Schedule a work item under ${project.name} with Pomodoro focus periods and a deadline.",
+                    title = if (isInbox) "Inbox is clear" else "No work items here yet",
+                    subtitle = if (isInbox) {
+                        "Quickly capture tasks without a project or add an Inbox work item below."
+                    } else {
+                        "Schedule a work item under ${project.name} with Pomodoro focus periods and a deadline."
+                    },
                     actionLabel = "Add Work Item",
-                    onAction = { onAddWorkItem(project.id) }
+                    onAction = { onAddWorkItem(targetProjectIdForNewItem) }
                 )
             }
         } else {
             items(filteredItems, key = { it.id }) { item ->
                 WorkItemExpressiveCard(
                     item = item,
-                    project = project,
+                    project = if (isInbox) null else project,
                     nowMillis = nowMillis,
                     onStartOrPause = { onStartOrPauseItem(item) },
                     onToggleComplete = {
@@ -836,7 +707,7 @@ private fun ProjectDetailPane(
         }
     }
 
-    if (confirmDelete) {
+    if (!isInbox && confirmDelete) {
         DeleteProjectExpressiveDialog(
             stats = stats,
             onDismiss = { confirmDelete = false },
@@ -845,6 +716,214 @@ private fun ProjectDetailPane(
                 onDeleteProject(project, stats.items)
             }
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun WorkspaceSummaryCard(
+    stats: ProjectWithStats,
+    isInbox: Boolean,
+    isSelected: Boolean,
+    darkTheme: Boolean,
+    nowMillis: Long,
+    onSelect: () -> Unit,
+    onAddWorkItem: () -> Unit,
+    onEditProject: () -> Unit,
+    onRequestDeleteProject: () -> Unit
+) {
+    val haptics = rememberExpressiveHaptics()
+    val project = stats.project
+    val accentVibrant = project.accent.vibrantColor(darkTheme)
+    val accentOnVibrant = project.accent.onVibrantColor(darkTheme)
+    var showProjectMenu by remember { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
+        ),
+        border = BorderStroke(
+            width = if (isSelected) 2.dp else 1.dp,
+            color = if (isSelected) accentVibrant else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .consumeSecondaryClickForContextMenu {
+                haptics.thud()
+                showProjectMenu = true
+            }
+            .combinedClickable(
+                onClick = {
+                    haptics.select()
+                    onSelect()
+                },
+                onLongClick = {
+                    haptics.thud()
+                    showProjectMenu = true
+                }
+            )
+            .testTag(if (isInbox) "project_card_inbox" else "project_card_${project.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accentVibrant,
+                        contentColor = accentOnVibrant,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isInbox) Icons.Rounded.Inbox else project.icon.vector,
+                                contentDescription = null
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = project.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${stats.doneCount}/${stats.totalCount} items • ${TimeFormatting.formatMinutesCompact(stats.totalProjectedMinutes)} est.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "${(stats.completionFraction * 100).toInt()}%",
+                        style = CondensedStatStyle,
+                        color = accentVibrant
+                    )
+
+                    Box {
+                        IconButton(
+                            onClick = {
+                                haptics.select()
+                                showProjectMenu = true
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag(if (isInbox) "project_menu_inbox" else "project_menu_${project.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More options for ${project.name}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showProjectMenu,
+                            onDismissRequest = { showProjectMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (isInbox) "Open Inbox" else "Open Project") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isInbox) Icons.Rounded.Inbox else Icons.Rounded.FolderOpen,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showProjectMenu = false
+                                    onSelect()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add Work Item") },
+                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                                onClick = {
+                                    showProjectMenu = false
+                                    onAddWorkItem()
+                                }
+                            )
+                            if (!isInbox) {
+                                DropdownMenuItem(
+                                    text = { Text("Edit Project") },
+                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    onClick = {
+                                        showProjectMenu = false
+                                        onEditProject()
+                                    }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Delete Project", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        showProjectMenu = false
+                                        haptics.reject()
+                                        onRequestDeleteProject()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (project.description.isNotBlank()) {
+                Text(
+                    text = project.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            LinearWavyProgressIndicator(
+                progress = { stats.completionFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp),
+                color = accentVibrant,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                amplitude = { 0f }
+            )
+
+            if (!isInbox && project.deadlineMillis > 0L) {
+                DeadlineBadge(
+                    deadlineMillis = project.deadlineMillis,
+                    nowMillis = nowMillis,
+                    isDone = stats.totalCount > 0 && stats.doneCount == stats.totalCount
+                )
+            }
+        }
     }
 }
 

@@ -67,6 +67,9 @@ data class SharedWorkItem(
     val pomodoroPhase: String = "WORK",
     val currentPeriodIndex: Long = 1L,
     val phaseElapsedSeconds: Long = 0L,
+    val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
+    val recurrenceDaysMask: Long = 0L,
+    val recurrenceIntervalDays: Long = 1L,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 ) {
@@ -75,6 +78,20 @@ data class SharedWorkItem(
 
     val isDayOnlySchedule: Boolean
         get() = scheduledStartMillis > 0L && !scheduleHasTime
+
+    val isRecurring: Boolean
+        get() = SharedRecurrenceEngine.isRecurring(
+            recurrenceType = recurrenceType,
+            recurrenceDaysMask = recurrenceDaysMask,
+            recurrenceIntervalDays = recurrenceIntervalDays
+        )
+
+    fun recurrenceSummary(): String = SharedRecurrenceEngine.formatSummaryLabel(
+        recurrenceType = recurrenceType,
+        recurrenceDaysMask = recurrenceDaysMask,
+        recurrenceIntervalDays = recurrenceIntervalDays
+    )
+
     val effectiveWorkPeriods: Long
         get() = if (pomodoroWorkPeriods > 0L) pomodoroWorkPeriods.coerceIn(1L, 12L) else 1L
 
@@ -152,18 +169,22 @@ data class SharedWorkItem(
         val sessionStartedAtMillis: Long,
         val pomodoroPhase: String,
         val currentPeriodIndex: Long,
-        val phaseElapsedSeconds: Long
+        val phaseElapsedSeconds: Long,
+        val scheduledStartMillis: Long? = null,
+        val deadlineMillis: Long? = null
     ) {
         /** Firestore field map (excludes `updatedAt`, which callers add as a server timestamp). */
-        fun toFirestoreFields(): Map<String, Any> = mapOf(
-            "status" to status,
-            "progressPercent" to progressPercent,
-            "elapsedSeconds" to elapsedSeconds,
-            "sessionStartedAtMillis" to sessionStartedAtMillis,
-            "pomodoroPhase" to pomodoroPhase,
-            "currentPeriodIndex" to currentPeriodIndex,
-            "phaseElapsedSeconds" to phaseElapsedSeconds
-        )
+        fun toFirestoreFields(): Map<String, Any> = buildMap {
+            put("status", status)
+            put("progressPercent", progressPercent)
+            put("elapsedSeconds", elapsedSeconds)
+            put("sessionStartedAtMillis", sessionStartedAtMillis)
+            put("pomodoroPhase", pomodoroPhase)
+            put("currentPeriodIndex", currentPeriodIndex)
+            put("phaseElapsedSeconds", phaseElapsedSeconds)
+            if (scheduledStartMillis != null) put("scheduledStartMillis", scheduledStartMillis)
+            if (deadlineMillis != null) put("deadlineMillis", deadlineMillis)
+        }
     }
 
     /**
@@ -198,11 +219,11 @@ data class SharedWorkItem(
     }
 
     /**
-     * Advancing to [nextSlot], or completing the item when it is `null` (the timeline ended).
+     * Advancing to [nextSlot], or completing/rolling over the item when it is `null`.
      * [keepRunning] is false when a paused item is stepped manually, which lands on PAUSED.
      */
     fun advancedAt(nowMillis: Long, nextSlot: SharedPomodoroSlot?, keepRunning: Boolean): SessionUpdate {
-        if (nextSlot == null) return completedAt(nowMillis)
+        if (nextSlot == null) return rolledOverOrCompletedAt(nowMillis).first
         val snap = computePomodoroSnapshot(nowMillis)
         return SessionUpdate(
             status = if (keepRunning) "IN_PROGRESS" else "PAUSED",
@@ -227,6 +248,37 @@ data class SharedWorkItem(
         phaseElapsedSeconds = 0L
     )
 
+    /**
+     * Completes a one-time task (`DONE`) OR rolls a recurring task forward to its next occurrence
+     * (`TODO`, progress 0%, timeline reset). Returns `(update, wasRolledOver)`.
+     */
+    fun rolledOverOrCompletedAt(nowMillis: Long): Pair<SessionUpdate, Boolean> {
+        if (!isRecurring) {
+            return completedAt(nowMillis) to false
+        }
+        val (nextStart, nextDeadline) = SharedRecurrenceEngine.rolloverScheduleAndDeadline(
+            scheduledStartMillis = scheduledStartMillis,
+            scheduleHasTime = scheduleHasTime,
+            deadlineMillis = deadlineMillis,
+            deadlineHasTime = deadlineHasTime,
+            recurrenceType = recurrenceType,
+            recurrenceDaysMask = recurrenceDaysMask,
+            recurrenceIntervalDays = recurrenceIntervalDays,
+            nowMillis = nowMillis
+        )
+        return SessionUpdate(
+            status = "TODO",
+            progressPercent = 0L,
+            elapsedSeconds = liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L),
+            sessionStartedAtMillis = 0L,
+            pomodoroPhase = "WORK",
+            currentPeriodIndex = 1L,
+            phaseElapsedSeconds = 0L,
+            scheduledStartMillis = nextStart.coerceAtLeast(0L),
+            deadlineMillis = nextDeadline.coerceAtLeast(0L)
+        ) to true
+    }
+
     /** Reopening resets the timeline to Work 1 and restores progress from logged time. */
     fun reopenedAt(): SessionUpdate = SessionUpdate(
         status = "TODO",
@@ -249,7 +301,9 @@ fun SharedWorkItem.applySessionUpdate(update: SharedWorkItem.SessionUpdate): Sha
     sessionStartedAtMillis = update.sessionStartedAtMillis,
     pomodoroPhase = update.pomodoroPhase,
     currentPeriodIndex = update.currentPeriodIndex,
-    phaseElapsedSeconds = update.phaseElapsedSeconds
+    phaseElapsedSeconds = update.phaseElapsedSeconds,
+    scheduledStartMillis = update.scheduledStartMillis ?: scheduledStartMillis,
+    deadlineMillis = update.deadlineMillis ?: deadlineMillis
 )
 
 object SharedPomodoroEngine {

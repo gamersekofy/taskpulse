@@ -212,29 +212,29 @@ object PhoneWearSyncManager {
                 }
             }
             WearCommandType.CREATE_WORK_ITEM -> {
-                val resolvedProjectId = command.projectId.ifBlank { projects.firstOrNull()?.id.orEmpty() }
-                if (resolvedProjectId.isNotBlank()) {
-                    repo.createWorkItem(
-                        projectId = resolvedProjectId,
-                        title = command.title,
-                        notes = command.notes,
-                        priority = WorkPriority.safeValueOf(command.priority),
-                        scheduledStartMillis = command.scheduledStartMillis,
-                        scheduleHasTime = command.scheduleHasTime,
-                        pomodoroWorkMinutes = command.pomodoroWorkMinutes,
-                        pomodoroBreakMinutes = command.pomodoroBreakMinutes,
-                        pomodoroWorkPeriods = command.pomodoroWorkPeriods,
-                        pomodoroBreakCount = command.pomodoroBreakCount,
-                        deadlineMillis = command.deadlineMillis,
-                        deadlineHasTime = command.deadlineHasTime
-                    )
-                }
+                repo.createWorkItem(
+                    projectId = command.projectId,
+                    title = command.title,
+                    notes = command.notes,
+                    priority = WorkPriority.safeValueOf(command.priority),
+                    scheduledStartMillis = command.scheduledStartMillis,
+                    scheduleHasTime = command.scheduleHasTime,
+                    pomodoroWorkMinutes = command.pomodoroWorkMinutes,
+                    pomodoroBreakMinutes = command.pomodoroBreakMinutes,
+                    pomodoroWorkPeriods = command.pomodoroWorkPeriods,
+                    pomodoroBreakCount = command.pomodoroBreakCount,
+                    deadlineMillis = command.deadlineMillis,
+                    deadlineHasTime = command.deadlineHasTime,
+                    recurrenceType = command.recurrenceType,
+                    recurrenceDaysMask = command.recurrenceDaysMask,
+                    recurrenceIntervalDays = command.recurrenceIntervalDays
+                )
             }
             WearCommandType.UPDATE_WORK_ITEM -> {
                 if (targetItem != null) {
                     repo.updateWorkItemDetails(
                         existingItem = targetItem,
-                        projectId = command.projectId.ifBlank { targetItem.projectId },
+                        projectId = command.projectId,
                         title = command.title,
                         notes = command.notes,
                         priority = WorkPriority.safeValueOf(command.priority),
@@ -245,7 +245,10 @@ object PhoneWearSyncManager {
                         pomodoroWorkPeriods = command.pomodoroWorkPeriods,
                         pomodoroBreakCount = command.pomodoroBreakCount,
                         deadlineMillis = command.deadlineMillis,
-                        deadlineHasTime = command.deadlineHasTime
+                        deadlineHasTime = command.deadlineHasTime,
+                        recurrenceType = command.recurrenceType,
+                        recurrenceDaysMask = command.recurrenceDaysMask,
+                        recurrenceIntervalDays = command.recurrenceIntervalDays
                     )
                 }
             }
@@ -420,6 +423,9 @@ object PhoneWearSyncManager {
         pomodoroPhase = pomodoroPhase,
         currentPeriodIndex = currentPeriodIndex,
         phaseElapsedSeconds = phaseElapsedSeconds,
+        recurrenceType = recurrenceType,
+        recurrenceDaysMask = recurrenceDaysMask,
+        recurrenceIntervalDays = recurrenceIntervalDays,
         createdAtMillis = createdAt?.toDate()?.time ?: 0L,
         updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
     )

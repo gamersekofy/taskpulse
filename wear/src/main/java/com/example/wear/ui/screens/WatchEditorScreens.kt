@@ -41,6 +41,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +69,7 @@ import androidx.compose.foundation.BorderStroke
 import com.example.shared.NlpParsedTask
 import com.example.shared.SchedulingValidators
 import com.example.shared.SharedProject
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchProjectColor
@@ -85,6 +88,7 @@ import com.example.wear.ui.DeadlinePresets
 
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
@@ -100,12 +104,14 @@ import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.WatchUrgentSoonColor
 import com.example.wear.ui.theme.rememberWatchHaptics
 import androidx.wear.compose.foundation.lazy.items
+import kotlinx.coroutines.delay
 
 private enum class PomodoroTunerField(val title: String, val unit: String) {
     WORK_PERIODS("Work Periods", "sessions"),
     WORK_MINUTES("Work Length", "min"),
     BREAK_COUNT("Break Count", "breaks"),
-    BREAK_MINUTES("Break Length", "min")
+    BREAK_MINUTES("Break Length", "min"),
+    INTERVAL_DAYS("Interval", "days")
 }
 
 
@@ -442,7 +448,10 @@ fun WatchWorkItemEditorScreen(
         pomodoroWorkPeriods: Long,
         pomodoroBreakCount: Long,
         deadlineMillis: Long,
-        deadlineHasTime: Boolean
+        deadlineHasTime: Boolean,
+        recurrenceType: String,
+        recurrenceDaysMask: Long,
+        recurrenceIntervalDays: Long
     ) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
@@ -460,10 +469,16 @@ fun WatchWorkItemEditorScreen(
         initialProjectId,
         projects
     ) {
-        existingItem?.projectId?.takeIf { id -> projects.any { it.id == id } }
-            ?: draft?.matchedProjectId?.takeIf { id -> projects.any { it.id == id } }
-            ?: initialProjectId?.takeIf { id -> projects.any { it.id == id } }
-            ?: projects.firstOrNull()?.id.orEmpty()
+        val candidate = existingItem?.projectId
+            ?: draft?.matchedProjectId
+            ?: initialProjectId
+        when {
+            candidate == null -> SharedRecurrenceEngine.INBOX_PROJECT_ID
+            candidate == SharedRecurrenceEngine.INBOX_PROJECT_ID ||
+                candidate == SharedRecurrenceEngine.INBOX_ROUTE_ID -> SharedRecurrenceEngine.INBOX_PROJECT_ID
+            projects.any { it.id == candidate } -> candidate
+            else -> SharedRecurrenceEngine.INBOX_PROJECT_ID
+        }
     }
 
     var projectId by remember(draftKey, defaultProjectId) { mutableStateOf(defaultProjectId) }
@@ -484,9 +499,31 @@ fun WatchWorkItemEditorScreen(
     var deadlineHasTime by remember(draftKey) {
         mutableStateOf(existingItem?.deadlineHasTime ?: draft?.deadlineHasTime ?: false)
     }
+    var recurrenceType by remember(draftKey) {
+        mutableStateOf(
+            SharedRecurrenceEngine.sanitizeType(
+                existingItem?.recurrenceType ?: draft?.recurrenceType ?: SharedRecurrenceEngine.RECURRENCE_NONE
+            )
+        )
+    }
+    var recurrenceDaysMask by remember(draftKey) {
+        mutableLongStateOf(
+            SharedRecurrenceEngine.sanitizeMask(
+                existingItem?.recurrenceDaysMask ?: draft?.recurrenceDaysMask ?: 0L
+            )
+        )
+    }
+    var recurrenceIntervalDays by remember(draftKey) {
+        mutableLongStateOf(
+            SharedRecurrenceEngine.sanitizeInterval(
+                existingItem?.recurrenceIntervalDays ?: draft?.recurrenceIntervalDays ?: 1L
+            )
+        )
+    }
     var showDeadlinePicker by remember(draftKey) { mutableStateOf(false) }
     var showSchedulePicker by remember(draftKey) { mutableStateOf(false) }
     var showProjectPicker by remember(draftKey) { mutableStateOf(false) }
+    var showRecurrenceScreen by remember(draftKey) { mutableStateOf(false) }
     val deadlinePickerState = rememberWatchDateTimePickerState(initialMillis = deadlineMillis)
     val schedulePickerState = rememberWatchDateTimePickerState(initialMillis = scheduledStartMillis)
 
@@ -513,6 +550,7 @@ fun WatchWorkItemEditorScreen(
             workMinutes = workMinutes,
             breakCount = breakCount,
             breakMinutes = breakMinutes,
+            intervalDays = recurrenceIntervalDays.toInt(),
             onChange = { next ->
                 haptics.select()
                 when (activeStepperField!!) {
@@ -523,6 +561,7 @@ fun WatchWorkItemEditorScreen(
                     PomodoroTunerField.WORK_MINUTES -> workMinutes = next.coerceIn(5, 120)
                     PomodoroTunerField.BREAK_COUNT -> breakCount = next.coerceIn(0, workPeriods)
                     PomodoroTunerField.BREAK_MINUTES -> breakMinutes = next.coerceIn(1, 60)
+                    PomodoroTunerField.INTERVAL_DAYS -> recurrenceIntervalDays = next.toLong().coerceIn(1L, 365L)
                 }
             },
             onDone = {
@@ -533,7 +572,32 @@ fun WatchWorkItemEditorScreen(
         return
     }
 
-    if (showProjectPicker && projects.isNotEmpty()) {
+    if (showRecurrenceScreen) {
+        BackHandler { showRecurrenceScreen = false }
+        WatchRecurrenceSubScreen(
+            initialType = recurrenceType,
+            initialDaysMask = recurrenceDaysMask,
+            initialIntervalDays = recurrenceIntervalDays,
+            onConfirm = { pickedType, pickedMask, pickedInterval ->
+                recurrenceType = pickedType
+                recurrenceDaysMask = pickedMask
+                recurrenceIntervalDays = pickedInterval
+                if (SharedRecurrenceEngine.isRecurring(pickedType, pickedMask, pickedInterval) && scheduledStartMillis <= 0L) {
+                    scheduledStartMillis = SharedRecurrenceEngine.initialOccurrenceMillis(
+                        recurrenceType = pickedType,
+                        recurrenceDaysMask = pickedMask,
+                        recurrenceIntervalDays = pickedInterval,
+                        nowMillis = System.currentTimeMillis()
+                    )
+                    scheduleHasTime = false
+                }
+                showRecurrenceScreen = false
+            }
+        )
+        return
+    }
+
+    if (showProjectPicker) {
         BackHandler { showProjectPicker = false }
         WatchProjectPickerSubScreen(
             projects = projects,
@@ -647,7 +711,10 @@ fun WatchWorkItemEditorScreen(
                             workPeriods.toLong(),
                             breakCount.toLong(),
                             deadlineMillis,
-                            deadlineHasTime
+                            deadlineHasTime,
+                            recurrenceType,
+                            recurrenceDaysMask,
+                            recurrenceIntervalDays
                         )
                     }
                 },
@@ -667,7 +734,7 @@ fun WatchWorkItemEditorScreen(
     ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            contentPadding = WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding),
             modifier = Modifier
                 .fillMaxSize()
                 // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
@@ -705,31 +772,31 @@ fun WatchWorkItemEditorScreen(
                 )
             }
 
-            if (projects.isNotEmpty()) {
-                item(key = "wi_project") {
-                    val projAccent = WatchProjectColor.safeValueOf(selectedProject?.colorKey ?: "CORAL")
-                    val projIcon = WatchProjectIcon.safeValueOf(selectedProject?.iconKey ?: "ROCKET")
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.select()
-                            showProjectPicker = true
-                        },
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier
-                            .transformedHeight(this, transformationSpec)
-                            .fillMaxWidth()
-                            .testTag("watch_item_project_picker"),
-                        icon = { WatchProjectBadge(color = projAccent, icon = projIcon, size = 24.dp) },
-                        label = {
-                            Text(
-                                text = selectedProject?.name ?: "Select project",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        secondaryLabel = { Text("Tap to pick project") }
-                    )
-                }
+            item(key = "wi_project") {
+                val isInbox = selectedProject == null
+                val projAccent = if (isInbox) WatchProjectColor.SKY else WatchProjectColor.safeValueOf(selectedProject?.colorKey ?: "CORAL")
+                val badgeVector = selectedProject?.let { WatchProjectIcon.safeValueOf(it.iconKey).vector }
+                    ?: WatchSyncAndEditorIcons.Inbox
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        showProjectPicker = true
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_item_project_picker"),
+                    icon = { WatchProjectBadge(color = projAccent, vector = badgeVector, size = 24.dp) },
+                    label = {
+                        Text(
+                            text = selectedProject?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = { Text("Tap to change workspace") }
+                )
             }
 
             item(key = "wi_notes") {
@@ -1002,6 +1069,50 @@ fun WatchWorkItemEditorScreen(
                 }
             }
 
+            item(key = "wi_repeat_label") {
+                Text(
+                    text = "REPEAT",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+
+            item(key = "wi_repeat_button") {
+                val repeatSummary = SharedRecurrenceEngine.formatSummaryLabel(
+                    recurrenceType = recurrenceType,
+                    recurrenceDaysMask = recurrenceDaysMask,
+                    recurrenceIntervalDays = recurrenceIntervalDays
+                )
+                val isRepeating = SharedRecurrenceEngine.isRecurring(
+                    recurrenceType = recurrenceType,
+                    recurrenceDaysMask = recurrenceDaysMask,
+                    recurrenceIntervalDays = recurrenceIntervalDays
+                )
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        showRecurrenceScreen = true
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_item_repeat_button"),
+                    icon = { Icon(WatchSyncAndEditorIcons.Repeat, contentDescription = null) },
+                    label = {
+                        Text(
+                            text = repeatSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = if (isRepeating) {
+                        { Text("Tap to change schedule") }
+                    } else null
+                )
+            }
+
             if (deadlineWarning != null) {
                 item(key = "wi_deadline_warning") {
                     WatchSchedulingWarningCard(
@@ -1092,7 +1203,7 @@ fun WatchProjectPickerSubScreen(
         ) {
             item(key = "pp_header") {
                 Text(
-                    text = "Pick Project",
+                    text = "Workspace",
                     style = WatchHeroSerifStyle,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -1101,36 +1212,350 @@ fun WatchProjectPickerSubScreen(
                 )
             }
 
+            item(key = "pp_inbox") {
+                val selected = selectedProjectId.isBlank()
+                val itemModifier = Modifier
+                    .transformedHeight(this, transformationSpec)
+                    .fillMaxWidth()
+                    .testTag("watch_project_pick_inbox")
+                val transform = rememberSurfaceTransformation(transformationSpec)
+                if (selected) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            onSelect(SharedRecurrenceEngine.INBOX_PROJECT_ID)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = {
+                            WatchProjectBadge(
+                                color = WatchProjectColor.SKY,
+                                vector = WatchSyncAndEditorIcons.Inbox,
+                                size = 24.dp
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                } else {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onSelect(SharedRecurrenceEngine.INBOX_PROJECT_ID)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = {
+                            WatchProjectBadge(
+                                color = WatchProjectColor.SKY,
+                                vector = WatchSyncAndEditorIcons.Inbox,
+                                size = 24.dp
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+            }
+
             items(projects, key = { it.id }) { proj ->
                 val accent = WatchProjectColor.safeValueOf(proj.colorKey)
                 val icon = WatchProjectIcon.safeValueOf(proj.iconKey)
                 val selected = proj.id == selectedProjectId
-                FilledTonalButton(
-                    onClick = {
-                        haptics.select()
-                        onSelect(proj.id)
-                    },
-                    border = if (selected) BorderStroke(1.5.dp, accent.accent) else null,
-                    transformation = rememberSurfaceTransformation(transformationSpec),
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
-                        .testTag("watch_project_pick_${proj.id}"),
-                    icon = { WatchProjectBadge(color = accent, icon = icon, size = 24.dp) },
-                    label = {
-                        Text(
-                            text = proj.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = if (selected) {
-                        { Text("Selected", color = accent.accent) }
-                    } else {
-                        null
-                    }
-                )
+                val itemModifier = Modifier
+                    .transformedHeight(this, transformationSpec)
+                    .fillMaxWidth()
+                    .testTag("watch_project_pick_${proj.id}")
+                val transform = rememberSurfaceTransformation(transformationSpec)
+                if (selected) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            onSelect(proj.id)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = { WatchProjectBadge(color = accent, icon = icon, size = 24.dp) },
+                        label = {
+                            Text(
+                                text = proj.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                } else {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onSelect(proj.id)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = { WatchProjectBadge(color = accent, icon = icon, size = 24.dp) },
+                        label = {
+                            Text(
+                                text = proj.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun WatchRecurrenceSubScreen(
+    initialType: String,
+    initialDaysMask: Long,
+    initialIntervalDays: Long,
+    onConfirm: (type: String, daysMask: Long, intervalDays: Long) -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+
+    var draftType by remember { mutableStateOf(SharedRecurrenceEngine.sanitizeType(initialType)) }
+    var draftMask by remember { mutableLongStateOf(SharedRecurrenceEngine.sanitizeMask(initialDaysMask)) }
+    var draftInterval by remember { mutableLongStateOf(SharedRecurrenceEngine.sanitizeInterval(initialIntervalDays)) }
+    var showIntervalStepper by remember { mutableStateOf(false) }
+
+    if (showIntervalStepper) {
+        BackHandler { showIntervalStepper = false }
+        PomodoroStepperSubScreen(
+            field = PomodoroTunerField.INTERVAL_DAYS,
+            workPeriods = 1,
+            workMinutes = 25,
+            breakCount = 0,
+            breakMinutes = 5,
+            intervalDays = draftInterval.toInt(),
+            onChange = { next ->
+                haptics.select()
+                draftInterval = next.toLong().coerceIn(1L, 365L)
+                draftType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                draftMask = 0L
+            },
+            onDone = {
+                haptics.confirm()
+                showIntervalStepper = false
+            }
+        )
+        return
+    }
+
+    val toggleDay: (Int) -> Unit = { dayIdx ->
+        haptics.select()
+        val baseMask = if (draftType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS) draftMask else 0L
+        val nextMask = SharedRecurrenceEngine.toggleDayBit(baseMask, dayIdx)
+        if (nextMask == 0L) {
+            draftType = SharedRecurrenceEngine.RECURRENCE_NONE
+            draftMask = 0L
+        } else {
+            draftType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS
+            draftMask = nextMask
+        }
+    }
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+        ) {
+            item(key = "rec_confirm") {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onConfirm(draftType, draftMask, draftInterval)
+                        },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(38.dp)
+                            .testTag("watch_recurrence_confirm_button")
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Apply repeat schedule",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "rec_row_1") {
+                val isOneTime = draftType == SharedRecurrenceEngine.RECURRENCE_NONE
+                val isMon = draftType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS &&
+                    SharedRecurrenceEngine.isDaySelected(draftMask, 0)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            draftType = SharedRecurrenceEngine.RECURRENCE_NONE
+                            draftMask = 0L
+                        },
+                        shape = CircleShape,
+                        colors = if (isOneTime) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(2.06f)
+                            .height(48.dp)
+                            .testTag("watch_recurrence_one_time")
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "One time",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    RecurrenceDayCircleButton(
+                        label = SharedRecurrenceEngine.dayLabelsShort[0],
+                        selected = isMon,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("watch_recurrence_day_0"),
+                        onClick = { toggleDay(0) }
+                    )
+                }
+            }
+
+            item(key = "rec_row_2") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (dayIdx in 1..3) {
+                        val selected = draftType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS &&
+                            SharedRecurrenceEngine.isDaySelected(draftMask, dayIdx)
+                        RecurrenceDayCircleButton(
+                            label = SharedRecurrenceEngine.dayLabelsShort[dayIdx],
+                            selected = selected,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("watch_recurrence_day_$dayIdx"),
+                            onClick = { toggleDay(dayIdx) }
+                        )
+                    }
+                }
+            }
+
+            item(key = "rec_row_3") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (dayIdx in 4..6) {
+                        val selected = draftType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS &&
+                            SharedRecurrenceEngine.isDaySelected(draftMask, dayIdx)
+                        RecurrenceDayCircleButton(
+                            label = SharedRecurrenceEngine.dayLabelsShort[dayIdx],
+                            selected = selected,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("watch_recurrence_day_$dayIdx"),
+                            onClick = { toggleDay(dayIdx) }
+                        )
+                    }
+                }
+            }
+
+            item(key = "rec_interval") {
+                val isInterval = draftType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                val labelText = if (draftInterval == 1L) "Daily (Every 1 day)" else "Every $draftInterval days"
+                val transform = rememberSurfaceTransformation(transformationSpec)
+                val itemModifier = Modifier
+                    .transformedHeight(this, transformationSpec)
+                    .fillMaxWidth()
+                    .testTag("watch_recurrence_interval_toggle")
+                if (isInterval) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            showIntervalStepper = true
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = { Icon(WatchSyncAndEditorIcons.Repeat, contentDescription = null) },
+                        label = { Text(labelText, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = { Text("Tap to change days") }
+                    )
+                } else {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            draftType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                            draftMask = 0L
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = { Icon(WatchSyncAndEditorIcons.Repeat, contentDescription = null) },
+                        label = { Text(labelText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecurrenceDayCircleButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        shape = CircleShape,
+        colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+        contentPadding = PaddingValues(0.dp),
+        modifier = modifier
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -1142,6 +1567,7 @@ private fun PomodoroStepperSubScreen(
     workMinutes: Int,
     breakCount: Int,
     breakMinutes: Int,
+    intervalDays: Int = 1,
     onChange: (Int) -> Unit,
     onDone: () -> Unit
 ) {
@@ -1150,32 +1576,46 @@ private fun PomodoroStepperSubScreen(
         PomodoroTunerField.WORK_MINUTES -> workMinutes to (5..120 step 5)
         PomodoroTunerField.BREAK_COUNT -> breakCount to (0..workPeriods.coerceAtLeast(1))
         PomodoroTunerField.BREAK_MINUTES -> breakMinutes to (1..60)
+        PomodoroTunerField.INTERVAL_DAYS -> intervalDays to (1..365)
     }
     val progressionValues = remember(progression) { progression.toList() }
     val rotaryFocusRequester = rememberRotaryFocusRequester()
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
 
+    LaunchedEffect(field) {
+        delay(50L)
+        runCatching { rotaryFocusRequester.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .requestFocusOnHierarchyActive()
-            .focusRequester(rotaryFocusRequester)
-            .focusable()
+            // Intercept rotary events ABOVE focusable() in the modifier chain so crown ticks
+            // bubble properly regardless of active child focus inside Stepper.
             .onRotaryScrollEvent { event ->
-                rotaryAccumulator += event.verticalScrollPixels
-                val threshold = 36f
-                if (kotlin.math.abs(rotaryAccumulator) >= threshold && progressionValues.isNotEmpty()) {
-                    val steps = (rotaryAccumulator / threshold).toInt()
-                    rotaryAccumulator -= steps * threshold
-                    val idx = progressionValues.indexOf(currentVal).let { if (it < 0) 0 else it }
-                    val nextIdx = (idx + steps).coerceIn(0, progressionValues.lastIndex)
-                    val nextVal = progressionValues[nextIdx]
-                    if (nextVal != currentVal) {
-                        onChange(nextVal)
+                val delta = event.verticalScrollPixels
+                if (delta != 0f) {
+                    if (rotaryAccumulator * delta < 0f) {
+                        rotaryAccumulator = 0f
+                    }
+                    rotaryAccumulator += delta
+                    val threshold = 24f
+                    if (kotlin.math.abs(rotaryAccumulator) >= threshold && progressionValues.isNotEmpty()) {
+                        val steps = (rotaryAccumulator / threshold).toInt()
+                        rotaryAccumulator -= steps * threshold
+                        val idx = progressionValues.indexOf(currentVal).let { if (it < 0) 0 else it }
+                        val nextIdx = (idx + steps).coerceIn(0, progressionValues.lastIndex)
+                        val nextVal = progressionValues[nextIdx]
+                        if (nextVal != currentVal) {
+                            onChange(nextVal)
+                        }
                     }
                 }
                 true
             }
+            .requestFocusOnHierarchyActive()
+            .focusRequester(rotaryFocusRequester)
+            .focusable()
     ) {
         Stepper(
             value = currentVal,

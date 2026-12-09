@@ -61,10 +61,14 @@ service cloud.firestore {
       return phase in ['WORK', 'BREAK'];
     }
 
+    function isValidRecurrenceType(recType) {
+      return recType in ['NONE', 'WEEKLY_DAYS', 'INTERVAL_DAYS'];
+    }
+
     function isValidWorkItem(data, userId) {
       return data.userId is string &&
              data.userId == userId &&
-             isValidId(data.projectId) &&
+             (data.projectId == '' || isValidId(data.projectId)) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.notes is string && data.notes.size() <= 500 &&
              data.priority is string && isValidPriority(data.priority) &&
@@ -73,6 +77,7 @@ service cloud.firestore {
              (!('scheduleHasTime' in data) || data.scheduleHasTime is bool) &&
              data.projectedDurationMinutes is int && data.projectedDurationMinutes >= 1 && data.projectedDurationMinutes <= 1440 &&
              data.deadlineMillis is int && data.deadlineMillis >= 0 &&
+             (!('deadlineHasTime' in data) || data.deadlineHasTime is bool) &&
              data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
              data.elapsedSeconds is int && data.elapsedSeconds >= 0 && data.elapsedSeconds <= 8640000 &&
              data.sessionStartedAtMillis is int && data.sessionStartedAtMillis >= 0 &&
@@ -83,6 +88,9 @@ service cloud.firestore {
              (!('pomodoroPhase' in data) || (data.pomodoroPhase is string && isValidPomodoroPhase(data.pomodoroPhase))) &&
              (!('currentPeriodIndex' in data) || (data.currentPeriodIndex is int && data.currentPeriodIndex >= 1 && data.currentPeriodIndex <= 12)) &&
              (!('phaseElapsedSeconds' in data) || (data.phaseElapsedSeconds is int && data.phaseElapsedSeconds >= 0 && data.phaseElapsedSeconds <= 86400)) &&
+             (!('recurrenceType' in data) || (data.recurrenceType is string && isValidRecurrenceType(data.recurrenceType))) &&
+             (!('recurrenceDaysMask' in data) || (data.recurrenceDaysMask is int && data.recurrenceDaysMask >= 0 && data.recurrenceDaysMask <= 127)) &&
+             (!('recurrenceIntervalDays' in data) || (data.recurrenceIntervalDays is int && data.recurrenceIntervalDays >= 1 && data.recurrenceIntervalDays <= 365)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -134,14 +142,16 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'projectId', 'title', 'notes', 'priority', 'status',
-                         'scheduledStartMillis', 'scheduleHasTime', 'projectedDurationMinutes', 'deadlineMillis',
+                         'scheduledStartMillis', 'scheduleHasTime', 'projectedDurationMinutes',
+                         'deadlineMillis', 'deadlineHasTime',
                          'progressPercent', 'elapsedSeconds', 'sessionStartedAtMillis',
                          'pomodoroWorkMinutes', 'pomodoroBreakMinutes', 'pomodoroWorkPeriods',
                          'pomodoroBreakCount', 'pomodoroPhase', 'currentPeriodIndex',
-                         'phaseElapsedSeconds', 'createdAt', 'updatedAt'
+                         'phaseElapsedSeconds', 'recurrenceType', 'recurrenceDaysMask',
+                         'recurrenceIntervalDays', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidWorkItem(incoming(), userId) &&
-                       exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId));
+                       (incoming().projectId == '' || exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId)));
 
       allow update: if isOwner(userId) &&
                        isValidId(workItemId) &&
@@ -149,17 +159,19 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Action: Edit work item details & Pomodoro configuration (only when not DONE)
+                         // Action: Edit work item details, Pomodoro config, or recurrence (only when not DONE)
                          (
                            existing().status != 'DONE' &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'projectId', 'title', 'notes', 'priority',
-                             'scheduledStartMillis', 'scheduleHasTime', 'projectedDurationMinutes', 'deadlineMillis',
+                             'scheduledStartMillis', 'scheduleHasTime', 'projectedDurationMinutes',
+                             'deadlineMillis', 'deadlineHasTime',
                              'pomodoroWorkMinutes', 'pomodoroBreakMinutes', 'pomodoroWorkPeriods',
                              'pomodoroBreakCount', 'pomodoroPhase', 'currentPeriodIndex',
-                             'phaseElapsedSeconds', 'updatedAt'
+                             'phaseElapsedSeconds', 'recurrenceType', 'recurrenceDaysMask',
+                             'recurrenceIntervalDays', 'updatedAt'
                            ]) &&
-                           exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId))
+                           (incoming().projectId == '' || exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId)))
                          ) ||
                          // Action: Live Pomodoro session transition (start, pause, next phase, complete, progress scrub)
                          (
@@ -167,6 +179,21 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'progressPercent', 'elapsedSeconds', 'sessionStartedAtMillis',
                              'pomodoroPhase', 'currentPeriodIndex', 'phaseElapsedSeconds', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action: Recurring work item completion rollover to next occurrence
+                         (
+                           existing().status != 'DONE' &&
+                           ('recurrenceType' in existing()) &&
+                           existing().recurrenceType in ['WEEKLY_DAYS', 'INTERVAL_DAYS'] &&
+                           incoming().status == 'TODO' &&
+                           incoming().progressPercent == 0 &&
+                           incoming().phaseElapsedSeconds == 0 &&
+                           incoming().sessionStartedAtMillis == 0 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'progressPercent', 'elapsedSeconds', 'sessionStartedAtMillis',
+                             'pomodoroPhase', 'currentPeriodIndex', 'phaseElapsedSeconds',
+                             'scheduledStartMillis', 'deadlineMillis', 'updatedAt'
                            ])
                          ) ||
                          // Action: Reopen a completed work item back to TODO
