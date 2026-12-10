@@ -11,7 +11,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -104,11 +103,13 @@ import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.isFocusHeightMediumOrLarger
 import com.example.ui.isFocusWidthExpandedOrLarger
 import com.example.ui.theme.CondensedStatStyle
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalPulseDensity
 
 private enum class ProjectItemFilter(val label: String) {
     ALL("All"),
     ACTIVE("Active"),
-    DONE("Completed")
+    DONE("Done")
 }
 
 @Composable
@@ -134,6 +135,7 @@ fun ProjectsScreen(
     onSelectProject: ((String?) -> Unit)? = null,
     isProjectDetailOpen: Boolean? = null,
     onSetProjectDetailOpen: ((Boolean) -> Unit)? = null,
+    onOpenProjectDetail: ((String?, Boolean) -> Unit)? = null,
     viewingArchivedProjects: Boolean? = null,
     onSetViewingArchivedProjects: ((Boolean) -> Unit)? = null,
     projectItemFilters: Map<String, String> = emptyMap(),
@@ -149,19 +151,23 @@ fun ProjectsScreen(
     var localFilters by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var localSortOrders by remember { mutableStateOf<Map<String, ProjectItemSortOrder>>(emptyMap()) }
 
-    val activeSelectedId = if (onSelectProject != null) selectedProjectId else localSelectedProjectId
-    val activeDetailOpen = if (onSetProjectDetailOpen != null) (isProjectDetailOpen ?: false) else localIsDetailOpenOnPhone
+    val activeSelectedId = if (onOpenProjectDetail != null || onSelectProject != null) selectedProjectId else localSelectedProjectId
+    val activeDetailOpen = if (onOpenProjectDetail != null || onSetProjectDetailOpen != null) (isProjectDetailOpen ?: false) else localIsDetailOpenOnPhone
     val activeViewingArchived = if (onSetViewingArchivedProjects != null) (viewingArchivedProjects ?: false) else localViewingArchived
     val activeFilters = if (onSetProjectItemFilter != null) projectItemFilters else localFilters
     val activeSortOrders = if (onSetProjectSortOrder != null) projectSortOrders else localSortOrders
 
     val updateSelectedProject: (String?, Boolean) -> Unit = { id, open ->
-        if (onSelectProject != null) {
-            onSelectProject(id)
-            onSetProjectDetailOpen?.invoke(open)
-        } else {
-            localSelectedProjectId = id
-            localIsDetailOpenOnPhone = open
+        when {
+            onOpenProjectDetail != null -> onOpenProjectDetail(id, open)
+            onSelectProject != null -> {
+                onSelectProject(id)
+                onSetProjectDetailOpen?.invoke(open)
+            }
+            else -> {
+                localSelectedProjectId = id
+                localIsDetailOpenOnPhone = open
+            }
         }
     }
     val updateViewingArchived: (Boolean) -> Unit = { archivedView ->
@@ -324,8 +330,7 @@ fun ProjectsScreen(
 
             BackHandler(enabled = showingDetail || activeViewingArchived) {
                 if (showingDetail) {
-                    onSetProjectDetailOpen?.invoke(false)
-                    if (onSetProjectDetailOpen == null) localIsDetailOpenOnPhone = false
+                    updateSelectedProject(activeSelectedId, false)
                 } else if (activeViewingArchived) {
                     updateViewingArchived(false)
                 }
@@ -372,11 +377,7 @@ fun ProjectsScreen(
                             onSetFilter = { key, next -> updateProjectFilter(key, next) },
                             onSetSortOrder = { key, next -> updateProjectSort(key, next) },
                             onBack = {
-                                if (onSetProjectDetailOpen != null) {
-                                    onSetProjectDetailOpen(false)
-                                } else {
-                                    localIsDetailOpenOnPhone = false
-                                }
+                                updateSelectedProject(activeSelectedId, false)
                             },
                             onEditProject = onEditProject,
                             onArchiveProject = onArchiveProject,
@@ -446,7 +447,8 @@ private fun ProjectsListPane(
     onFabExpandedChange: (Boolean) -> Unit
 ) {
     val haptics = rememberExpressiveHaptics()
-    val darkTheme = isSystemInDarkTheme()
+    val density = LocalPulseDensity.current
+    val darkTheme = LocalIsDarkTheme.current
     val listState = rememberLazyListState()
     var pendingDeleteStats by remember { mutableStateOf<ProjectWithStats?>(null) }
 
@@ -464,8 +466,13 @@ private fun ProjectsListPane(
         modifier = Modifier
             .fillMaxSize()
             .testTag("projects_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            start = density.screenHorizontalPadding,
+            end = density.screenHorizontalPadding,
+            top = density.screenTopPadding,
+            bottom = 96.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(density.listSpacing)
     ) {
         if (viewingArchived) {
             item {
@@ -727,7 +734,8 @@ private fun ProjectDetailPane(
     onFabExpandedChange: ((Boolean) -> Unit)? = null
 ) {
     val haptics = rememberExpressiveHaptics()
-    val darkTheme = isSystemInDarkTheme()
+    val density = LocalPulseDensity.current
+    val darkTheme = LocalIsDarkTheme.current
 
     if (stats == null) {
         Box(
@@ -795,8 +803,13 @@ private fun ProjectDetailPane(
     LazyColumn(
         state = detailListState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            start = density.screenHorizontalPadding,
+            end = density.screenHorizontalPadding,
+            top = density.screenTopPadding,
+            bottom = 96.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(density.listSpacing)
     ) {
         item {
             Card(
@@ -1034,13 +1047,19 @@ private fun ProjectDetailPane(
                                     haptics.select()
                                     onSetFilter(project.id, option)
                                 },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 shape = SegmentedButtonDefaults.itemShape(
                                     index = idx,
                                     count = ProjectItemFilter.entries.size
                                 ),
                                 modifier = Modifier.testTag("project_filter_${option.name.lowercase()}")
                             ) {
-                                Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = option.label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -1167,6 +1186,7 @@ private fun WorkspaceSummaryCard(
     onUnarchiveProject: () -> Unit,
     onRequestDeleteProject: () -> Unit
 ) {
+    val density = LocalPulseDensity.current
     val haptics = rememberExpressiveHaptics()
     val project = stats.project
     val isArchived = project.archived
@@ -1176,7 +1196,7 @@ private fun WorkspaceSummaryCard(
     var showProjectMenu by remember { mutableStateOf(false) }
 
     Card(
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(density.cardCornerRadius),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
                 MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1190,7 +1210,7 @@ private fun WorkspaceSummaryCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(density.cardCornerRadius))
             .consumeSecondaryClickForContextMenu {
                 haptics.thud()
                 showProjectMenu = true
@@ -1208,8 +1228,8 @@ private fun WorkspaceSummaryCard(
             .testTag(if (isInbox) "project_card_inbox" else "project_card_${project.id}")
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(density.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

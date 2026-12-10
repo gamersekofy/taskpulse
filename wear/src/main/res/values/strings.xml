@@ -8,8 +8,6 @@
     <string name="notif_action_pause">Pause</string>
     <string name="notif_action_next">Next</string>
     <string name="notif_action_done">Complete</string>
-    <string name="tile_focus_label">Focus Timer</string>
-    <string name="tile_focus_description">Control your active or next Pomodoro focus session.</string>
     <string name="tile_today_label">Today\'s Plan</string>
     <string name="tile_today_description">See today\'s completion progress and next planned work.</string>
     <string name="tile_deadlines_label">Deadline Radar</string>

@@ -2,6 +2,7 @@ package com.example.wear.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,6 +30,7 @@ import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import android.text.format.DateFormat
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -47,11 +51,13 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -59,8 +65,9 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.Slider
-import androidx.wear.compose.material3.SliderDefaults
+import androidx.wear.compose.material3.Stepper
+import androidx.wear.compose.material3.StepperDefaults
+import androidx.wear.compose.material3.StepperLevelIndicator
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -605,7 +612,7 @@ fun WatchWorkItemDetailScreen(
     onReopenItem: (SharedWorkItem) -> Unit,
     onPostponeItem: (SharedWorkItem) -> Unit,
     onDuplicateItem: (SharedWorkItem) -> Unit,
-    onUpdateProgress: (SharedWorkItem, Long) -> Unit,
+    onOpenProgressStepper: (SharedWorkItem) -> Unit,
     onEditItem: (SharedWorkItem) -> Unit,
     onDeleteItem: (SharedWorkItem) -> Unit
 ) {
@@ -647,25 +654,6 @@ fun WatchWorkItemDetailScreen(
             isDone -> 100
             isPaused -> (item.liveProgressFraction(0L) * 100f).toInt().coerceIn(0, 100)
             else -> item.progressPercent.toInt().coerceIn(0, 100)
-        }
-    }
-    val snappedFromItem = snapWatchSliderPercent(livePct)
-    var pendingSliderTarget by remember(item.id) { mutableStateOf<Int?>(null) }
-
-    LaunchedEffect(item.id, snappedFromItem) {
-        val pending = pendingSliderTarget ?: return@LaunchedEffect
-        if (snappedFromItem == pending) {
-            pendingSliderTarget = null
-        }
-    }
-
-    LaunchedEffect(item.id, pendingSliderTarget) {
-        val target = pendingSliderTarget ?: return@LaunchedEffect
-        delay(350L)
-        onUpdateProgress(item, target.toLong())
-        delay(1_200L)
-        if (pendingSliderTarget == target) {
-            pendingSliderTarget = null
         }
     }
 
@@ -785,39 +773,59 @@ fun WatchWorkItemDetailScreen(
             }
 
             item(key = "item_progress_tuner") {
+                val itemScope = this
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    LiveItemProgressLabel(
-                        item = item,
-                        isRunning = isRunning,
-                        isPaused = isPaused,
-                        isDone = isDone,
-                        overridePercent = if (isDone || isReadOnly) null else pendingSliderTarget
-                    )
                     if (!isDone && !isReadOnly) {
-                        val displayedSliderValue = pendingSliderTarget ?: snappedFromItem
-                        Slider(
-                            value = displayedSliderValue,
-                            onValueChange = { nextValue ->
+                        FilledTonalButton(
+                            onClick = {
                                 haptics.select()
-                                pendingSliderTarget = snapWatchSliderPercent(nextValue)
+                                onOpenProgressStepper(item)
                             },
-                            valueProgression = 0..100 step 5,
-                            segmented = true,
-                            colors = SliderDefaults.sliderColors(
-                                selectedBarColor = accent.accent,
-                                unselectedBarColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                selectedBarSeparatorColor = Color.Black.copy(alpha = 0.45f),
-                                unselectedBarSeparatorColor = Color.Black.copy(alpha = 0.45f),
-                                buttonIconColor = accent.accent
-                            ),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(itemScope, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_item_progress_button"),
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = null,
+                                    tint = accent.accent
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "Progress • $livePct%",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            secondaryLabel = {
+                                Text(
+                                    text = "Tap to adjust",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                        WatchLinearProgressBar(
+                            fraction = livePct / 100f,
+                            fillColor = accent.accent,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("watch_item_progress_slider")
+                                .padding(horizontal = 8.dp)
                         )
                     } else {
+                        LiveItemProgressLabel(
+                            item = item,
+                            isRunning = isRunning,
+                            isPaused = isPaused,
+                            isDone = isDone
+                        )
                         WatchLinearProgressBar(
                             fraction = (if (isDone) 100 else livePct) / 100f,
                             fillColor = accent.accent,
@@ -1031,6 +1039,161 @@ fun WatchWorkItemDetailScreen(
             onDeleteItem(item)
         }
     )
+}
+
+@Composable
+fun WatchItemProgressStepperScreen(
+    itemId: String,
+    data: WatchDashboardData,
+    onCommitProgress: (SharedWorkItem, Long) -> Unit,
+    onDone: () -> Unit
+) {
+    val item = (data.workItems + data.archivedWorkItems).firstOrNull { it.id == itemId }
+    if (item == null) {
+        ScreenScaffold { contentPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(contentPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Work item removed", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        return
+    }
+
+    val haptics = rememberWatchHaptics()
+    val project = data.projectFor(item.projectId)
+    val accent = item.accentColor(project)
+    val initialPct = remember(item.id) {
+        val status = item.statusEnum()
+        snapWatchSliderPercent(
+            when (status) {
+                WatchWorkStatus.DONE -> 100
+                WatchWorkStatus.IN_PROGRESS -> (item.liveProgressFraction(System.currentTimeMillis()) * 100f).toInt()
+                WatchWorkStatus.PAUSED -> (item.liveProgressFraction(0L) * 100f).toInt()
+                WatchWorkStatus.TODO -> item.progressPercent.toInt()
+            }
+        )
+    }
+    var stagedPct by remember(item.id) { mutableIntStateOf(initialPct) }
+    val progression = 0..100 step 5
+    val progressionValues = remember { progression.toList() }
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+    var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(item.id) {
+        delay(50L)
+        runCatching { rotaryFocusRequester.requestFocus() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onRotaryScrollEvent { event ->
+                val delta = event.verticalScrollPixels
+                if (delta != 0f) {
+                    if (rotaryAccumulator * delta < 0f) {
+                        rotaryAccumulator = 0f
+                    }
+                    rotaryAccumulator += delta
+                    val threshold = 24f
+                    if (kotlin.math.abs(rotaryAccumulator) >= threshold && progressionValues.isNotEmpty()) {
+                        val steps = (rotaryAccumulator / threshold).toInt()
+                        rotaryAccumulator -= steps * threshold
+                        val idx = progressionValues.indexOf(stagedPct).let { if (it < 0) 0 else it }
+                        val nextIdx = (idx + steps).coerceIn(0, progressionValues.lastIndex)
+                        val nextVal = progressionValues[nextIdx]
+                        if (nextVal != stagedPct) {
+                            haptics.select()
+                            stagedPct = nextVal
+                        }
+                    }
+                }
+                true
+            }
+            .requestFocusOnHierarchyActive()
+            .focusRequester(rotaryFocusRequester)
+            .focusable()
+            .testTag("watch_progress_stepper_screen")
+    ) {
+        Stepper(
+            value = stagedPct,
+            onValueChange = { next ->
+                val snapped = snapWatchSliderPercent(next)
+                if (snapped != stagedPct) {
+                    haptics.select()
+                    stagedPct = snapped
+                }
+            },
+            valueProgression = progression,
+            decreaseIcon = {
+                Icon(
+                    imageVector = WatchTimerAndNotificationIcons.Remove,
+                    contentDescription = "Decrease 5%",
+                    modifier = Modifier.size(StepperDefaults.IconSize)
+                )
+            },
+            increaseIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Increase 5%",
+                    modifier = Modifier.size(StepperDefaults.IconSize)
+                )
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Progress",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent.accent,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$stagedPct%",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.testTag("watch_progress_stepper_value")
+                )
+                CompactButton(
+                    onClick = {
+                        haptics.confirm()
+                        onCommitProgress(item, stagedPct.toLong())
+                        onDone()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.accent,
+                        contentColor = Color.Black
+                    ),
+                    modifier = Modifier.testTag("watch_progress_done_button")
+                ) {
+                    Text(
+                        text = "Done",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        StepperLevelIndicator(
+            value = { stagedPct },
+            valueProgression = progression,
+            modifier = Modifier.align(Alignment.CenterStart)
+        )
+    }
 }
 
 @Composable

@@ -9,10 +9,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.liveupdates.WorkSessionNotificationHelper
+import com.example.settings.AppPreferencesStore
+import com.example.settings.AppThemeMode
+import com.example.settings.UserPreferences
 import com.example.ui.TaskPulseRootApp
 import com.example.ui.theme.TaskPulseTheme
 import com.example.wearsync.PhoneWearSyncManager
@@ -34,12 +40,24 @@ class MainActivity : ComponentActivity() {
         WorkSessionNotificationHelper.ensureChannel(this)
         handleLaunchIntent(intent)
         setContent {
-            TaskPulseTheme {
+            val prefsStore = remember { AppPreferencesStore(applicationContext) }
+            val userPrefs by prefsStore.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
+            val darkTheme = when (userPrefs.themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            TaskPulseTheme(
+                darkTheme = darkTheme,
+                densityMode = userPrefs.spacingDensity
+            ) {
                 TaskPulseRootApp(
                     launchAction = pendingLaunchAction,
                     onConsumeLaunchAction = { pendingLaunchAction = null },
                     pendingWearAuthNodeId = pendingWearAuthNodeId,
-                    onConsumeWearAuthRequest = { pendingWearAuthNodeId = null }
+                    onConsumeWearAuthRequest = { pendingWearAuthNodeId = null },
+                    externalPrefsStore = prefsStore,
+                    externalUserPrefs = userPrefs
                 )
             }
         }

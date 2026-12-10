@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -95,14 +96,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -134,6 +141,7 @@ import com.example.ui.theme.CountdownCondensedLargeStyle
 import com.example.ui.theme.DarkAmberContainer
 import com.example.ui.theme.DarkMintTertiary
 import com.example.ui.theme.DarkOnAmberContainer
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.MintTertiary
 import com.example.ui.theme.OnAmberContainer
 import java.util.Calendar
@@ -311,7 +319,7 @@ fun ProjectEditorSheet(
             )
 
             Text("Color", style = MaterialTheme.typography.titleSmall)
-            val darkTheme = isSystemInDarkTheme()
+            val darkTheme = LocalIsDarkTheme.current
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -837,7 +845,7 @@ fun WorkItemEditorSheet(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            val darkTheme = isSystemInDarkTheme()
+            val darkTheme = LocalIsDarkTheme.current
             val selectorInteraction = remember { MutableInteractionSource() }
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -1301,6 +1309,7 @@ fun WorkItemEditorSheet(
                             value = recurrenceIntervalDays,
                             min = 1,
                             max = 365,
+                            allowDirectNumericInput = true,
                             onChange = { next ->
                                 haptics.sliderStep()
                                 recurrenceIntervalDays = next
@@ -1589,7 +1598,7 @@ private fun WorkspacePickerSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = LocalIsDarkTheme.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1740,7 +1749,7 @@ private fun EditorWarningBanner(
     message: String,
     modifier: Modifier = Modifier
 ) {
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = LocalIsDarkTheme.current
     val bg = if (darkTheme) DarkAmberContainer else AmberContainer
     val fg = if (darkTheme) DarkOnAmberContainer else OnAmberContainer
     Surface(
@@ -1775,8 +1784,33 @@ private fun PomodoroCountStepper(
     min: Int,
     max: Int,
     onChange: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allowDirectNumericInput: Boolean = false
 ) {
+    var isEditingNumber by remember { mutableStateOf(false) }
+    var textValue by remember(value) { mutableStateOf(value.toString()) }
+    val numberFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun commitText() {
+        val parsed = textValue.filter { it.isDigit() }.toIntOrNull()
+        val resolved = (parsed ?: value).coerceIn(min, max)
+        onChange(resolved)
+        textValue = resolved.toString()
+        isEditingNumber = false
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(isEditingNumber) {
+        if (isEditingNumber) {
+            textValue = value.toString()
+            runCatching {
+                numberFocusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1793,21 +1827,83 @@ private fun PomodoroCountStepper(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilledTonalIconButton(
-                    onClick = { if (value > min) onChange(value - 1) },
+                    onClick = {
+                        if (isEditingNumber) commitText()
+                        if (value > min) onChange(value - 1)
+                    },
                     enabled = value > min,
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(38.dp)
                 ) {
                     Icon(Icons.Rounded.Remove, contentDescription = "Decrease $label", modifier = Modifier.size(18.dp))
                 }
-                Text(
-                    text = value.toString(),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.widthIn(min = 36.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
+
+                if (allowDirectNumericInput && isEditingNumber) {
+                    BasicTextField(
+                        value = textValue,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(3)
+                            textValue = digits
+                            digits.toIntOrNull()?.let { n ->
+                                if (n in min..max) onChange(n)
+                            }
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.titleLarge.copy(
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { commitText() }
+                        ),
+                        modifier = Modifier
+                            .widthIn(min = 52.dp, max = 72.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .focusRequester(numberFocusRequester)
+                            .onFocusChanged { state ->
+                                if (!state.isFocused && isEditingNumber) {
+                                    commitText()
+                                }
+                            }
+                            .testTag("stepper_numeric_input")
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(min = 44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .then(
+                                if (allowDirectNumericInput) {
+                                    Modifier
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
+                                        .clickable { isEditingNumber = true }
+                                        .testTag("stepper_value_button")
+                                } else Modifier
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = value.toString(),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = if (allowDirectNumericInput) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
                 FilledIconButton(
-                    onClick = { if (value < max) onChange(value + 1) },
+                    onClick = {
+                        if (isEditingNumber) commitText()
+                        if (value < max) onChange(value + 1)
+                    },
                     enabled = value < max,
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(38.dp)
@@ -1920,7 +2016,7 @@ fun WorkItemDetailSheet(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val darkTheme = isSystemInDarkTheme()
+                    val darkTheme = LocalIsDarkTheme.current
                     val mintTone = if (darkTheme) DarkMintTertiary else MintTertiary
                     val workAccent = project?.accent?.vibrantColor(darkTheme) ?: MaterialTheme.colorScheme.primary
                     val labelText = when {

@@ -52,6 +52,7 @@ import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.isFocusHeightMediumOrLarger
 import com.example.ui.isFocusWidthExpandedOrLarger
+import com.example.ui.theme.LocalPulseDensity
 
 @Composable
 fun FocusScreen(
@@ -127,6 +128,7 @@ fun FocusScreen(
             onFabExpandedChange(isAtTop)
         }
 
+        val density = LocalPulseDensity.current
         if (isTabletSplit) {
             Row(
                 modifier = Modifier
@@ -139,8 +141,8 @@ fun FocusScreen(
                     modifier = Modifier
                         .weight(1.15f)
                         .fillMaxHeight(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    contentPadding = PaddingValues(top = density.screenTopPadding, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(density.listSpacing)
                 ) {
                     item {
                         FocusHeroSection(
@@ -168,8 +170,8 @@ fun FocusScreen(
                     modifier = Modifier
                         .weight(0.95f)
                         .fillMaxHeight(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(top = density.screenTopPadding, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(density.listSpacing)
                 ) {
                     item {
                         Text(
@@ -206,8 +208,13 @@ fun FocusScreen(
             LazyColumn(
                 state = phoneListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(
+                    start = density.screenHorizontalPadding,
+                    end = density.screenHorizontalPadding,
+                    top = density.screenTopPadding,
+                    bottom = 96.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(density.listSpacing)
             ) {
                 item {
                     FocusHeroSection(

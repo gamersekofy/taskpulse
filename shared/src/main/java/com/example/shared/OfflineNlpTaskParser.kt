@@ -64,7 +64,7 @@ object OfflineNlpTaskParser {
     )
 
     private const val DATE_EXPR_CORE =
-        "(?:today|tonight|tomorrow|tmrw|in\\s+\\d+\\s+(?:day|days|week|weeks)|(?:this\\s+|next\\s+)?(?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\s+\\d{1,2}(?:st|nd|rd|th)?)"
+        "(?:today|tonight|tomorrow|tmrw|in\\s+\\d+\\s+(?:day|days|week|weeks)|(?:this\\s+|next\\s+)?(?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\s+\\d{1,2}(?:st|nd|rd|th)?|(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)\\s+of\\s+(?:this|next)\\s+month|the\\s+\\d{1,2}(?:st|nd|rd|th))"
 
     private const val TIME_EXPR_CORE =
         "(?:(?:at\\s+|@)?(?:\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)|\\d{1,2}:\\d{2}|noon|midnight)|this\\s+(?:morning|afternoon|evening))"
@@ -468,6 +468,26 @@ object OfflineNlpTaskParser {
                                 cal.add(Calendar.YEAR, 1)
                             }
                             matchedDate = true
+                        }
+                    } else {
+                        val ordinalMonthMatch = Regex("""\b(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)(?:\s+of\s+(this|next)\s+month)?\b""")
+                            .find(lower)
+                        if (ordinalMonthMatch != null) {
+                            val day = ordinalMonthMatch.groupValues[1].toIntOrNull()
+                            val monthQualifier = ordinalMonthMatch.groupValues[2]
+                            if (day != null && day in 1..31) {
+                                if (monthQualifier == "next") {
+                                    cal.add(Calendar.MONTH, 1)
+                                }
+                                val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+                                cal.set(Calendar.DAY_OF_MONTH, day.coerceAtMost(maxDay))
+                                if (monthQualifier.isEmpty() && cal.timeInMillis < nowMillis - 86_400_000L) {
+                                    cal.add(Calendar.MONTH, 1)
+                                    val nextMax = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+                                    cal.set(Calendar.DAY_OF_MONTH, day.coerceAtMost(nextMax))
+                                }
+                                matchedDate = true
+                            }
                         }
                     }
                 }

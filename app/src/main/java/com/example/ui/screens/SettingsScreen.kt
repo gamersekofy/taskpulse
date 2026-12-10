@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,6 +58,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -82,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import com.example.nlp.AiCoreDiagnosticInfo
 import com.example.nlp.AiCoreSupportStatus
 import com.example.nlp.AiCoreTaskEnhancer
+import com.example.settings.AppThemeMode
+import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
 import com.example.ui.components.rememberExpressiveHaptics
 
@@ -121,6 +128,8 @@ fun SettingsScreen(
     onSetHapticsEnabled: (Boolean) -> Unit,
     onSetSmartCaptureAiEnabled: (Boolean) -> Unit,
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
+    onSetThemeMode: (AppThemeMode) -> Unit = {},
+    onSetSpacingDensity: (UiDensityMode) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onSignOut: () -> Unit,
@@ -235,6 +244,14 @@ fun SettingsScreen(
                             haptics.select()
                             onSetLiveUpdateAlertsEnabled(it)
                         },
+                        onSetThemeMode = {
+                            haptics.select()
+                            onSetThemeMode(it)
+                        },
+                        onSetSpacingDensity = {
+                            haptics.select()
+                            onSetSpacingDensity(it)
+                        },
                         onRequestNotificationPermission = onRequestNotificationPermission,
                         onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                         onSignOut = {
@@ -279,6 +296,8 @@ private fun MainSettingsContent(
     onSetHapticsEnabled: (Boolean) -> Unit,
     onSetSmartCaptureAiEnabled: (Boolean) -> Unit,
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
+    onSetThemeMode: (AppThemeMode) -> Unit,
+    onSetSpacingDensity: (UiDensityMode) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onSignOut: () -> Unit
@@ -315,6 +334,44 @@ private fun MainSettingsContent(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
+        }
+
+        // Appearance (Theme & Layout Density)
+        item {
+            SettingsGroupSection(title = "Appearance") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SettingsSegmentedChoiceRow(
+                        title = "Theme",
+                        subtitle = "Choose light, dark, or match device settings",
+                        icon = Icons.Rounded.Contrast,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        options = AppThemeMode.entries,
+                        selected = preferences.themeMode,
+                        labelFor = { it.label },
+                        onSelect = onSetThemeMode,
+                        position = SegmentPosition.TOP,
+                        rowTagPrefix = "settings_theme"
+                    )
+                    SettingsSegmentedChoiceRow(
+                        title = "Layout Density",
+                        subtitle = if (preferences.spacingDensity == UiDensityMode.COMPACT) {
+                            "Compact spacing for denser lists & cards"
+                        } else {
+                            "Relaxed expressive spacing (default)"
+                        },
+                        icon = Icons.Rounded.ViewAgenda,
+                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        options = UiDensityMode.entries,
+                        selected = preferences.spacingDensity,
+                        labelFor = { it.label },
+                        onSelect = onSetSpacingDensity,
+                        position = SegmentPosition.BOTTOM,
+                        rowTagPrefix = "settings_density"
+                    )
+                }
+            }
         }
 
         // Focus & Scheduling
@@ -975,6 +1032,74 @@ private fun SettingsToggleRow(
                 onCheckedChange = onCheckedChange,
                 modifier = Modifier.testTag(switchTag)
             )
+        }
+    }
+}
+
+@Composable
+private fun <T> SettingsSegmentedChoiceRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    iconContainerColor: Color,
+    iconTint: Color,
+    options: List<T>,
+    selected: T,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit,
+    position: SegmentPosition,
+    rowTagPrefix: String
+) {
+    Surface(
+        shape = segmentShape(position),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                SettingsCircularIcon(
+                    icon = icon,
+                    containerColor = iconContainerColor,
+                    iconTint = iconTint
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                options.forEachIndexed { idx, item ->
+                    val label = labelFor(item)
+                    SegmentedButton(
+                        selected = item == selected,
+                        onClick = { onSelect(item) },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("${rowTagPrefix}_${label.lowercase()}")
+                    ) {
+                        Text(label, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
         }
     }
 }

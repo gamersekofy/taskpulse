@@ -1,7 +1,6 @@
 package com.example.data
 
 import androidx.annotation.Keep
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Bolt
@@ -41,6 +40,7 @@ import com.example.ui.theme.DarkSkyAccent
 import com.example.ui.theme.DarkSkyContainer
 import com.example.ui.theme.IndigoContainer
 import com.example.ui.theme.IndigoSecondary
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.MintContainer
 import com.example.ui.theme.MintTertiary
 import com.example.ui.theme.OnAmberContainer
@@ -133,19 +133,19 @@ enum class ProjectColor(
     );
 
     @Composable
-    fun vibrantColor(darkTheme: Boolean = isSystemInDarkTheme()): Color =
+    fun vibrantColor(darkTheme: Boolean = LocalIsDarkTheme.current): Color =
         if (darkTheme) darkAccent else solid
 
     @Composable
-    fun onVibrantColor(darkTheme: Boolean = isSystemInDarkTheme()): Color =
+    fun onVibrantColor(darkTheme: Boolean = LocalIsDarkTheme.current): Color =
         if (darkTheme) Color(0xFF13111C) else Color.White
 
     @Composable
-    fun badgeContainerColor(darkTheme: Boolean = isSystemInDarkTheme()): Color =
+    fun badgeContainerColor(darkTheme: Boolean = LocalIsDarkTheme.current): Color =
         if (darkTheme) darkContainer else container
 
     @Composable
-    fun badgeContentColor(darkTheme: Boolean = isSystemInDarkTheme()): Color =
+    fun badgeContentColor(darkTheme: Boolean = LocalIsDarkTheme.current): Color =
         if (darkTheme) darkOnContainer else onContainer
 
     companion object {

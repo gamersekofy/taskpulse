@@ -13,11 +13,51 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.example.settings.UiDensityMode
+
+@Immutable
+data class PulseDensityTokens(
+    val isCompact: Boolean = false,
+    val screenHorizontalPadding: Dp = 16.dp,
+    val screenTopPadding: Dp = 12.dp,
+    val listSpacing: Dp = 12.dp,
+    val cardPadding: Dp = 16.dp,
+    val cardVerticalSpacing: Dp = 10.dp,
+    val cardCornerRadius: Dp = 26.dp,
+    val pillCornerRadius: Dp = 18.dp,
+    val chipHorizontalSpacing: Dp = 8.dp,
+    val chipVerticalSpacing: Dp = 6.dp,
+    val sectionTopPadding: Dp = 6.dp
+) {
+    companion object {
+        val Relaxed = PulseDensityTokens()
+        val Compact = PulseDensityTokens(
+            isCompact = true,
+            screenHorizontalPadding = 12.dp,
+            screenTopPadding = 8.dp,
+            listSpacing = 8.dp,
+            cardPadding = 11.dp,
+            cardVerticalSpacing = 6.dp,
+            cardCornerRadius = 16.dp,
+            pillCornerRadius = 10.dp,
+            chipHorizontalSpacing = 6.dp,
+            chipVerticalSpacing = 4.dp,
+            sectionTopPadding = 2.dp
+        )
+    }
+}
+
+val LocalPulseDensity = staticCompositionLocalOf { PulseDensityTokens.Relaxed }
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
 internal val ExpressiveDarkColorScheme = darkColorScheme(
     primary = DarkCoralPrimary,
@@ -83,11 +123,20 @@ val TaskPulseShapes = Shapes(
     extraLarge = RoundedCornerShape(36.dp)
 )
 
+val CompactTaskPulseShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp)
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TaskPulseTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    densityMode: UiDensityMode = UiDensityMode.RELAXED,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -97,6 +146,16 @@ fun TaskPulseTheme(
         }
         darkTheme -> ExpressiveDarkColorScheme
         else -> ExpressiveLightColorScheme
+    }
+    val densityTokens = if (densityMode == UiDensityMode.COMPACT) {
+        PulseDensityTokens.Compact
+    } else {
+        PulseDensityTokens.Relaxed
+    }
+    val shapes = if (densityMode == UiDensityMode.COMPACT) {
+        CompactTaskPulseShapes
+    } else {
+        TaskPulseShapes
     }
 
     val view = LocalView.current
@@ -114,11 +173,16 @@ fun TaskPulseTheme(
         }
     }
 
-    MaterialExpressiveTheme(
-        colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
-        shapes = TaskPulseShapes,
-        typography = TaskPulseTypography,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalPulseDensity provides densityTokens,
+        LocalIsDarkTheme provides darkTheme
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
+            shapes = shapes,
+            typography = TaskPulseTypography,
+            content = content
+        )
+    }
 }

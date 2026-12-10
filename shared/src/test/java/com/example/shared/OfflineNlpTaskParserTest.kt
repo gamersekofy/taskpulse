@@ -93,4 +93,23 @@ class OfflineNlpTaskParserTest {
         assertEquals(3L, intervalTask.recurrenceIntervalDays)
         assertTrue(intervalTask.scheduledStartMillis > 0L)
     }
+
+    @Test
+    fun parsesOrdinalDayOfThisMonth() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 9, 9, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val parsed = OfflineNlpTaskParser.parse(
+            input = "Cancel gym membership on the 18th of this month",
+            projects = emptyList(),
+            nowMillis = now
+        )
+
+        assertTrue(parsed.scheduledStartMillis > now)
+        val cal = Calendar.getInstance().apply { timeInMillis = parsed.scheduledStartMillis }
+        assertEquals(Calendar.DECEMBER, cal.get(Calendar.MONTH))
+        assertEquals(18, cal.get(Calendar.DAY_OF_MONTH))
+    }
 }

@@ -33,7 +33,12 @@ import com.example.data.WorkStatus
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.nlp.AiCoreDiagnosticInfo
 import com.example.nlp.AiCoreSupportStatus
+import com.example.nlp.AiCoreTaskEnhancer
+import com.example.settings.AppThemeMode
+import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
+import com.example.shared.NlpParseSource
+import com.example.shared.NlpParsedTask
 import com.example.ui.DashboardData
 import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.screens.ProjectsScreen
@@ -313,6 +318,8 @@ class UiFixesAndSettingsTest {
 
         // Main Settings sections visible
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Appearance").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Focus & Scheduling"))
         composeRule.onNodeWithText("Focus & Scheduling").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Live Updates & Alerts"))
         composeRule.onNodeWithText("Live Updates & Alerts").assertIsDisplayed()
@@ -524,5 +531,72 @@ class UiFixesAndSettingsTest {
         composeRule.onNodeWithTag("project_name_input").performTextInput("Thesis")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("6 / 60", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun appearanceSettings_defaultsToSystemAndRelaxedAndUpdatesModeAndDensity() {
+        var currentPrefs = UserPreferences()
+        assertEquals(AppThemeMode.SYSTEM, currentPrefs.themeMode)
+        assertEquals(UiDensityMode.RELAXED, currentPrefs.spacingDensity)
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                SettingsScreen(
+                    userDisplayName = "Uzair",
+                    userEmail = "uzair@example.com",
+                    preferences = currentPrefs,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    onClose = {},
+                    onSetDefaultWorkMinutes = {},
+                    onSetDefaultBreakMinutes = {},
+                    onSetDefaultWorkPeriods = {},
+                    onResetFocusDefaults = {},
+                    onSetHapticsEnabled = {},
+                    onSetSmartCaptureAiEnabled = {},
+                    onSetLiveUpdateAlertsEnabled = {},
+                    onSetThemeMode = { currentPrefs = currentPrefs.copy(themeMode = it) },
+                    onSetSpacingDensity = { currentPrefs = currentPrefs.copy(spacingDensity = it) },
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onSignOut = {},
+                    checkAiCoreSupport = {
+                        AiCoreDiagnosticInfo(
+                            status = AiCoreSupportStatus.UNAVAILABLE,
+                            headline = "Unavailable",
+                            summary = "Test",
+                            deviceModel = "Test",
+                            androidVersionLabel = "Android 16"
+                        )
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_theme_light").performClick()
+        assertEquals(AppThemeMode.LIGHT, currentPrefs.themeMode)
+
+        composeRule.onNodeWithTag("settings_density_compact").performClick()
+        assertEquals(UiDensityMode.COMPACT, currentPrefs.spacingDensity)
+    }
+
+    @Test
+    fun aiCoreTaskEnhancer_mergeAiJsonAppliesRefinedTitleAndComputedDate() {
+        val offline = NlpParsedTask(
+            rawInput = "Messy fallback note",
+            title = "Messy fallback note"
+        )
+        val merged = AiCoreTaskEnhancer.mergeAiJson(
+            rawJson = """{"title":"Ping Sally about gym membership","priority":"HIGH","scheduleDate":"2026-12-16","scheduleTime":"10:30"}""",
+            offline = offline,
+            projects = emptyList()
+        )
+
+        assertEquals(NlpParseSource.AICORE, merged.source)
+        assertEquals("Ping Sally about gym membership", merged.title)
+        assertEquals("HIGH", merged.priority)
+        assertTrue(merged.scheduleHasTime)
+        assertTrue(merged.scheduledStartMillis > 0L)
     }
 }

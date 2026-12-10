@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -85,6 +86,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,8 +97,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -172,7 +176,9 @@ fun TaskPulseRootApp(
     launchAction: String? = null,
     onConsumeLaunchAction: () -> Unit = {},
     pendingWearAuthNodeId: String? = null,
-    onConsumeWearAuthRequest: () -> Unit = {}
+    onConsumeWearAuthRequest: () -> Unit = {},
+    externalPrefsStore: AppPreferencesStore? = null,
+    externalUserPrefs: UserPreferences? = null
 ) {
     var currentUser by remember { mutableStateOf(auth.currentUser) }
     val context = LocalContext.current
@@ -231,7 +237,9 @@ fun TaskPulseRootApp(
             AuthenticatedTaskPulse(
                 user = user,
                 launchAction = launchAction,
-                onConsumeLaunchAction = onConsumeLaunchAction
+                onConsumeLaunchAction = onConsumeLaunchAction,
+                externalPrefsStore = externalPrefsStore,
+                externalUserPrefs = externalUserPrefs
             )
         }
     }
@@ -242,12 +250,17 @@ fun TaskPulseRootApp(
 private fun AuthenticatedTaskPulse(
     user: FirebaseUser,
     launchAction: String? = null,
-    onConsumeLaunchAction: () -> Unit = {}
+    onConsumeLaunchAction: () -> Unit = {},
+    externalPrefsStore: AppPreferencesStore? = null,
+    externalUserPrefs: UserPreferences? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val prefsStore = remember(context) { AppPreferencesStore(context.applicationContext) }
-    val userPrefs by prefsStore.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
+    val prefsStore = remember(context, externalPrefsStore) {
+        externalPrefsStore ?: AppPreferencesStore(context.applicationContext)
+    }
+    val collectedPrefs by prefsStore.preferences.collectAsStateWithLifecycle(initialValue = externalUserPrefs ?: UserPreferences())
+    val userPrefs = externalUserPrefs ?: collectedPrefs
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     CompositionLocalProvider(LocalHapticsEnabled provides userPrefs.hapticsEnabled) {
@@ -468,6 +481,13 @@ private fun AuthenticatedTaskPulse(
         TopAppBarDefaults.windowInsets
     }
 
+    val density = LocalDensity.current
+    var bottomNavHeightPx by remember { mutableIntStateOf(0) }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val extraImeBottomPaddingDp = with(density) {
+        (imeBottomPx - bottomNavHeightPx).coerceAtLeast(0).toDp()
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     NavigationSuiteScaffoldLayout(
         layoutType = layoutType,
@@ -478,7 +498,13 @@ private fun AuthenticatedTaskPulse(
             )
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = if (useNavRail) Modifier.fillMaxHeight() else Modifier.fillMaxWidth()
+                modifier = if (useNavRail) {
+                    Modifier.fillMaxHeight()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { bottomNavHeightPx = it.height }
+                }
             ) {
                 Box(
                     modifier = if (useNavRail) {
@@ -734,7 +760,10 @@ private fun AuthenticatedTaskPulse(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
-                    .imePadding()
+                    .then(
+                        if (useNavRail) Modifier.imePadding()
+                        else Modifier.padding(bottom = extraImeBottomPaddingDp)
+                    )
             ) {
                 when (val state = dashboardState) {
                     UiState.Loading -> {
@@ -890,13 +919,8 @@ private fun AuthenticatedTaskPulse(
                                     onArchiveProject = { proj -> viewModel.setProjectArchived(proj, archived = true) },
                                     onUnarchiveProject = { proj -> viewModel.setProjectArchived(proj, archived = false) },
                                     selectedProjectId = selectedProjectId,
-                                    onSelectProject = { projId ->
-                                        viewModel.selectProject(projId, isProjectDetailOpen)
-                                    },
+                                    onOpenProjectDetail = viewModel::selectProject,
                                     isProjectDetailOpen = isProjectDetailOpen,
-                                    onSetProjectDetailOpen = { open ->
-                                        viewModel.selectProject(selectedProjectId, open)
-                                    },
                                     viewingArchivedProjects = viewingArchivedProjects,
                                     onSetViewingArchivedProjects = viewModel::setViewingArchivedProjects,
                                     projectItemFilters = projectItemFilters,
@@ -1069,6 +1093,8 @@ private fun AuthenticatedTaskPulse(
             onSetHapticsEnabled = { enabled -> scope.launch { prefsStore.setHapticsEnabled(enabled) } },
             onSetSmartCaptureAiEnabled = { enabled -> scope.launch { prefsStore.setSmartCaptureAiEnabled(enabled) } },
             onSetLiveUpdateAlertsEnabled = { enabled -> scope.launch { prefsStore.setLiveUpdateAlertsEnabled(enabled) } },
+            onSetThemeMode = { mode -> scope.launch { prefsStore.setThemeMode(mode) } },
+            onSetSpacingDensity = { densityMode -> scope.launch { prefsStore.setSpacingDensity(densityMode) } },
             onRequestNotificationPermission = requestNotificationPermission,
             onOpenLiveUpdateSettings = {
                 context.startActivity(

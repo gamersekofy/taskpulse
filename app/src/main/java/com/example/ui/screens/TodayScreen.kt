@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -93,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.toShared
+import com.example.nlp.AiCoreEnhancementState
 import com.example.nlp.AiCoreTaskEnhancer
 import com.example.shared.NlpParsedTask
 import com.example.shared.SharedRecurrenceEngine
@@ -110,6 +110,8 @@ import com.example.ui.isFocusWidthExpandedOrLarger
 import com.example.ui.sheets.WorkItemDraft
 import com.example.ui.theme.CondensedStatStyle
 import com.example.ui.theme.DarkMintTertiary
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalPulseDensity
 import com.example.ui.theme.MintTertiary
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -189,6 +191,7 @@ fun TodayScreen(
             onFabExpandedChange(isAtTop)
         }
 
+        val density = LocalPulseDensity.current
         if (isTabletSplit) {
             Row(
                 modifier = Modifier
@@ -201,8 +204,8 @@ fun TodayScreen(
                     modifier = Modifier
                         .weight(0.95f)
                         .fillMaxHeight(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    contentPadding = PaddingValues(top = density.screenTopPadding, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(density.listSpacing)
                 ) {
                     item {
                         TodayProgressCard(data = data, nowMillis = nowMillis)
@@ -228,8 +231,8 @@ fun TodayScreen(
                     modifier = Modifier
                         .weight(1.25f)
                         .fillMaxHeight(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(top = density.screenTopPadding, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(density.listSpacing)
                 ) {
                     if (overdueItems.isNotEmpty()) {
                         item {
@@ -303,8 +306,13 @@ fun TodayScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("today_list"),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(
+                    start = density.screenHorizontalPadding,
+                    end = density.screenHorizontalPadding,
+                    top = density.screenTopPadding,
+                    bottom = 96.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(density.listSpacing)
             ) {
                 item {
                     TodayProgressCard(data = data, nowMillis = nowMillis)
@@ -504,10 +512,13 @@ internal fun QuickCaptureCard(
     val focusRequester = remember { FocusRequester() }
     val idleFocusRequester = remember { FocusRequester() }
 
+    val density = LocalPulseDensity.current
     var rawInput by rememberSaveable { mutableStateOf("") }
     var isFocused by remember { mutableStateOf(false) }
     var isBlurSinkActive by remember { mutableStateOf(false) }
     var aiEnhanced by remember { mutableStateOf<NlpParsedTask?>(null) }
+    var aiStateLabel by remember { mutableStateOf<String?>(null) }
+    var aiStateIsProminent by remember { mutableStateOf(false) }
     var suppressProject by remember { mutableStateOf(false) }
     var suppressSchedule by remember { mutableStateOf(false) }
     var suppressDeadline by remember { mutableStateOf(false) }
@@ -544,6 +555,8 @@ internal fun QuickCaptureCard(
             suppressPriority = false
             suppressRecurrence = false
             aiEnhanced = null
+            aiStateLabel = null
+            aiStateIsProminent = false
         }
     }
 
@@ -557,19 +570,42 @@ internal fun QuickCaptureCard(
 
     LaunchedEffect(rawInput, data.projects, smartCaptureAiEnabled) {
         aiEnhanced = null
+        aiStateLabel = null
+        aiStateIsProminent = false
         val trimmed = rawInput.trim()
-        if (smartCaptureAiEnabled && trimmed.length >= 6) {
+        if (trimmed.length >= 6) {
+            if (!smartCaptureAiEnabled) {
+                aiStateLabel = "Offline parser"
+                return@LaunchedEffect
+            }
             delay(450L)
+            aiStateLabel = "AI reading…"
             val snapshotOffline = AiCoreTaskEnhancer.parseInstant(trimmed, data.projects, nowMillis)
-            val enhanced = AiCoreTaskEnhancer.enhanceWithAiCore(
+            val outcome = AiCoreTaskEnhancer.enhanceWithAiCoreOutcome(
                 rawInput = trimmed,
                 projects = data.projects,
                 offlineResult = snapshotOffline,
                 nowMillis = nowMillis,
                 enabled = true
             )
-            if (enhanced.source == com.example.shared.NlpParseSource.AICORE) {
-                aiEnhanced = enhanced
+            when (outcome.state) {
+                AiCoreEnhancementState.ENHANCED -> {
+                    aiEnhanced = outcome.parsedTask
+                    aiStateLabel = "AI refined"
+                    aiStateIsProminent = true
+                }
+                AiCoreEnhancementState.NO_CHANGES -> {
+                    aiStateLabel = "AI ready"
+                    aiStateIsProminent = false
+                }
+                AiCoreEnhancementState.TIMED_OUT -> {
+                    aiStateLabel = "Offline parser"
+                    aiStateIsProminent = false
+                }
+                AiCoreEnhancementState.UNAVAILABLE -> {
+                    aiStateLabel = "Local NLP"
+                    aiStateIsProminent = false
+                }
             }
         }
     }
@@ -606,7 +642,7 @@ internal fun QuickCaptureCard(
     }
 
     Card(
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(density.cardCornerRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth()
@@ -614,20 +650,48 @@ internal fun QuickCaptureCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(density.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text("Quick Capture", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text("Quick Capture", style = MaterialTheme.typography.titleMedium)
+                }
+                aiStateLabel?.let { statusText ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (aiStateIsProminent) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (aiStateIsProminent) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.testTag("quick_capture_ai_status_chip")
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
 
             Box(
@@ -868,10 +932,11 @@ internal fun TodayProgressCard(
         )
     }
 
-    val darkTheme = isSystemInDarkTheme()
+    val density = LocalPulseDensity.current
+    val darkTheme = LocalIsDarkTheme.current
     val mintTone = if (darkTheme) DarkMintTertiary else MintTertiary
     Card(
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(density.cardCornerRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth()
@@ -879,7 +944,7 @@ internal fun TodayProgressCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
+                .padding(density.cardPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {

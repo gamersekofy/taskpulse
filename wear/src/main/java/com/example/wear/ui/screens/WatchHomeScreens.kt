@@ -1,5 +1,11 @@
 package com.example.wear.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,8 +29,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,7 +91,9 @@ import com.example.wear.data.accentColor
 import com.example.wear.data.priorityEnum
 import com.example.wear.data.snapshot
 import com.example.wear.data.statusEnum
+import com.example.wear.ui.components.WatchDateTimePicker
 import com.example.wear.ui.components.WatchDeadlineChip
+import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.rememberNow
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
@@ -94,7 +108,9 @@ import com.example.wear.ui.theme.WatchCountdownLargeStyle
 import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.WatchUrgentCriticalColor
 import com.example.wear.ui.theme.rememberWatchHaptics
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 
@@ -109,8 +125,6 @@ fun WatchFocusPage(
     onAdvancePhase: (SharedWorkItem) -> Unit,
     onCompleteSession: (SharedWorkItem) -> Unit,
     onInspectItem: (SharedWorkItem) -> Unit,
-    onAddWorkItem: () -> Unit,
-    onQuickAdd: () -> Unit,
     onOpenAccount: () -> Unit
 ) {
     val activeItem = data.activeRunningItem
@@ -243,37 +257,7 @@ fun WatchFocusPage(
                         )
                     }
                 }
-
-                item(key = "focus_active_actions") {
-                    WatchWorkItemActionsRow(
-                        addTestTag = "watch_focus_add_item_button",
-                        quickAddTestTag = "watch_focus_quick_add_button",
-                        onAddItem = {
-                            haptics.select()
-                            onAddWorkItem()
-                        },
-                        onQuickAdd = {
-                            haptics.select()
-                            onQuickAdd()
-                        }
-                    )
-                }
             } else {
-                item(key = "focus_top_actions") {
-                    WatchWorkItemActionsRow(
-                        addTestTag = "watch_focus_add_item_button",
-                        quickAddTestTag = "watch_focus_quick_add_button",
-                        onAddItem = {
-                            haptics.select()
-                            onAddWorkItem()
-                        },
-                        onQuickAdd = {
-                            haptics.select()
-                            onQuickAdd()
-                        }
-                    )
-                }
-
                 if (data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
                     item(key = "setup_banner") {
                         WatchUnlinkedBannerCard(
@@ -314,10 +298,8 @@ fun WatchFocusPage(
                 } else {
                     item(key = "empty_focus") {
                         Card(
-                            onClick = {
-                                haptics.select()
-                                onAddWorkItem()
-                            },
+                            onClick = {},
+                            enabled = false,
                             transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier
                                 .transformedHeight(this, transformationSpec)
@@ -336,7 +318,7 @@ fun WatchFocusPage(
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = "Tap + above to plan your next Pomodoro sprint.",
+                                    text = "Add or pick a work item in Today to start a Pomodoro sprint.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -755,6 +737,15 @@ fun WatchTodayPage(
     }
     val todayDateLabel = remember(todayBucket) {
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now))
+    }
+
+    var previousHideOverdue by remember { mutableStateOf(hideOverdue) }
+    LaunchedEffect(hideOverdue, agenda.overdueItems.size) {
+        if (previousHideOverdue && !hideOverdue && agenda.overdueItems.isNotEmpty()) {
+            // Keep "OVERDUE (N)" + Hide button anchored instead of jumping below the expanded rows.
+            listState.animateScrollToItem(3)
+        }
+        previousHideOverdue = hideOverdue
     }
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
@@ -1343,145 +1334,227 @@ private fun WatchProjectCard(
 fun WatchSchedulePage(
     data: WatchDashboardData,
     onInspectItem: (SharedWorkItem) -> Unit,
-    onToggleFocus: (SharedWorkItem) -> Unit,
-    onAddWorkItem: () -> Unit,
-    onQuickAdd: () -> Unit
+    onToggleFocus: (SharedWorkItem) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
+    val coroutineScope = rememberCoroutineScope()
 
     val now by rememberNow(periodMillis = 60_000L)
     val todayBucket = remember(now) { now / 60_000L }
 
-    val schedule = remember(data.workItems, todayBucket) {
-        SharedWorkspaceFilter.buildUpcomingSchedule(
+    val timeline = remember(data.workItems, todayBucket) {
+        SharedWorkspaceFilter.buildContinuousScheduleTimeline(
             activeWorkItems = data.workItems,
-            nowMillis = now
+            nowMillis = now,
+            horizonDays = 60
         )
     }
-    val tomorrowStart = remember(todayBucket) {
-        SharedTimeFormatting.startOfDayOffsetMillis(1, now)
+    val dayStartIndices = remember(timeline) {
+        var cursor = 2 // 0 = schedule_title, 1 = schedule_pick_date
+        IntArray(timeline.days.size) { idx ->
+            val start = cursor
+            cursor += 1 + timeline.days[idx].items.size
+            start
+        }
     }
-    val hasUpcomingItems = schedule.futureDayBuckets.isNotEmpty() ||
-        schedule.futureDeadlineUnscheduled.isNotEmpty() ||
-        schedule.unscheduledBacklog.isNotEmpty()
 
-    ScreenScaffold(
-        scrollState = listState
-    ) { contentPadding ->
-        TransformingLazyColumn(
-            state = listState,
-            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
-            modifier = Modifier
-                .fillMaxSize()
-                .clipToBounds()
-                .rotaryScrollableList(listState, rotaryFocusRequester)
-        ) {
-            item(key = "schedule_title") {
-                Text(
-                    text = "Schedule",
-                    style = WatchHeroSerifStyle,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+    var showDatePicker by remember { mutableStateOf(false) }
+    var selectedDateMillis by remember { mutableLongStateOf(0L) }
+    var pendingScrollTargetIndex by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(pendingScrollTargetIndex, showDatePicker) {
+        val target = pendingScrollTargetIndex ?: return@LaunchedEffect
+        if (!showDatePicker) {
+            listState.scrollToItem(target)
+            pendingScrollTargetIndex = null
+        }
+    }
+
+    if (showDatePicker) {
+        BackHandler { showDatePicker = false }
+        val pickerState = rememberWatchDateTimePickerState(
+            selectedDateMillis.takeIf { it > 0L } ?: now
+        )
+        WatchDateTimePicker(
+            state = pickerState,
+            dateOnly = true,
+            maxValidDate = remember(todayBucket) { LocalDate.now().plusDays(59) },
+            onPicked = { pickedMillis, _ ->
+                selectedDateMillis = pickedMillis
+                val dayIdx = timeline.days.indexOfFirst { day ->
+                    SharedTimeFormatting.isSameDay(day.dayStartMillis, pickedMillis)
+                }.let { if (it < 0) 0 else it }
+                pendingScrollTargetIndex = dayStartIndices.getOrElse(dayIdx) { 0 }
+                showDatePicker = false
             }
+        )
+        return
+    }
 
-            item(key = "schedule_top_actions") {
-                WatchWorkItemActionsRow(
-                    addTestTag = "watch_schedule_add_button",
-                    quickAddTestTag = "watch_schedule_quick_add_button",
-                    onAddItem = {
-                        haptics.select()
-                        onAddWorkItem()
-                    },
-                    onQuickAdd = {
-                        haptics.select()
-                        onQuickAdd()
+    val showBackToToday by remember {
+        derivedStateOf { listState.anchorItemIndex > 2 }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        ScreenScaffold(
+            scrollState = listState
+        ) { contentPadding ->
+            TransformingLazyColumn(
+                state = listState,
+                contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .rotaryScrollableList(listState, rotaryFocusRequester)
+                    .testTag("watch_schedule_list")
+            ) {
+                item(key = "schedule_title") {
+                    Text(
+                        text = "Schedule",
+                        style = WatchHeroSerifStyle,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                item(key = "schedule_pick_date") {
+                    val selectedLabel = if (selectedDateMillis > 0L) {
+                        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(selectedDateMillis))
+                    } else {
+                        "Jump in 60-day timeline"
                     }
-                )
-            }
-
-            if (!hasUpcomingItems) {
-                item(key = "schedule_empty") {
-                    Card(
+                    FilledTonalButton(
                         onClick = {
                             haptics.select()
-                            onAddWorkItem()
+                            showDatePicker = true
                         },
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text("All Clear Ahead", style = MaterialTheme.typography.titleSmall)
+                            .testTag("watch_schedule_pick_date_button"),
+                        icon = {
+                            Icon(
+                                imageVector = WatchTimerAndNotificationIcons.Schedule,
+                                contentDescription = null
+                            )
+                        },
+                        label = {
                             Text(
-                                text = "Future scheduled work and backlog appear here.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
+                                text = "Pick Date",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        secondaryLabel = {
+                            Text(
+                                text = selectedLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+
+                timeline.days.forEach { day ->
+                    val dayLabel = when (day.dayOffset) {
+                        0 -> "Today"
+                        1 -> "Tomorrow"
+                        else -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(day.dayStartMillis))
+                    }
+                    item(key = "sec_day_${day.dayOffset}") {
+                        if (day.items.isNotEmpty()) {
+                            WatchSectionLabel("$dayLabel (${day.items.size})")
+                        } else {
+                            Text(
+                                text = dayLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (day.items.isNotEmpty()) {
+                        items(day.items, key = { "sched_d${day.dayOffset}_${it.id}" }) { item ->
+                            WatchWorkItemCard(
+                                item = item,
+                                project = data.projectFor(item.projectId),
+                                transformation = rememberSurfaceTransformation(transformationSpec),
+                                modifier = Modifier.transformedHeight(this, transformationSpec),
+                                onInspect = { onInspectItem(item) },
+                                onToggleFocus = { onToggleFocus(item) }
                             )
                         }
                     }
                 }
-            }
 
-            schedule.futureDayBuckets.forEach { bucket ->
-                val dayLabel = if (SharedTimeFormatting.isSameDay(bucket.dayStartMillis, tomorrowStart)) {
-                    "Tomorrow"
-                } else {
-                    SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(bucket.dayStartMillis))
+                if (timeline.beyondHorizonItems.isNotEmpty()) {
+                    item(key = "sec_beyond_60d") {
+                        WatchSectionLabel("Beyond 60 Days (${timeline.beyondHorizonItems.size})")
+                    }
+                    items(timeline.beyondHorizonItems, key = { "beyond_${it.id}" }) { item ->
+                        WatchWorkItemCard(
+                            item = item,
+                            project = data.projectFor(item.projectId),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier.transformedHeight(this, transformationSpec),
+                            onInspect = { onInspectItem(item) },
+                            onToggleFocus = { onToggleFocus(item) }
+                        )
+                    }
                 }
-                item(key = "sec_day_${bucket.dayStartMillis}") {
-                    WatchSectionLabel(dayLabel)
-                }
-                items(bucket.items, key = { "up_day_${it.id}" }) { item ->
-                    WatchWorkItemCard(
-                        item = item,
-                        project = data.projectFor(item.projectId),
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier.transformedHeight(this, transformationSpec),
-                        onInspect = { onInspectItem(item) },
-                        onToggleFocus = { onToggleFocus(item) }
-                    )
-                }
-            }
 
-            if (schedule.futureDeadlineUnscheduled.isNotEmpty()) {
-                item(key = "sec_future_dl") { WatchSectionLabel("Upcoming Deadlines") }
-                items(schedule.futureDeadlineUnscheduled, key = { "fdl_${it.id}" }) { item ->
-                    WatchWorkItemCard(
-                        item = item,
-                        project = data.projectFor(item.projectId),
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier.transformedHeight(this, transformationSpec),
-                        onInspect = { onInspectItem(item) },
-                        onToggleFocus = { onToggleFocus(item) }
-                    )
+                if (timeline.unscheduledBacklog.isNotEmpty()) {
+                    item(key = "sec_unscheduled") {
+                        WatchSectionLabel("Unscheduled Backlog (${timeline.unscheduledBacklog.size})")
+                    }
+                    items(timeline.unscheduledBacklog, key = { "un_${it.id}" }) { item ->
+                        WatchWorkItemCard(
+                            item = item,
+                            project = data.projectFor(item.projectId),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier.transformedHeight(this, transformationSpec),
+                            onInspect = { onInspectItem(item) },
+                            onToggleFocus = { onToggleFocus(item) }
+                        )
+                    }
                 }
             }
+        }
 
-            if (schedule.unscheduledBacklog.isNotEmpty()) {
-                item(key = "sec_unscheduled") { WatchSectionLabel("Unscheduled Backlog") }
-                items(schedule.unscheduledBacklog, key = { "un_${it.id}" }) { item ->
-                    WatchWorkItemCard(
-                        item = item,
-                        project = data.projectFor(item.projectId),
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier.transformedHeight(this, transformationSpec),
-                        onInspect = { onInspectItem(item) },
-                        onToggleFocus = { onToggleFocus(item) }
-                    )
-                }
+        AnimatedVisibility(
+            visible = showBackToToday,
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp)
+        ) {
+            CompactButton(
+                onClick = {
+                    haptics.select()
+                    coroutineScope.launch { listState.animateScrollToItem(0) }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                modifier = Modifier.testTag("watch_schedule_back_to_today_button")
+            ) {
+                Text(
+                    text = "↑ Today",
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

@@ -131,6 +131,12 @@ class WatchUpdateFixesTest {
 
         state.selectDate(targetDate, allowDateOnly = false)
         assertEquals(WatchDateTimeStep.TIME, state.step)
+
+        state.resetStep()
+        val scheduleJumpDate = LocalDate.of(2027, 1, 12)
+        state.selectDate(scheduleJumpDate, allowDateOnly = false, dateOnly = true)
+        assertEquals(scheduleJumpDate, state.pickedDate)
+        assertEquals(WatchDateTimeStep.DATE, state.step)
     }
 
     @Test

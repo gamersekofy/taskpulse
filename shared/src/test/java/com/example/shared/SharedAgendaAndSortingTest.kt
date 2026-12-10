@@ -120,4 +120,30 @@ class SharedAgendaAndSortingTest {
         assertEquals(listOf("future_deadline_only"), schedule.futureDeadlineUnscheduled.map { it.id })
         assertEquals(listOf("backlog"), schedule.unscheduledBacklog.map { it.id })
     }
+
+    @Test
+    fun buildContinuousScheduleTimeline_generatesExactHorizonDotsBacklogAndBeyondHorizon() {
+        val now = calAt(2026, Calendar.DECEMBER, 9, 10, 0)
+        val todayItem = SharedWorkItem(id = "today", title = "Today sprint", scheduledStartMillis = calAt(2026, Calendar.DECEMBER, 9, 15, 0))
+        val day3Item = SharedWorkItem(id = "day3", title = "Day 3 deadline only", deadlineMillis = calAt(2026, Calendar.DECEMBER, 12, 23, 59))
+        val beyondItem = SharedWorkItem(id = "beyond", title = "Far future", scheduledStartMillis = calAt(2027, Calendar.JUNE, 1, 9, 0))
+        val backlogItem = SharedWorkItem(id = "backlog", title = "Backlog idea")
+
+        val timeline = SharedWorkspaceFilter.buildContinuousScheduleTimeline(
+            activeWorkItems = listOf(todayItem, day3Item, beyondItem, backlogItem),
+            nowMillis = now,
+            horizonDays = 60
+        )
+
+        assertEquals(60, timeline.days.size)
+        assertEquals(0, timeline.days.first().dayOffset)
+        assertEquals(listOf("today"), timeline.days[0].items.map { it.id })
+        assertTrue(timeline.days[1].items.isEmpty())
+        assertEquals(listOf("day3"), timeline.days[3].items.map { it.id })
+        assertTrue(timeline.days[0].dayStartMillis in timeline.dottedDayStarts)
+        assertTrue(timeline.days[3].dayStartMillis in timeline.dottedDayStarts)
+        assertEquals(listOf("beyond"), timeline.beyondHorizonItems.map { it.id })
+        assertEquals(listOf("backlog"), timeline.unscheduledBacklog.map { it.id })
+        assertEquals(4, timeline.totalPlannedItems)
+    }
 }

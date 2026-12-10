@@ -67,6 +67,7 @@ import com.example.ui.DashboardData
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.theme.LocalPulseDensity
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -200,16 +201,22 @@ fun SearchScreen(
         }
     }
 
+    val density = LocalPulseDensity.current
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(minSize = 330.dp),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            start = density.screenHorizontalPadding,
+            end = density.screenHorizontalPadding,
+            top = density.screenTopPadding,
+            bottom = 96.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(density.listSpacing),
+        horizontalArrangement = Arrangement.spacedBy(density.listSpacing)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(density.listSpacing)) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { raw ->

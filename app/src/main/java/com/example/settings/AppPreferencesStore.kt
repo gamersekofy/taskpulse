@@ -8,11 +8,33 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark");
+
+    companion object {
+        fun safeValueOf(raw: String?): AppThemeMode =
+            entries.firstOrNull { it.name == raw } ?: SYSTEM
+    }
+}
+
+enum class UiDensityMode(val label: String) {
+    RELAXED("Relaxed"),
+    COMPACT("Compact");
+
+    companion object {
+        fun safeValueOf(raw: String?): UiDensityMode =
+            entries.firstOrNull { it.name == raw } ?: RELAXED
+    }
+}
 
 private val Context.taskPulseDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "taskpulse_settings"
@@ -25,7 +47,9 @@ data class UserPreferences(
     val defaultWorkPeriods: Int = 2,
     val hapticsEnabled: Boolean = true,
     val smartCaptureAiEnabled: Boolean = true,
-    val liveUpdateAlertsEnabled: Boolean = true
+    val liveUpdateAlertsEnabled: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val spacingDensity: UiDensityMode = UiDensityMode.RELAXED
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -37,6 +61,8 @@ class AppPreferencesStore(private val context: Context) {
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val SMART_CAPTURE_AI_ENABLED = booleanPreferencesKey("smart_capture_ai_enabled")
         val LIVE_UPDATE_ALERTS_ENABLED = booleanPreferencesKey("live_update_alerts_enabled")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val SPACING_DENSITY = stringPreferencesKey("spacing_density")
     }
 
     val preferences: Flow<UserPreferences> = context.taskPulseDataStore.data
@@ -76,6 +102,14 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.LIVE_UPDATE_ALERTS_ENABLED] = enabled }
     }
 
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.taskPulseDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setSpacingDensity(density: UiDensityMode) {
+        context.taskPulseDataStore.edit { it[Keys.SPACING_DENSITY] = density.name }
+    }
+
     suspend fun resetFocusDefaults() {
         context.taskPulseDataStore.edit {
             it[Keys.DEFAULT_WORK_MINUTES] = 25
@@ -93,7 +127,9 @@ class AppPreferencesStore(private val context: Context) {
                 defaultWorkPeriods = (prefs[Keys.DEFAULT_WORK_PERIODS] ?: 2).coerceIn(1, 12),
                 hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
                 smartCaptureAiEnabled = prefs[Keys.SMART_CAPTURE_AI_ENABLED] ?: true,
-                liveUpdateAlertsEnabled = prefs[Keys.LIVE_UPDATE_ALERTS_ENABLED] ?: true
+                liveUpdateAlertsEnabled = prefs[Keys.LIVE_UPDATE_ALERTS_ENABLED] ?: true,
+                themeMode = AppThemeMode.safeValueOf(prefs[Keys.THEME_MODE]),
+                spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY])
             )
         }
     }

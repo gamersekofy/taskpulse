@@ -38,10 +38,22 @@ data class AiCoreDiagnosticInfo(
     val androidVersionLabel: String
 )
 
+enum class AiCoreEnhancementState {
+    ENHANCED,
+    NO_CHANGES,
+    UNAVAILABLE,
+    TIMED_OUT
+}
+
+data class AiCoreEnhanceOutcome(
+    val parsedTask: NlpParsedTask,
+    val state: AiCoreEnhancementState
+)
+
 object AiCoreTaskEnhancer {
 
     private const val TAG = "AiCoreTaskEnhancer"
-    private const val AICORE_TIMEOUT_MS = 1800L
+    private const val AICORE_TIMEOUT_MS = 8_000L
 
     fun parseInstant(
         input: String,
@@ -125,37 +137,65 @@ object AiCoreTaskEnhancer {
 
     /**
      * Enhances an [offlineResult] with on-device Android AICore (ML Kit GenAI Prompt API) when supported
-     * and ready on the device. Never blocks longer than [AICORE_TIMEOUT_MS] and gracefully falls back
-     * to [offlineResult] on unsupported devices or errors.
+     * and ready on the device, returning both the merged task and an [AiCoreEnhancementState] so UI
+     * can display subtle AI status feedback.
      */
+    suspend fun enhanceWithAiCoreOutcome(
+        rawInput: String,
+        projects: List<Project>,
+        offlineResult: NlpParsedTask,
+        nowMillis: Long = System.currentTimeMillis(),
+        enabled: Boolean = true
+    ): AiCoreEnhanceOutcome {
+        if (!enabled) return AiCoreEnhanceOutcome(offlineResult, AiCoreEnhancementState.UNAVAILABLE)
+        val trimmed = rawInput.trim()
+        if (trimmed.length < 6 || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return AiCoreEnhanceOutcome(offlineResult, AiCoreEnhancementState.UNAVAILABLE)
+        }
+
+        val outcome = withContext(Dispatchers.IO) {
+            withTimeoutOrNull(AICORE_TIMEOUT_MS) {
+                AiCoreClientHelper.extractTaskJson(trimmed, projects, nowMillis)
+            } ?: (null to AiCoreEnhancementState.TIMED_OUT)
+        }
+
+        val jsonReply = outcome.first
+        if (jsonReply == null) {
+            return AiCoreEnhanceOutcome(offlineResult, outcome.second)
+        }
+
+        val merged = mergeAiJson(jsonReply, offlineResult, projects)
+        val state = if (merged.source == NlpParseSource.AICORE) {
+            AiCoreEnhancementState.ENHANCED
+        } else {
+            AiCoreEnhancementState.NO_CHANGES
+        }
+        return AiCoreEnhanceOutcome(merged, state)
+    }
+
+    /** Backwards-compatible convenience wrapper returning just the merged [NlpParsedTask]. */
     suspend fun enhanceWithAiCore(
         rawInput: String,
         projects: List<Project>,
         offlineResult: NlpParsedTask,
         nowMillis: Long = System.currentTimeMillis(),
         enabled: Boolean = true
-    ): NlpParsedTask {
-        if (!enabled) return offlineResult
-        val trimmed = rawInput.trim()
-        if (trimmed.length < 6 || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return offlineResult
-        }
+    ): NlpParsedTask = enhanceWithAiCoreOutcome(
+        rawInput = rawInput,
+        projects = projects,
+        offlineResult = offlineResult,
+        nowMillis = nowMillis,
+        enabled = enabled
+    ).parsedTask
 
-        val jsonReply = withContext(Dispatchers.IO) {
-            withTimeoutOrNull(AICORE_TIMEOUT_MS) {
-                AiCoreClientHelper.extractTaskJson(trimmed, projects, nowMillis)
-            }
-        } ?: return offlineResult
-
-        return mergeAiJson(jsonReply, offlineResult, projects)
-    }
-
-    private fun mergeAiJson(
+    internal fun mergeAiJson(
         rawJson: String,
         offline: NlpParsedTask,
         projects: List<Project>
     ): NlpParsedTask {
         val cleanedJson = rawJson
+            .replace("```json", "", ignoreCase = true)
+            .replace("```", "")
             .substringAfter("{", "")
             .let { if (it.isEmpty()) return offline else "{${it.substringBeforeLast("}", "")}}" }
 
@@ -170,8 +210,9 @@ object AiCoreTaskEnhancer {
         val aiTitle = obj.optString("title", "").trim().take(100)
         val resolvedTitle = if (
             aiTitle.isNotBlank() &&
-            aiTitle.length < offline.title.length &&
-            !aiTitle.contains("#")
+            !aiTitle.equals("null", ignoreCase = true) &&
+            !aiTitle.contains("#") &&
+            !aiTitle.equals(offline.title, ignoreCase = false)
         ) {
             changed = true
             aiTitle
@@ -217,28 +258,24 @@ object AiCoreTaskEnhancer {
 
         var scheduledStartMillis = offline.scheduledStartMillis
         var scheduleHasTime = offline.scheduleHasTime
-        if (scheduledStartMillis <= 0L) {
-            val schedDate = obj.optString("scheduleDate", "").trim()
-            val schedTime = obj.optString("scheduleTime", "").trim()
-            val parsedSched = parseIsoDateTime(schedDate, schedTime, defaultEndOfDay = true)
-            if (parsedSched != null) {
-                scheduledStartMillis = parsedSched.first
-                scheduleHasTime = parsedSched.second
-                changed = true
-            }
+        val schedDate = obj.optString("scheduleDate", "").trim()
+        val schedTime = obj.optString("scheduleTime", "").trim()
+        val parsedSched = parseIsoDateTime(schedDate, schedTime, defaultEndOfDay = true)
+        if (parsedSched != null && (scheduledStartMillis <= 0L || parsedSched.first != scheduledStartMillis)) {
+            scheduledStartMillis = parsedSched.first
+            scheduleHasTime = parsedSched.second
+            changed = true
         }
 
         var deadlineMillis = offline.deadlineMillis
         var deadlineHasTime = offline.deadlineHasTime
-        if (deadlineMillis <= 0L) {
-            val dueDate = obj.optString("deadlineDate", "").trim()
-            val dueTime = obj.optString("deadlineTime", "").trim()
-            val parsedDue = parseIsoDateTime(dueDate, dueTime, defaultEndOfDay = true)
-            if (parsedDue != null) {
-                deadlineMillis = parsedDue.first
-                deadlineHasTime = parsedDue.second
-                changed = true
-            }
+        val dueDate = obj.optString("deadlineDate", "").trim()
+        val dueTime = obj.optString("deadlineTime", "").trim()
+        val parsedDue = parseIsoDateTime(dueDate, dueTime, defaultEndOfDay = true)
+        if (parsedDue != null && (deadlineMillis <= 0L || parsedDue.first != deadlineMillis)) {
+            deadlineMillis = parsedDue.first
+            deadlineHasTime = parsedDue.second
+            changed = true
         }
 
         var workPeriods = offline.pomodoroWorkPeriods
@@ -369,38 +406,45 @@ object AiCoreTaskEnhancer {
             rawInput: String,
             projects: List<Project>,
             nowMillis: Long
-        ): String? {
+        ): Pair<String?, AiCoreEnhancementState> {
             return try {
                 val model = Generation.getClient()
                 val status = model.checkStatus()
                 if (status != FeatureStatus.AVAILABLE) {
-                    return null
+                    return null to AiCoreEnhancementState.UNAVAILABLE
                 }
                 val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", Locale.US).format(nowMillis)
                 val projectNames = projects.take(15).joinToString(", ") { it.name }
                 val prompt = buildString {
-                    append("Extract task fields as strict JSON with keys: ")
-                    append("title (string), project (string|null), priority (LOW|MEDIUM|HIGH), ")
-                    append("scheduleDate (yyyy-MM-dd|null), scheduleTime (HH:mm|null), ")
-                    append("deadlineDate (yyyy-MM-dd|null), deadlineTime (HH:mm|null), durationMinutes (int|null), ")
-                    append("recurrenceType (NONE|WEEKLY_DAYS|INTERVAL_DAYS), recurrenceDays (string[] of MON..SUN), recurrenceIntervalDays (int|null).\n")
-                    append("Now: ").append(nowStr).append('\n')
+                    appendLine("You convert messy/conversational user task notes into a clean JSON object.")
+                    appendLine("Rules:")
+                    appendLine("1. If the user corrects or changes their mind (e.g. 'actually wait... instead'), discard the canceled plan and keep ONLY the final intended action.")
+                    appendLine("2. Resolve relative dates and date math against Now (e.g. '18th of this month, two days before that' -> compute exact yyyy-MM-dd).")
+                    appendLine("3. Write a crisp, short imperative 'title' (3-8 words) without dates/projects.")
+                    appendLine("4. Output ONLY raw JSON, no markdown, no explanation.")
+                    appendLine("Keys: title (string), project (string|null), priority (LOW|MEDIUM|HIGH), scheduleDate (yyyy-MM-dd|null), scheduleTime (HH:mm|null), deadlineDate (yyyy-MM-dd|null), deadlineTime (HH:mm|null), durationMinutes (int|null), recurrenceType (NONE|WEEKLY_DAYS|INTERVAL_DAYS), recurrenceDays (string[] MON..SUN), recurrenceIntervalDays (int|null).")
+                    append("Now: ").appendLine(nowStr)
                     if (projectNames.isNotBlank()) {
-                        append("Existing projects: ").append(projectNames).append('\n')
+                        append("Existing projects: ").appendLine(projectNames)
                     }
                     append("Input: ").append(rawInput)
                 }
                 val req = generateContentRequest(TextPart(prompt)) {
                     temperature = 0.1f
-                    maxOutputTokens = 256
+                    maxOutputTokens = 320
                 }
                 val resp = model.generateContent(req)
-                resp.candidates.firstOrNull()?.text
+                val text = resp.candidates.firstOrNull()?.text
+                if (text.isNullOrBlank()) {
+                    null to AiCoreEnhancementState.NO_CHANGES
+                } else {
+                    text to AiCoreEnhancementState.NO_CHANGES
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
                 Log.d(TAG, "AICore prompt skipped/unavailable: ${t.message}")
-                null
+                null to AiCoreEnhancementState.UNAVAILABLE
             }
         }
     }

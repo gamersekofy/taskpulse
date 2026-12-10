@@ -1,8 +1,20 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,45 +22,107 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.WorkItem
 import com.example.data.toShared
+import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.WorkItemExpressiveCard
-import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.theme.LocalPulseDensity
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private const val PHONE_SCHEDULE_HORIZON_DAYS = 730
+
+private sealed interface ScheduleFeedRow {
+    val key: String
+    val dayStartMillis: Long
+
+    data class DayHeader(
+        val dayOffset: Int,
+        override val dayStartMillis: Long,
+        val itemCount: Int,
+        val totalMinutes: Long
+    ) : ScheduleFeedRow {
+        override val key: String = "day_hdr_$dayStartMillis"
+    }
+
+    data class ItemCard(
+        override val dayStartMillis: Long,
+        val workItem: WorkItem
+    ) : ScheduleFeedRow {
+        override val key: String = "sched_item_${dayStartMillis}_${workItem.id}"
+    }
+}
+
+private data class CalendarDayCell(
+    val dayStartMillis: Long,
+    val dayOfMonth: Int,
+    val monthShortLabel: String?,
+    val inDisplayedMonth: Boolean,
+    val withinHorizon: Boolean
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ScheduleScreen(
     data: DashboardData,
@@ -67,196 +141,813 @@ fun ScheduleScreen(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
-    val gridState = rememberLazyGridState()
+    val density = LocalPulseDensity.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    val startOfTodayMillis = remember(nowMillis) {
+        SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
+    }
+    val horizonEndMillis = remember(startOfTodayMillis) {
+        SharedTimeFormatting.startOfDayOffsetMillis(PHONE_SCHEDULE_HORIZON_DAYS - 1, startOfTodayMillis)
+    }
+
+    val timeline = remember(data.workItems, nowMillis) {
+        SharedWorkspaceFilter.buildContinuousScheduleTimeline(
+            activeWorkItems = data.workItems.map { it.toShared() },
+            nowMillis = nowMillis,
+            horizonDays = PHONE_SCHEDULE_HORIZON_DAYS
+        )
+    }
+    val itemById = remember(data.workItems) { data.workItems.associateBy { it.id } }
+
+    val (feedRows, dayIndexMap) = remember(timeline, itemById) {
+        val rows = ArrayList<ScheduleFeedRow>(timeline.days.size + data.workItems.size)
+        val idxMap = HashMap<Long, Int>(timeline.days.size * 2)
+        for (day in timeline.days) {
+            idxMap[day.dayStartMillis] = rows.size
+            val dayWorkItems = day.items.mapNotNull { itemById[it.id] }
+            rows += ScheduleFeedRow.DayHeader(
+                dayOffset = day.dayOffset,
+                dayStartMillis = day.dayStartMillis,
+                itemCount = dayWorkItems.size,
+                totalMinutes = dayWorkItems.sumOf { it.totalPomodoroMinutes }
+            )
+            for (wi in dayWorkItems) {
+                rows += ScheduleFeedRow.ItemCard(
+                    dayStartMillis = day.dayStartMillis,
+                    workItem = wi
+                )
+            }
+        }
+        rows to idxMap
+    }
+
+    val unscheduledItems = remember(timeline.unscheduledBacklog, itemById) {
+        timeline.unscheduledBacklog.mapNotNull { itemById[it.id] }
+    }
+    val beyondHorizonItems = remember(timeline.beyondHorizonItems, itemById) {
+        timeline.beyondHorizonItems.mapNotNull { itemById[it.id] }
+    }
+    val unscheduledCount = unscheduledItems.size + beyondHorizonItems.size
+
+    var selectedDayMillis by rememberSaveable { mutableStateOf(startOfTodayMillis) }
+    var displayedMonthStartMillis by rememberSaveable {
+        mutableStateOf(monthStartMillisFor(startOfTodayMillis))
+    }
+    var isCalendarExpanded by rememberSaveable { mutableStateOf(false) }
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var showUnscheduledSheet by remember { mutableStateOf(false) }
+
+    // Keep selectedDayMillis within current horizon if Midnight crosses
+    LaunchedEffect(startOfTodayMillis, horizonEndMillis) {
+        if (selectedDayMillis < startOfTodayMillis || selectedDayMillis > horizonEndMillis) {
+            selectedDayMillis = startOfTodayMillis
+            displayedMonthStartMillis = monthStartMillisFor(startOfTodayMillis)
+        }
+    }
+
     val isAtTop by remember {
         derivedStateOf {
-            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 120
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 120
         }
     }
     LaunchedEffect(isAtTop) {
         onFabExpandedChange(isAtTop)
     }
 
-    val upcoming = remember(data.workItems, nowMillis) {
-        SharedWorkspaceFilter.buildUpcomingSchedule(
-            activeWorkItems = data.workItems.map { it.toShared() },
-            nowMillis = nowMillis
-        )
-    }
-    val itemById = remember(data.workItems) { data.workItems.associateBy { it.id } }
-
-    val futureDayBuckets = remember(upcoming, itemById) {
-        upcoming.futureDayBuckets.map { bucket ->
-            bucket.dayStartMillis to bucket.items.mapNotNull { itemById[it.id] }
-        }.filter { it.second.isNotEmpty() }
-    }
-    val futureDeadlineUnscheduled = remember(upcoming, itemById) {
-        upcoming.futureDeadlineUnscheduled.mapNotNull { itemById[it.id] }
-    }
-    val unscheduledBacklog = remember(upcoming, itemById) {
-        upcoming.unscheduledBacklog.mapNotNull { itemById[it.id] }
+    // List scroll -> Calendar selection sync (ignores programmatic jumps)
+    LaunchedEffect(feedRows) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { (firstIdx, scrolling) ->
+                if (!isProgrammaticScroll && (scrolling || firstIdx >= 0)) {
+                    val rowDay = feedRows.getOrNull(firstIdx)?.dayStartMillis
+                    if (rowDay != null && rowDay != selectedDayMillis && listState.isScrollInProgress) {
+                        selectedDayMillis = rowDay
+                        displayedMonthStartMillis = monthStartMillisFor(rowDay)
+                    }
+                }
+            }
     }
 
-    val totalUpcomingItems = futureDayBuckets.sumOf { it.second.size } +
-        futureDeadlineUnscheduled.size +
-        unscheduledBacklog.size
-    val totalPlannedMinutes = futureDayBuckets.sumOf { (_, list) -> list.sumOf { it.totalPomodoroMinutes } } +
-        futureDeadlineUnscheduled.sumOf { it.totalPomodoroMinutes } +
-        unscheduledBacklog.sumOf { it.totalPomodoroMinutes }
+    val scrollToDay: (Long) -> Unit = { targetDayStart ->
+        val clamped = targetDayStart.coerceIn(startOfTodayMillis, horizonEndMillis)
+        selectedDayMillis = clamped
+        displayedMonthStartMillis = monthStartMillisFor(clamped)
+        val targetIndex = dayIndexMap[clamped] ?: 0
+        scope.launch {
+            isProgrammaticScroll = true
+            try {
+                listState.animateScrollToItem(targetIndex)
+            } finally {
+                isProgrammaticScroll = false
+            }
+        }
+    }
 
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Adaptive(minSize = 330.dp),
+    Box(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        contentAlignment = Alignment.TopCenter
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Card(
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+        ) {
+            IntegratedScheduleCalendar(
+                displayedMonthStartMillis = displayedMonthStartMillis,
+                selectedDayMillis = selectedDayMillis,
+                startOfTodayMillis = startOfTodayMillis,
+                horizonEndMillis = horizonEndMillis,
+                dottedDayStarts = timeline.dottedDayStarts,
+                isExpanded = isCalendarExpanded,
+                unscheduledCount = unscheduledCount,
+                onToggleExpanded = {
+                    haptics.select()
+                    isCalendarExpanded = !isCalendarExpanded
+                },
+                onSetExpanded = { next ->
+                    if (isCalendarExpanded != next) {
+                        haptics.select()
+                        isCalendarExpanded = next
+                    }
+                },
+                onStepMonth = { deltaMonths ->
+                    haptics.select()
+                    displayedMonthStartMillis = shiftMonthStartMillis(displayedMonthStartMillis, deltaMonths)
+                },
+                onSelectDay = { dayStart ->
+                    haptics.select()
+                    scrollToDay(dayStart)
+                },
+                onJumpToday = {
+                    haptics.confirm()
+                    scrollToDay(startOfTodayMillis)
+                },
+                onOpenUnscheduled = {
+                    haptics.select()
+                    showUnscheduledSheet = true
+                }
+            )
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .testTag("schedule_continuous_list"),
+                contentPadding = PaddingValues(
+                    start = density.screenHorizontalPadding,
+                    end = density.screenHorizontalPadding,
+                    top = density.screenTopPadding,
+                    bottom = 96.dp
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+                verticalArrangement = Arrangement.spacedBy(if (density.isCompact) 6.dp else 8.dp)
+            ) {
+                items(
+                    items = feedRows,
+                    key = { it.key },
+                    contentType = { row ->
+                        when (row) {
+                            is ScheduleFeedRow.DayHeader -> if (row.itemCount > 0) 0 else 1
+                            is ScheduleFeedRow.ItemCard -> 2
+                        }
+                    }
+                ) { row ->
+                    when (row) {
+                        is ScheduleFeedRow.DayHeader -> {
+                            ContinuousDayHeader(
+                                dayOffset = row.dayOffset,
+                                dayStartMillis = row.dayStartMillis,
+                                itemCount = row.itemCount,
+                                totalMinutes = row.totalMinutes,
+                                isSelected = row.dayStartMillis == selectedDayMillis
+                            )
+                        }
+                        is ScheduleFeedRow.ItemCard -> {
+                            WorkItemExpressiveCard(
+                                item = row.workItem,
+                                project = data.projectFor(row.workItem.projectId),
+                                nowMillis = nowMillis,
+                                onStartOrPause = { onStartOrPauseItem(row.workItem) },
+                                onToggleComplete = { onCompleteItem(row.workItem) },
+                                onClick = { onInspectItem(row.workItem) },
+                                onEdit = { onEditItem(row.workItem) },
+                                onAdvancePhase = { onAdvancePhase(row.workItem) },
+                                onPostpone = { onPostponeItem(row.workItem) },
+                                onDuplicate = { onDuplicateItem(row.workItem) },
+                                onDelete = { onDeleteItem(row.workItem) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showUnscheduledSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showUnscheduledSheet = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("Upcoming Timeline", style = MaterialTheme.typography.headlineSmall)
-                        }
+                    Column {
+                        Text("Backlog & Beyond 2 Years", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = "$totalUpcomingItems upcoming items • ${TimeFormatting.formatMinutesCompact(totalPlannedMinutes)} with breaks",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "$unscheduledCount open items outside the 2-year calendar",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    val addInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    TextButton(
                         onClick = {
-                            haptics.select()
+                            showUnscheduledSheet = false
                             onAddWorkItem()
                         },
-                        shapes = ButtonDefaults.shapes(),
-                        interactionSource = addInteraction,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .bouncyPressScale(addInteraction)
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Schedule")
+                        Text("Add")
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (beyondHorizonItems.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Beyond 2 Years (${beyondHorizonItems.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(beyondHorizonItems, key = { "beyond_${it.id}" }) { item ->
+                            WorkItemExpressiveCard(
+                                item = item,
+                                project = data.projectFor(item.projectId),
+                                nowMillis = nowMillis,
+                                onStartOrPause = { onStartOrPauseItem(item) },
+                                onToggleComplete = { onCompleteItem(item) },
+                                onClick = {
+                                    showUnscheduledSheet = false
+                                    onInspectItem(item)
+                                },
+                                onEdit = {
+                                    showUnscheduledSheet = false
+                                    onEditItem(item)
+                                },
+                                onAdvancePhase = { onAdvancePhase(item) },
+                                onPostpone = { onPostponeItem(item) },
+                                onDuplicate = { onDuplicateItem(item) },
+                                onDelete = {
+                                    showUnscheduledSheet = false
+                                    onDeleteItem(item)
+                                }
+                            )
+                        }
+                    }
+
+                    if (unscheduledItems.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Unscheduled (${unscheduledItems.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(unscheduledItems, key = { "backlog_${it.id}" }) { item ->
+                            WorkItemExpressiveCard(
+                                item = item,
+                                project = data.projectFor(item.projectId),
+                                nowMillis = nowMillis,
+                                onStartOrPause = { onStartOrPauseItem(item) },
+                                onToggleComplete = { onCompleteItem(item) },
+                                onClick = {
+                                    showUnscheduledSheet = false
+                                    onInspectItem(item)
+                                },
+                                onEdit = {
+                                    showUnscheduledSheet = false
+                                    onEditItem(item)
+                                },
+                                onAdvancePhase = { onAdvancePhase(item) },
+                                onPostpone = { onPostponeItem(item) },
+                                onDuplicate = { onDuplicateItem(item) },
+                                onDelete = {
+                                    showUnscheduledSheet = false
+                                    onDeleteItem(item)
+                                }
+                            )
+                        }
+                    }
+
+                    if (unscheduledCount == 0) {
+                        item {
+                            EmptyStateCard(
+                                title = "Everything is scheduled",
+                                subtitle = "All open work items have dates inside the 2-year timeline."
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
 
-        if (totalUpcomingItems == 0) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                EmptyStateCard(
-                    title = "Nothing scheduled ahead",
-                    subtitle = "Today's tasks live in the Today tab. Plan upcoming sessions here for tomorrow and beyond.",
-                    actionLabel = "Schedule Work Item",
-                    onAction = onAddWorkItem
-                )
-            }
-        }
+@Composable
+private fun IntegratedScheduleCalendar(
+    displayedMonthStartMillis: Long,
+    selectedDayMillis: Long,
+    startOfTodayMillis: Long,
+    horizonEndMillis: Long,
+    dottedDayStarts: Set<Long>,
+    isExpanded: Boolean,
+    unscheduledCount: Int,
+    onToggleExpanded: () -> Unit,
+    onSetExpanded: (Boolean) -> Unit,
+    onStepMonth: (Int) -> Unit,
+    onSelectDay: (Long) -> Unit,
+    onJumpToday: () -> Unit,
+    onOpenUnscheduled: () -> Unit
+) {
+    val monthTitle = remember(displayedMonthStartMillis) {
+        SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(displayedMonthStartMillis))
+    }
+    var accumulatedDrag by remember { mutableFloatStateOf(0f) }
 
-        futureDayBuckets.forEach { (dayStartMillis, dayItems) ->
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                val dayLabel = TimeFormatting.formatRelativeDay(dayStartMillis, nowMillis)
-                val mins = dayItems.sumOf { it.totalPomodoroMinutes }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+            .draggable(
+                orientation = Orientation.Vertical,
+                state = rememberDraggableState { delta -> accumulatedDrag += delta },
+                onDragStarted = { accumulatedDrag = 0f },
+                onDragStopped = { velocity ->
+                    if (accumulatedDrag > 32f || velocity > 280f) {
+                        onSetExpanded(true)
+                    } else if (accumulatedDrag < -32f || velocity < -280f) {
+                        onSetExpanded(false)
+                    }
+                    accumulatedDrag = 0f
+                }
+            )
+            .testTag("schedule_calendar_container")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(top = 6.dp, bottom = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onToggleExpanded)
+                        .minimumInteractiveComponentSize()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("schedule_calendar_expand_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(dayLabel, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = TimeFormatting.formatMinutesCompact(mins),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
+                        text = monthTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (isExpanded) "Collapse month calendar" else "Expand month calendar",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (unscheduledCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onOpenUnscheduled)
+                                .testTag("schedule_backlog_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Inbox, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text("$unscheduledCount", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    if (isExpanded) {
+                        val canGoPrev = displayedMonthStartMillis > monthStartMillisFor(startOfTodayMillis)
+                        val canGoNext = displayedMonthStartMillis < monthStartMillisFor(horizonEndMillis)
+                        IconButton(
+                            onClick = { onStepMonth(-1) },
+                            enabled = canGoPrev,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("schedule_prev_month_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous month")
+                        }
+                        IconButton(
+                            onClick = { onStepMonth(1) },
+                            enabled = canGoNext,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("schedule_next_month_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next month")
+                        }
+                    }
+
+                    val isNotOnToday = selectedDayMillis != startOfTodayMillis
+                    IconButton(
+                        onClick = onJumpToday,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("schedule_jump_today_button")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isNotOnToday) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (isNotOnToday) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Today,
+                                contentDescription = "Jump to Today",
+                                modifier = Modifier
+                                    .padding(6.dp)
+                                    .size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Day-of-week header S M T W T F S
+            val weekdayLabels = remember { listOf("S", "M", "T", "W", "T", "F", "S") }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 2.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                weekdayLabels.forEach { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
-            items(dayItems, key = { "sched_${it.id}" }) { item ->
-                WorkItemExpressiveCard(
-                    item = item,
-                    project = data.projectFor(item.projectId),
-                    nowMillis = nowMillis,
-                    onStartOrPause = { onStartOrPauseItem(item) },
-                    onToggleComplete = { onCompleteItem(item) },
-                    onClick = { onInspectItem(item) },
-                    onEdit = { onEditItem(item) },
-                    onAdvancePhase = { onAdvancePhase(item) },
-                    onPostpone = { onPostponeItem(item) },
-                    onDuplicate = { onDuplicateItem(item) },
-                    onDelete = { onDeleteItem(item) }
-                )
-            }
-        }
 
-        if (futureDeadlineUnscheduled.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = "Upcoming Deadlines",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
+            AnimatedContent(
+                targetState = isExpanded,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                label = "schedule_calendar_mode"
+            ) { expanded ->
+                if (!expanded) {
+                    val weekCells = remember(selectedDayMillis, startOfTodayMillis, horizonEndMillis) {
+                        buildWeekCellsFor(selectedDayMillis, startOfTodayMillis, horizonEndMillis)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        weekCells.forEach { cell ->
+                            CalendarDayItem(
+                                cell = cell,
+                                isSelected = cell.dayStartMillis == selectedDayMillis,
+                                isToday = cell.dayStartMillis == startOfTodayMillis,
+                                hasTaskDot = cell.dayStartMillis in dottedDayStarts,
+                                showMonthTag = cell.monthShortLabel != null,
+                                onClick = { if (cell.withinHorizon) onSelectDay(cell.dayStartMillis) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                } else {
+                    val monthWeeks = remember(displayedMonthStartMillis, startOfTodayMillis, horizonEndMillis) {
+                        buildMonthGridWeeks(displayedMonthStartMillis, startOfTodayMillis, horizonEndMillis)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        monthWeeks.forEach { week ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                week.forEach { cell ->
+                                    CalendarDayItem(
+                                        cell = cell,
+                                        isSelected = cell.dayStartMillis == selectedDayMillis,
+                                        isToday = cell.dayStartMillis == startOfTodayMillis,
+                                        hasTaskDot = cell.dayStartMillis in dottedDayStarts,
+                                        showMonthTag = false,
+                                        onClick = { if (cell.withinHorizon) onSelectDay(cell.dayStartMillis) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            items(futureDeadlineUnscheduled, key = { "future_due_${it.id}" }) { item ->
-                WorkItemExpressiveCard(
-                    item = item,
-                    project = data.projectFor(item.projectId),
-                    nowMillis = nowMillis,
-                    onStartOrPause = { onStartOrPauseItem(item) },
-                    onToggleComplete = { onCompleteItem(item) },
-                    onClick = { onInspectItem(item) },
-                    onEdit = { onEditItem(item) },
-                    onAdvancePhase = { onAdvancePhase(item) },
-                    onPostpone = { onPostponeItem(item) },
-                    onDuplicate = { onDuplicateItem(item) },
-                    onDelete = { onDeleteItem(item) }
-                )
-            }
-        }
 
-        if (unscheduledBacklog.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = "Unscheduled Backlog",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(top = 6.dp)
+            // Drag handle indicator
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(vertical = 6.dp)
+                    .testTag("schedule_calendar_handle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.outlineVariant)
                 )
             }
-            items(unscheduledBacklog, key = { "unsched_${it.id}" }) { item ->
-                WorkItemExpressiveCard(
-                    item = item,
-                    project = data.projectFor(item.projectId),
-                    nowMillis = nowMillis,
-                    onStartOrPause = { onStartOrPauseItem(item) },
-                    onToggleComplete = { onCompleteItem(item) },
-                    onClick = { onInspectItem(item) },
-                    onEdit = { onEditItem(item) },
-                    onAdvancePhase = { onAdvancePhase(item) },
-                    onPostpone = { onPostponeItem(item) },
-                    onDuplicate = { onDuplicateItem(item) },
-                    onDelete = { onDeleteItem(item) }
-                )
-            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         }
     }
+}
+
+@Composable
+private fun CalendarDayItem(
+    cell: CalendarDayCell,
+    isSelected: Boolean,
+    isToday: Boolean,
+    hasTaskDot: Boolean,
+    showMonthTag: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val contentAlpha = when {
+        !cell.withinHorizon -> 0.35f
+        !cell.inDisplayedMonth -> 0.55f
+        else -> 1f
+    }
+    Column(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = cell.withinHorizon, onClick = onClick)
+            .alpha(contentAlpha)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        if (showMonthTag && cell.monthShortLabel != null) {
+            Text(
+                text = cell.monthShortLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
+                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .then(
+                    when {
+                        isSelected -> Modifier.background(MaterialTheme.colorScheme.primary)
+                        isToday -> Modifier
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        else -> Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = cell.dayOfMonth.toString(),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isSelected || isToday || hasTaskDot) FontWeight.SemiBold else FontWeight.Normal,
+                color = when {
+                    isSelected -> MaterialTheme.colorScheme.onPrimary
+                    isToday -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(
+                    if (hasTaskDot) {
+                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0f)
+                    }
+                )
+        )
+    }
+}
+
+@Composable
+private fun ContinuousDayHeader(
+    dayOffset: Int,
+    dayStartMillis: Long,
+    itemCount: Int,
+    totalMinutes: Long,
+    isSelected: Boolean
+) {
+    val fullDateText = remember(dayOffset, dayStartMillis) {
+        val dateStr = SimpleDateFormat("EEEE, MMM d yyyy", Locale.getDefault()).format(Date(dayStartMillis))
+        when (dayOffset) {
+            0 -> "Today • $dateStr"
+            1 -> "Tomorrow • $dateStr"
+            else -> dateStr
+        }
+    }
+    val hasTasks = itemCount > 0
+    val headerColor = when {
+        hasTasks || dayOffset == 0 -> MaterialTheme.colorScheme.onSurface
+        isSelected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (hasTasks) 10.dp else 4.dp, bottom = if (hasTasks) 2.dp else 4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = fullDateText,
+                style = if (hasTasks || dayOffset == 0) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                fontWeight = if (hasTasks || dayOffset == 0) FontWeight.SemiBold else FontWeight.Medium,
+                color = headerColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (hasTasks && totalMinutes > 0L) {
+                Text(
+                    text = TimeFormatting.formatMinutesCompact(totalMinutes),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (!hasTasks) {
+            Spacer(Modifier.height(6.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+        }
+    }
+}
+
+private fun monthStartMillisFor(dayMillis: Long): Long {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = dayMillis
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return cal.timeInMillis
+}
+
+private fun shiftMonthStartMillis(monthStartMillis: Long, deltaMonths: Int): Long {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = monthStartMillis
+        add(Calendar.MONTH, deltaMonths)
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return cal.timeInMillis
+}
+
+private fun buildWeekCellsFor(
+    anchorDayMillis: Long,
+    startOfTodayMillis: Long,
+    horizonEndMillis: Long
+): List<CalendarDayCell> {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = anchorDayMillis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        val dow = get(Calendar.DAY_OF_WEEK) // Sunday = 1
+        add(Calendar.DAY_OF_YEAR, -(dow - Calendar.SUNDAY))
+    }
+    val anchorCal = Calendar.getInstance().apply { timeInMillis = anchorDayMillis }
+    val targetMonth = anchorCal.get(Calendar.MONTH)
+    val shortMonthFmt = SimpleDateFormat("MMM", Locale.getDefault())
+    val cells = ArrayList<CalendarDayCell>(7)
+    for (i in 0 until 7) {
+        val ms = cal.timeInMillis
+        val dom = cal.get(Calendar.DAY_OF_MONTH)
+        val m = cal.get(Calendar.MONTH)
+        cells += CalendarDayCell(
+            dayStartMillis = ms,
+            dayOfMonth = dom,
+            monthShortLabel = if (dom == 1) shortMonthFmt.format(Date(ms)) else null,
+            inDisplayedMonth = (m == targetMonth),
+            withinHorizon = ms in startOfTodayMillis..horizonEndMillis
+        )
+        cal.add(Calendar.DAY_OF_YEAR, 1)
+    }
+    return cells
+}
+
+private fun buildMonthGridWeeks(
+    monthStartMillis: Long,
+    startOfTodayMillis: Long,
+    horizonEndMillis: Long
+): List<List<CalendarDayCell>> {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = monthStartMillis
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val targetMonth = cal.get(Calendar.MONTH)
+    val targetYear = cal.get(Calendar.YEAR)
+    val leadingBlanks = cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY
+    cal.add(Calendar.DAY_OF_YEAR, -leadingBlanks)
+
+    val daysInMonth = Calendar.getInstance().apply { timeInMillis = monthStartMillis }
+        .getActualMaximum(Calendar.DAY_OF_MONTH)
+    val totalCells = leadingBlanks + daysInMonth
+    val weekCount = ((totalCells + 6) / 7).coerceIn(4, 6)
+
+    val weeks = ArrayList<List<CalendarDayCell>>(weekCount)
+    for (w in 0 until weekCount) {
+        val row = ArrayList<CalendarDayCell>(7)
+        for (d in 0 until 7) {
+            val ms = cal.timeInMillis
+            val inMonth = cal.get(Calendar.MONTH) == targetMonth && cal.get(Calendar.YEAR) == targetYear
+            row += CalendarDayCell(
+                dayStartMillis = ms,
+                dayOfMonth = cal.get(Calendar.DAY_OF_MONTH),
+                monthShortLabel = null,
+                inDisplayedMonth = inMonth,
+                withinHorizon = ms in startOfTodayMillis..horizonEndMillis
+            )
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        weeks += row
+    }
+    return weeks
 }

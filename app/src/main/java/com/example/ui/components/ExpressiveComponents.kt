@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,6 +103,8 @@ import com.example.ui.theme.DarkMintContainer
 import com.example.ui.theme.DarkMintTertiary
 import com.example.ui.theme.DarkOnAmberContainer
 import com.example.ui.theme.DarkOnMintContainer
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalPulseDensity
 import com.example.ui.theme.MintContainer
 import com.example.ui.theme.MintTertiary
 import com.example.ui.theme.MonoBadgeStyle
@@ -160,7 +161,8 @@ fun LiveSessionHeroCard(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
-    val darkTheme = isSystemInDarkTheme()
+    val density = LocalPulseDensity.current
+    val darkTheme = LocalIsDarkTheme.current
     val isRunning = item.statusEnum == WorkStatus.IN_PROGRESS
     val snap = item.computePomodoroSnapshot(nowMillis)
     val isBreak = snap.currentPhase == PomodoroPhase.BREAK
@@ -182,7 +184,7 @@ fun LiveSessionHeroCard(
     }
 
     Card(
-        shape = RoundedCornerShape(32.dp),
+        shape = RoundedCornerShape(density.cardCornerRadius),
         colors = CardDefaults.cardColors(
             containerColor = if (isRunning) {
                 MaterialTheme.colorScheme.surfaceContainer
@@ -200,8 +202,8 @@ fun LiveSessionHeroCard(
             .testTag("live_session_hero_card")
     ) {
         Column(
-            modifier = Modifier.padding(if (compactMode) 16.dp else 20.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactMode) 10.dp else 14.dp)
+            modifier = Modifier.padding(if (compactMode || density.isCompact) density.cardPadding else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactMode || density.isCompact) density.cardVerticalSpacing else 14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -456,7 +458,7 @@ fun PomodoroTimelineStrip(
     modifier: Modifier = Modifier
 ) {
     if (slots.isEmpty()) return
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = LocalIsDarkTheme.current
     val breakActive = if (darkTheme) DarkMintTertiary else MintTertiary
     val breakUpcoming = if (darkTheme) DarkMintContainer else MintContainer
     Row(
@@ -494,7 +496,7 @@ fun LiveUpdateStatusChip(
     onRequestPermission: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = LocalIsDarkTheme.current
     val (bg, fg, label, icon) = when {
         !hasPermission -> listOf(
             MaterialTheme.colorScheme.errorContainer,
@@ -563,7 +565,8 @@ fun WorkItemExpressiveCard(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
-    val darkTheme = isSystemInDarkTheme()
+    val density = LocalPulseDensity.current
+    val darkTheme = LocalIsDarkTheme.current
     val isDone = item.statusEnum == WorkStatus.DONE
     val isRunning = item.statusEnum == WorkStatus.IN_PROGRESS
     val snap = item.computePomodoroSnapshot(nowMillis)
@@ -592,7 +595,7 @@ fun WorkItemExpressiveCard(
     var showContextMenu by remember { mutableStateOf(false) }
 
     Card(
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(density.cardCornerRadius),
         colors = CardDefaults.cardColors(containerColor = cardColor),
         border = BorderStroke(
             width = if (isRunning) 1.5.dp else 1.dp,
@@ -600,7 +603,7 @@ fun WorkItemExpressiveCard(
         ),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(density.cardCornerRadius))
             .consumeSecondaryClickForContextMenu {
                 haptics.thud()
                 showContextMenu = true
@@ -618,8 +621,8 @@ fun WorkItemExpressiveCard(
             .testTag("work_item_card_${item.id}")
     ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(density.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -840,8 +843,8 @@ fun WorkItemExpressiveCard(
                 }
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(density.chipHorizontalSpacing),
+                    verticalArrangement = Arrangement.spacedBy(density.chipVerticalSpacing)
                 ) {
                     if (item.scheduledStartMillis > 0L) {
                         val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
@@ -913,7 +916,7 @@ fun WorkItemExpressiveCard(
 
 @Composable
 fun ProjectAccentBadge(project: Project) {
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = LocalIsDarkTheme.current
     Surface(
         shape = RoundedCornerShape(50),
         color = project.accent.badgeContainerColor(darkTheme),
@@ -975,7 +978,7 @@ fun DeadlineBadge(
     val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
     val display = TimeFormatting.formatDeadlineCountdown(deadlineMillis, nowMillis, isDone, is24Hour = is24Hour)
     if (display.urgency == SharedDeadlineUrgency.NONE) return
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = LocalIsDarkTheme.current
 
     // The `when` is exhaustive over SharedDeadlineUrgency, so a future enum addition is a
     // compile error here instead of a silent fall-through.

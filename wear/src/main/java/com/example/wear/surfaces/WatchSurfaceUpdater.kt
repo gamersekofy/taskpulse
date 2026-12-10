@@ -19,7 +19,6 @@ import com.example.wear.data.WatchWorkStatus
 import com.example.wear.data.priorityEnum
 import com.example.wear.data.statusEnum
 import com.example.wear.tiles.DeadlineRadarTileService
-import com.example.wear.tiles.FocusTileService
 import com.example.wear.tiles.QuickCaptureTileService
 import com.example.wear.tiles.TodayAgendaTileService
 
@@ -110,7 +109,6 @@ object WatchSurfaceUpdater {
         val appContext = context.applicationContext
         runCatching {
             val updater = TileService.getUpdater(appContext)
-            updater.requestUpdate(FocusTileService::class.java)
             updater.requestUpdate(TodayAgendaTileService::class.java)
             updater.requestUpdate(DeadlineRadarTileService::class.java)
             updater.requestUpdate(QuickCaptureTileService::class.java)

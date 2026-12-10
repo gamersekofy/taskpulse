@@ -50,6 +50,21 @@ data class UpcomingScheduleBreakdown(
     val unscheduledBacklog: List<SharedWorkItem>
 )
 
+data class ContinuousScheduleDay(
+    val dayOffset: Int,
+    val dayStartMillis: Long,
+    val items: List<SharedWorkItem>
+)
+
+data class ContinuousScheduleTimeline(
+    val days: List<ContinuousScheduleDay>,
+    val dottedDayStarts: Set<Long>,
+    val beyondHorizonItems: List<SharedWorkItem>,
+    val unscheduledBacklog: List<SharedWorkItem>,
+    val totalPlannedItems: Int,
+    val totalPlannedMinutes: Long
+)
+
 object SharedWorkspaceFilter {
 
     fun partition(
@@ -231,6 +246,121 @@ object SharedWorkspaceFilter {
                 compareByDescending<SharedWorkItem> { priorityRank(it.priority) }
                     .thenByDescending { it.createdAtMillis }
             )
+        )
+    }
+
+    /**
+     * Builds a continuous day-by-day schedule starting at Today for [horizonDays] days
+     * (e.g., 730 days = 2 years on Phone, 60 days on Wear OS).
+     *
+     * Items are placed on their scheduled start day (if >= Today), or on their deadline day
+     * if unscheduled with a future deadline. Items further out than [horizonDays] go into
+     * [ContinuousScheduleTimeline.beyondHorizonItems], and items with neither schedule nor
+     * deadline go into [ContinuousScheduleTimeline.unscheduledBacklog].
+     */
+    fun buildContinuousScheduleTimeline(
+        activeWorkItems: List<SharedWorkItem>,
+        nowMillis: Long = System.currentTimeMillis(),
+        horizonDays: Int = 730
+    ): ContinuousScheduleTimeline {
+        val safeHorizon = horizonDays.coerceAtLeast(1)
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val dayStarts = LongArray(safeHorizon)
+        val dayStartIndexMap = HashMap<Long, Int>(safeHorizon * 2)
+        for (i in 0 until safeHorizon) {
+            val ms = cal.timeInMillis
+            dayStarts[i] = ms
+            dayStartIndexMap[ms] = i
+            cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }
+        val startOfToday = dayStarts[0]
+        val endOfToday = SharedTimeFormatting.endOfDayForMillis(startOfToday)
+        val horizonEndExclusive = cal.timeInMillis
+
+        val openItems = activeWorkItems.filter { it.status != "DONE" }
+        val bucketLists = Array(safeHorizon) { ArrayList<SharedWorkItem>() }
+        val dottedDays = HashSet<Long>()
+        val beyondHorizon = ArrayList<SharedWorkItem>()
+        val backlog = ArrayList<SharedWorkItem>()
+
+        for (item in openItems) {
+            val anchorMillis = when {
+                item.scheduledStartMillis >= startOfToday -> item.scheduledStartMillis
+                item.scheduledStartMillis <= 0L && item.deadlineMillis >= startOfToday -> item.deadlineMillis
+                item.scheduledStartMillis in 1L until startOfToday ||
+                    (item.deadlineMillis in 1L until endOfToday) -> {
+                    // Overdue items appear under Today in Schedule as well if not yet done
+                    startOfToday
+                }
+                else -> 0L
+            }
+
+            if (anchorMillis <= 0L) {
+                backlog += item
+            } else if (anchorMillis >= horizonEndExclusive) {
+                beyondHorizon += item
+            } else {
+                val dayStart = SharedTimeFormatting.startOfDayOffsetMillis(0, anchorMillis)
+                val idx = dayStartIndexMap[dayStart]
+                if (idx != null) {
+                    bucketLists[idx] += item
+                    dottedDays += dayStart
+                } else {
+                    beyondHorizon += item
+                }
+            }
+
+            // Also mark a dot on the deadline day if it differs from scheduled day and falls inside horizon
+            if (item.deadlineMillis in startOfToday until horizonEndExclusive) {
+                dottedDays += SharedTimeFormatting.startOfDayOffsetMillis(0, item.deadlineMillis)
+            }
+        }
+
+        val itemComparator = compareBy<SharedWorkItem>(
+            { if (it.status == "IN_PROGRESS") 0 else if (it.status == "PAUSED") 1 else 2 },
+            { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else Long.MAX_VALUE },
+            { -priorityRank(it.priority) },
+            { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
+        )
+
+        val days = ArrayList<ContinuousScheduleDay>(safeHorizon)
+        var plannedCount = 0
+        var plannedMinutes = 0L
+        for (i in 0 until safeHorizon) {
+            val sortedItems = if (bucketLists[i].isEmpty()) {
+                emptyList()
+            } else {
+                bucketLists[i].sortedWith(itemComparator)
+            }
+            plannedCount += sortedItems.size
+            for (it in sortedItems) {
+                plannedMinutes += it.totalPomodoroMinutes
+            }
+            days += ContinuousScheduleDay(
+                dayOffset = i,
+                dayStartMillis = dayStarts[i],
+                items = sortedItems
+            )
+        }
+
+        return ContinuousScheduleTimeline(
+            days = days,
+            dottedDayStarts = dottedDays,
+            beyondHorizonItems = beyondHorizon.sortedWith(itemComparator),
+            unscheduledBacklog = backlog.sortedWith(
+                compareByDescending<SharedWorkItem> { priorityRank(it.priority) }
+                    .thenByDescending { it.createdAtMillis }
+            ),
+            totalPlannedItems = plannedCount + beyondHorizon.size + backlog.size,
+            totalPlannedMinutes = plannedMinutes +
+                beyondHorizon.sumOf { it.totalPomodoroMinutes } +
+                backlog.sumOf { it.totalPomodoroMinutes }
         )
     }
 

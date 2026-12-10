@@ -71,6 +71,7 @@ import com.example.wear.ui.WatchViewModel
 import com.example.wear.ui.screens.WatchAccountSyncScreen
 import com.example.wear.ui.screens.WatchArchivedProjectsScreen
 import com.example.wear.ui.screens.WatchFocusPage
+import com.example.wear.ui.screens.WatchItemProgressStepperScreen
 import com.example.wear.ui.screens.WatchProjectDetailScreen
 import com.example.wear.ui.screens.WatchProjectEditorScreen
 import com.example.wear.ui.screens.WatchProjectsPage
@@ -90,6 +91,7 @@ private object WatchRoutes {
     const val ARCHIVED_PROJECTS = "archived_projects"
     const val PROJECT_DETAIL = "project/{projectId}"
     const val ITEM_DETAIL = "item/{itemId}"
+    const val ITEM_PROGRESS = "item/{itemId}/progress"
     const val EDIT_PROJECT = "edit_project?projectId={projectId}"
     const val EDIT_ITEM = "edit_item?itemId={itemId}&projectId={projectId}"
     const val QUICK_ADD = "quick_add"
@@ -97,6 +99,7 @@ private object WatchRoutes {
 
     fun projectDetail(projectId: String) = "project/$projectId"
     fun itemDetail(itemId: String) = "item/$itemId"
+    fun itemProgress(itemId: String) = "item/$itemId/progress"
     fun editProject(projectId: String? = null) =
         if (projectId.isNullOrBlank()) "edit_project" else "edit_project?projectId=$projectId"
     fun editItem(itemId: String? = null, projectId: String? = null): String {
@@ -391,8 +394,6 @@ private fun WatchAppRoot(
                                                 onAdvancePhase = { watchViewModel.advancePhase(it) },
                                                 onCompleteSession = { watchViewModel.completeSession(it) },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                                onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
-                                                onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) },
                                                 onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
                                             )
 
@@ -411,9 +412,7 @@ private fun WatchAppRoot(
                                             2 -> WatchSchedulePage(
                                                 data = dashboardData,
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                                onToggleFocus = toggleFocusWithPermission,
-                                                onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
-                                                onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) }
+                                                onToggleFocus = toggleFocusWithPermission
                                             )
 
                                             3 -> WatchProjectsPage(
@@ -509,7 +508,9 @@ private fun WatchAppRoot(
                             onReopenItem = { watchViewModel.reopenWorkItem(it) },
                             onPostponeItem = { watchViewModel.postponeWorkItem(it) },
                             onDuplicateItem = { watchViewModel.duplicateWorkItem(it) },
-                            onUpdateProgress = { item, pct -> watchViewModel.updateProgress(item, pct) },
+                            onOpenProgressStepper = { item ->
+                                navController.navigate(WatchRoutes.itemProgress(item.id))
+                            },
                             onEditItem = { item ->
                                 navController.navigate(WatchRoutes.editItem(itemId = item.id, projectId = item.projectId))
                             },
@@ -517,6 +518,19 @@ private fun WatchAppRoot(
                                 watchViewModel.deleteWorkItem(item)
                                 navController.popBackStack()
                             }
+                        )
+                    }
+
+                    composable(
+                        route = WatchRoutes.ITEM_PROGRESS,
+                        arguments = listOf(navArgument("itemId") { type = NavType.StringType })
+                    ) { entry ->
+                        val itemId = entry.arguments?.getString("itemId").orEmpty()
+                        WatchItemProgressStepperScreen(
+                            itemId = itemId,
+                            data = dashboardData,
+                            onCommitProgress = { item, pct -> watchViewModel.updateProgress(item, pct) },
+                            onDone = { navController.popBackStack() }
                         )
                     }
 

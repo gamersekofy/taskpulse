@@ -65,9 +65,17 @@ class WatchDateTimePickerState internal constructor(seed: LocalDateTime) {
 
     internal val initialTime: LocalTime = seed.toLocalTime()
 
-    internal fun selectDate(date: LocalDate, allowDateOnly: Boolean) {
+    internal fun selectDate(
+        date: LocalDate,
+        allowDateOnly: Boolean,
+        dateOnly: Boolean = false
+    ) {
         pickedDate = date
-        step = if (allowDateOnly) WatchDateTimeStep.MODE_CHOICE else WatchDateTimeStep.TIME
+        step = when {
+            dateOnly -> WatchDateTimeStep.DATE
+            allowDateOnly -> WatchDateTimeStep.MODE_CHOICE
+            else -> WatchDateTimeStep.TIME
+        }
     }
 
     internal fun proceedToTimePicker() {
@@ -92,6 +100,8 @@ fun rememberWatchDateTimePickerState(
 fun WatchDateTimePicker(
     state: WatchDateTimePickerState,
     allowDateOnly: Boolean = false,
+    dateOnly: Boolean = false,
+    maxValidDate: LocalDate? = null,
     onPicked: (Long, Boolean) -> Unit
 ) {
     val zone = remember { ZoneId.systemDefault() }
@@ -99,12 +109,32 @@ fun WatchDateTimePicker(
 
     when (state.step) {
         WatchDateTimeStep.DATE -> {
-            DatePicker(
-                initialDate = state.pickedDate,
-                datePickerType = DatePickerType.YearMonthDay,
-                minValidDate = minDate,
-                onDatePicked = { date -> state.selectDate(date, allowDateOnly) }
-            )
+            if (maxValidDate != null) {
+                DatePicker(
+                    initialDate = state.pickedDate,
+                    datePickerType = DatePickerType.YearMonthDay,
+                    minValidDate = minDate,
+                    maxValidDate = maxValidDate,
+                    onDatePicked = { date ->
+                        state.selectDate(date, allowDateOnly = allowDateOnly, dateOnly = dateOnly)
+                        if (dateOnly) {
+                            onPicked(toEndOfDayMillis(date, zone), false)
+                        }
+                    }
+                )
+            } else {
+                DatePicker(
+                    initialDate = state.pickedDate,
+                    datePickerType = DatePickerType.YearMonthDay,
+                    minValidDate = minDate,
+                    onDatePicked = { date ->
+                        state.selectDate(date, allowDateOnly = allowDateOnly, dateOnly = dateOnly)
+                        if (dateOnly) {
+                            onPicked(toEndOfDayMillis(date, zone), false)
+                        }
+                    }
+                )
+            }
         }
 
         WatchDateTimeStep.MODE_CHOICE -> {
