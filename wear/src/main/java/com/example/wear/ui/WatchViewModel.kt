@@ -3,7 +3,11 @@ package com.example.wear.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import com.example.shared.NlpParsedTask
+import com.example.shared.ProjectItemSortOrder
+import com.example.shared.SearchDueWindow
+import com.example.shared.SearchStatusFilter
 import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTaskSearchFilter
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchSyncCoordinator
@@ -22,6 +26,15 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     private val _projectFilters = MutableStateFlow<Map<String, String>>(emptyMap())
     val projectFilters: StateFlow<Map<String, String>> = _projectFilters.asStateFlow()
 
+    private val _projectSortOrders = MutableStateFlow<Map<String, ProjectItemSortOrder>>(emptyMap())
+    val projectSortOrders: StateFlow<Map<String, ProjectItemSortOrder>> = _projectSortOrders.asStateFlow()
+
+    private val _hideOverdueInToday = MutableStateFlow(false)
+    val hideOverdueInToday: StateFlow<Boolean> = _hideOverdueInToday.asStateFlow()
+
+    private val _searchFilter = MutableStateFlow(SharedTaskSearchFilter())
+    val searchFilter: StateFlow<SharedTaskSearchFilter> = _searchFilter.asStateFlow()
+
     private val _pendingQuickAddDraft = MutableStateFlow<NlpParsedTask?>(null)
     val pendingQuickAddDraft: StateFlow<NlpParsedTask?> = _pendingQuickAddDraft.asStateFlow()
 
@@ -31,6 +44,37 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setProjectFilter(projectId: String, filterName: String) {
         _projectFilters.value = _projectFilters.value + (projectId to filterName)
+        val valid = ProjectItemSortOrder.optionsForFilter(filterName)
+        val current = _projectSortOrders.value[projectId]
+        if (current == null || current !in valid) {
+            _projectSortOrders.value = _projectSortOrders.value +
+                (projectId to ProjectItemSortOrder.defaultForFilter(filterName))
+        }
+    }
+
+    fun setProjectSortOrder(projectId: String, sortOrder: ProjectItemSortOrder) {
+        _projectSortOrders.value = _projectSortOrders.value + (projectId to sortOrder)
+    }
+
+    fun setHideOverdueInToday(hide: Boolean) {
+        _hideOverdueInToday.value = hide
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchFilter.value = _searchFilter.value.copy(query = query)
+    }
+
+    fun setSearchFilter(filter: SharedTaskSearchFilter) {
+        _searchFilter.value = filter
+    }
+
+    fun clearSearchFilters() {
+        _searchFilter.value = _searchFilter.value.copy(
+            status = SearchStatusFilter.ALL,
+            priorities = emptySet(),
+            projectIds = emptySet(),
+            dueWindow = SearchDueWindow.ALL
+        )
     }
 
     fun setPendingQuickAddDraft(draft: NlpParsedTask?) {
@@ -60,6 +104,11 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         iconKey: String,
         deadlineMillis: Long
     ) = coordinator.saveProject(existingProjectId, name, description, colorKey, iconKey, deadlineMillis)
+
+    fun setProjectArchived(projectId: String, archived: Boolean) {
+        val project = dashboardData.value.projectFor(projectId) ?: return
+        coordinator.setProjectArchived(project, archived)
+    }
 
     fun deleteProject(projectId: String, childItems: List<SharedWorkItem>) {
         val project = dashboardData.value.projectFor(projectId) ?: return

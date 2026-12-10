@@ -66,6 +66,8 @@ import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
+import com.example.shared.SharedWorkspaceFilter
+import com.example.shared.TodayProgressCalculator
 import com.example.wear.data.SyncConnectionMode
 import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchProjectColor
@@ -90,7 +92,11 @@ import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchCountdownLargeStyle
 import com.example.wear.ui.theme.WatchHeroSerifStyle
+import com.example.wear.ui.theme.WatchUrgentCriticalColor
 import com.example.wear.ui.theme.rememberWatchHaptics
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun WatchFocusPage(
@@ -131,11 +137,6 @@ fun WatchFocusPage(
         data.workItems.filter { it.statusEnum() == WatchWorkStatus.DONE }
             .sortedByDescending { it.updatedAtMillis }
             .take(5)
-    }
-    val deadlineRadar = remember(openItems) {
-        openItems.filter { it.deadlineMillis > 0L }
-            .sortedBy { it.deadlineMillis }
-            .take(4)
     }
     val heroCandidate = remember(data.pausedItem, openItems) {
         data.pausedItem ?: openItems.sortedWith(
@@ -346,32 +347,6 @@ fun WatchFocusPage(
                 }
             }
 
-            if (deadlineRadar.isNotEmpty()) {
-                item(key = "radar_header") {
-                    WatchSectionLabel("Deadline Radar")
-                }
-                items(deadlineRadar, key = { "radar_${it.id}" }) { item ->
-                    WatchWorkItemCard(
-                        item = item,
-                        project = data.projectFor(item.projectId),
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier.transformedHeight(this, transformationSpec),
-                        onInspect = {
-                            haptics.select()
-                            onInspectItem(item)
-                        },
-                        onToggleFocus = {
-                            haptics.confirm()
-                            if (item.statusEnum() == WatchWorkStatus.IN_PROGRESS) {
-                                onPauseSession(item)
-                            } else {
-                                onStartSession(item)
-                            }
-                        }
-                    )
-                }
-            }
-
             if (completedItems.isNotEmpty()) {
                 item(key = "completed_header") {
                     WatchSectionLabel("Recently Completed")
@@ -413,7 +388,7 @@ private fun ActivePomodoroHeroRing(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(214.dp)
+            .height(228.dp)
             .testTag("watch_active_pomodoro_ring"),
         contentAlignment = Alignment.Center
     ) {
@@ -425,9 +400,9 @@ private fun ActivePomodoroHeroRing(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                .padding(top = 24.dp, start = 24.dp, end = 24.dp, bottom = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -749,9 +724,243 @@ private fun IdleHeroFocusCard(
 }
 
 @Composable
+fun WatchTodayPage(
+    data: WatchDashboardData,
+    hideOverdue: Boolean,
+    onToggleHideOverdue: () -> Unit,
+    onInspectItem: (SharedWorkItem) -> Unit,
+    onToggleFocus: (SharedWorkItem) -> Unit,
+    onAddWorkItem: () -> Unit,
+    onQuickAdd: () -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+
+    val now by rememberNow(periodMillis = 60_000L)
+    val todayBucket = remember(now) { now / 60_000L }
+
+    val progressSummary = remember(data.workItems, todayBucket) {
+        TodayProgressCalculator.compute(
+            workItems = data.workItems,
+            nowMillis = now
+        )
+    }
+    val agenda = remember(data.workItems, todayBucket) {
+        SharedWorkspaceFilter.buildTodayAgenda(
+            activeWorkItems = data.workItems,
+            nowMillis = now
+        )
+    }
+    val todayDateLabel = remember(todayBucket) {
+        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now))
+    }
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+        ) {
+            item(key = "today_title") {
+                Text(
+                    text = "Today",
+                    style = WatchHeroSerifStyle,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
+            item(key = "today_actions") {
+                WatchWorkItemActionsRow(
+                    addTestTag = "watch_today_add_button",
+                    quickAddTestTag = "watch_today_quick_add_button",
+                    onAddItem = {
+                        haptics.select()
+                        onAddWorkItem()
+                    },
+                    onQuickAdd = {
+                        haptics.select()
+                        onQuickAdd()
+                    }
+                )
+            }
+
+            item(key = "today_progress_card") {
+                val pct = (progressSummary.completionRatio * 100f).toInt().coerceIn(0, 100)
+                Card(
+                    onClick = {},
+                    enabled = false,
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_today_progress_card")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "TODAY'S PROGRESS",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = WatchBreakMintColor
+                            )
+                            Text(
+                                text = "$pct%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = WatchBreakMintColor
+                            )
+                        }
+                        WatchLinearProgressBar(
+                            fraction = progressSummary.completionRatio,
+                            fillColor = WatchBreakMintColor,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
+                        Text(
+                            text = "${progressSummary.doneCount}/${progressSummary.totalCount} today • ${SharedTimeFormatting.formatMinutesCompact(progressSummary.plannedMinutesLeft)} left",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (agenda.overdueItems.isNotEmpty()) {
+                item(key = "today_overdue_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "OVERDUE (${agenda.overdueItems.size})",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = WatchUrgentCriticalColor
+                        )
+                        CompactButton(
+                            onClick = {
+                                haptics.select()
+                                onToggleHideOverdue()
+                            },
+                            colors = ButtonDefaults.filledTonalButtonColors(),
+                            modifier = Modifier.testTag("watch_today_toggle_overdue")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (hideOverdue) WatchSyncAndEditorIcons.Visibility else WatchSyncAndEditorIcons.VisibilityOff,
+                                    contentDescription = if (hideOverdue) "Show overdue" else "Hide overdue",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (hideOverdue) "Show" else "Hide",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!hideOverdue) {
+                    items(agenda.overdueItems, key = { "td_od_${it.id}" }) { item ->
+                        WatchWorkItemCard(
+                            item = item,
+                            project = data.projectFor(item.projectId),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier.transformedHeight(this, transformationSpec),
+                            onInspect = {
+                                haptics.select()
+                                onInspectItem(item)
+                            },
+                            onToggleFocus = {
+                                haptics.confirm()
+                                onToggleFocus(item)
+                            }
+                        )
+                    }
+                }
+            }
+
+            item(key = "today_date_header") {
+                WatchSectionLabel("$todayDateLabel • Today (${agenda.todayItems.size})")
+            }
+
+            if (agenda.todayItems.isEmpty()) {
+                item(key = "today_empty") {
+                    Card(
+                        onClick = {
+                            haptics.select()
+                            onQuickAdd()
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_today_empty_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("Nothing left for Today", style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+                            Text(
+                                text = "Use Quick Add or + Item to plan tasks for today.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(agenda.todayItems, key = { "td_item_${it.id}" }) { item ->
+                    WatchWorkItemCard(
+                        item = item,
+                        project = data.projectFor(item.projectId),
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier.transformedHeight(this, transformationSpec),
+                        onInspect = {
+                            haptics.select()
+                            onInspectItem(item)
+                        },
+                        onToggleFocus = {
+                            haptics.confirm()
+                            onToggleFocus(item)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun WatchProjectsPage(
     data: WatchDashboardData,
     onOpenProject: (String) -> Unit,
+    onOpenArchived: () -> Unit = {},
+    onArchiveProject: (SharedProject) -> Unit = {},
     onAddProject: () -> Unit
 ) {
     val haptics = rememberWatchHaptics()
@@ -803,6 +1012,34 @@ fun WatchProjectsPage(
                     label = {
                         Text(
                             text = "New Project",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+
+            item(key = "projects_archived_entry") {
+                val archivedCount = data.archivedProjectsWithStats.size
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        onOpenArchived()
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_projects_archived_entry"),
+                    icon = {
+                        Icon(
+                            imageVector = WatchSyncAndEditorIcons.Archive,
+                            contentDescription = "Archived projects"
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (archivedCount > 0) "Archived ($archivedCount)" else "Archived",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -910,6 +1147,99 @@ fun WatchProjectsPage(
                 }
             } else {
                 items(data.projectsWithStats, key = { it.project.id }) { stats ->
+                    val canQuickArchive = !stats.project.archived &&
+                        stats.totalCount > 0 &&
+                        stats.doneCount == stats.totalCount
+                    WatchProjectCard(
+                        stats = stats,
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier.transformedHeight(this, transformationSpec),
+                        onClick = {
+                            haptics.select()
+                            onOpenProject(stats.project.id)
+                        },
+                        onArchive = if (canQuickArchive) {
+                            {
+                                haptics.confirm()
+                                onArchiveProject(stats.project)
+                            }
+                        } else null
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WatchArchivedProjectsScreen(
+    data: WatchDashboardData,
+    onOpenProject: (String) -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+                .testTag("watch_archived_projects_screen")
+        ) {
+            item(key = "archived_header") {
+                Text(
+                    text = "Archived",
+                    style = WatchHeroSerifStyle,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
+            item(key = "archived_subtitle") {
+                Text(
+                    text = "Read-only archive • Hidden from workspace",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (data.archivedProjectsWithStats.isEmpty()) {
+                item(key = "archived_empty") {
+                    Card(
+                        onClick = {},
+                        enabled = false,
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("No Archived Projects", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Completed projects you archive appear here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(data.archivedProjectsWithStats, key = { it.project.id }) { stats ->
                     WatchProjectCard(
                         stats = stats,
                         transformation = rememberSurfaceTransformation(transformationSpec),
@@ -930,7 +1260,8 @@ private fun WatchProjectCard(
     stats: WatchProjectStats,
     transformation: SurfaceTransformation,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onArchive: (() -> Unit)? = null
 ) {
     val accent = stats.accent
     val pct = (stats.completionFraction * 100f).toInt()
@@ -960,7 +1291,11 @@ private fun WatchProjectCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${stats.doneCount}/${stats.totalCount} items • ${SharedTimeFormatting.formatMinutesCompact(stats.totalProjectedMinutes)}",
+                        text = if (stats.project.archived) {
+                            "Archived • ${stats.doneCount}/${stats.totalCount} items"
+                        } else {
+                            "${stats.doneCount}/${stats.totalCount} items • ${SharedTimeFormatting.formatMinutesCompact(stats.totalProjectedMinutes)}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -983,18 +1318,26 @@ private fun WatchProjectCard(
                 fillColor = accent.accent,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
             )
+
+            if (onArchive != null) {
+                FilledTonalButton(
+                    onClick = onArchive,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("watch_archive_project_${stats.project.id}"),
+                    icon = {
+                        Icon(
+                            imageVector = WatchSyncAndEditorIcons.Archive,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Archive", maxLines = 1) }
+                )
+            }
         }
     }
 }
-
-private data class ScheduleBuckets(
-    val openCount: Int,
-    val activeItems: List<SharedWorkItem>,
-    val todayItems: List<SharedWorkItem>,
-    val tomorrowItems: List<SharedWorkItem>,
-    val upcomingItems: List<SharedWorkItem>,
-    val unscheduledItems: List<SharedWorkItem>
-)
 
 @Composable
 fun WatchSchedulePage(
@@ -1009,64 +1352,21 @@ fun WatchSchedulePage(
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
-    // Rebucket only when workItems change or when midnight rolls over.
     val now by rememberNow(periodMillis = 60_000L)
-    val todayStartMillis = remember(now) { SharedTimeFormatting.startOfDayOffsetMillis(0, now) }
+    val todayBucket = remember(now) { now / 60_000L }
 
-    val buckets = remember(data.workItems, todayStartMillis) {
-        val tomorrowStartMillis = SharedTimeFormatting.startOfDayOffsetMillis(1, todayStartMillis)
-        val afterTomorrowStartMillis = SharedTimeFormatting.startOfDayOffsetMillis(2, todayStartMillis)
-
-        val active = mutableListOf<SharedWorkItem>()
-        val today = mutableListOf<SharedWorkItem>()
-        val tomorrow = mutableListOf<SharedWorkItem>()
-        val upcoming = mutableListOf<SharedWorkItem>()
-        val unscheduled = mutableListOf<SharedWorkItem>()
-
-        for (item in data.workItems) {
-            val status = item.statusEnum()
-            if (status == WatchWorkStatus.DONE) continue
-            if (status == WatchWorkStatus.IN_PROGRESS || status == WatchWorkStatus.PAUSED) {
-                active += item
-                continue
-            }
-            val start = item.scheduledStartMillis
-            val due = item.deadlineMillis
-            val isToday = (start in todayStartMillis until tomorrowStartMillis) ||
-                (due in todayStartMillis until tomorrowStartMillis)
-            if (isToday) {
-                today += item
-                continue
-            }
-            val isTomorrow = (start in tomorrowStartMillis until afterTomorrowStartMillis) ||
-                (due in tomorrowStartMillis until afterTomorrowStartMillis)
-            if (isTomorrow) {
-                tomorrow += item
-                continue
-            }
-            if (start > 0L || due > 0L) {
-                upcoming += item
-            } else {
-                unscheduled += item
-            }
-        }
-
-        val timeComparator = compareBy<SharedWorkItem> {
-            if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else it.deadlineMillis
-        }
-        today.sortWith(timeComparator)
-        tomorrow.sortWith(timeComparator)
-        upcoming.sortWith(timeComparator)
-
-        ScheduleBuckets(
-            openCount = active.size + today.size + tomorrow.size + upcoming.size + unscheduled.size,
-            activeItems = active,
-            todayItems = today,
-            tomorrowItems = tomorrow,
-            upcomingItems = upcoming,
-            unscheduledItems = unscheduled
+    val schedule = remember(data.workItems, todayBucket) {
+        SharedWorkspaceFilter.buildUpcomingSchedule(
+            activeWorkItems = data.workItems,
+            nowMillis = now
         )
     }
+    val tomorrowStart = remember(todayBucket) {
+        SharedTimeFormatting.startOfDayOffsetMillis(1, now)
+    }
+    val hasUpcomingItems = schedule.futureDayBuckets.isNotEmpty() ||
+        schedule.futureDeadlineUnscheduled.isNotEmpty() ||
+        schedule.unscheduledBacklog.isNotEmpty()
 
     ScreenScaffold(
         scrollState = listState
@@ -1106,7 +1406,7 @@ fun WatchSchedulePage(
                 )
             }
 
-            if (buckets.openCount == 0) {
+            if (!hasUpcomingItems) {
                 item(key = "schedule_empty") {
                     Card(
                         onClick = {
@@ -1123,9 +1423,9 @@ fun WatchSchedulePage(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text("All Clear", style = MaterialTheme.typography.titleSmall)
+                            Text("All Clear Ahead", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "Schedule your next work period here.",
+                                text = "Future scheduled work and backlog appear here.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -1135,9 +1435,16 @@ fun WatchSchedulePage(
                 }
             }
 
-            if (buckets.activeItems.isNotEmpty()) {
-                item(key = "sec_active") { WatchSectionLabel("Active") }
-                items(buckets.activeItems, key = { "act_${it.id}" }) { item ->
+            schedule.futureDayBuckets.forEach { bucket ->
+                val dayLabel = if (SharedTimeFormatting.isSameDay(bucket.dayStartMillis, tomorrowStart)) {
+                    "Tomorrow"
+                } else {
+                    SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(bucket.dayStartMillis))
+                }
+                item(key = "sec_day_${bucket.dayStartMillis}") {
+                    WatchSectionLabel(dayLabel)
+                }
+                items(bucket.items, key = { "up_day_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
@@ -1149,9 +1456,9 @@ fun WatchSchedulePage(
                 }
             }
 
-            if (buckets.todayItems.isNotEmpty()) {
-                item(key = "sec_today") { WatchSectionLabel("Due / Planned Today") }
-                items(buckets.todayItems, key = { "td_${it.id}" }) { item ->
+            if (schedule.futureDeadlineUnscheduled.isNotEmpty()) {
+                item(key = "sec_future_dl") { WatchSectionLabel("Upcoming Deadlines") }
+                items(schedule.futureDeadlineUnscheduled, key = { "fdl_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
@@ -1163,37 +1470,9 @@ fun WatchSchedulePage(
                 }
             }
 
-            if (buckets.tomorrowItems.isNotEmpty()) {
-                item(key = "sec_tomorrow") { WatchSectionLabel("Tomorrow") }
-                items(buckets.tomorrowItems, key = { "tm_${it.id}" }) { item ->
-                    WatchWorkItemCard(
-                        item = item,
-                        project = data.projectFor(item.projectId),
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier.transformedHeight(this, transformationSpec),
-                        onInspect = { onInspectItem(item) },
-                        onToggleFocus = { onToggleFocus(item) }
-                    )
-                }
-            }
-
-            if (buckets.upcomingItems.isNotEmpty()) {
-                item(key = "sec_upcoming") { WatchSectionLabel("Upcoming") }
-                items(buckets.upcomingItems, key = { "up_${it.id}" }) { item ->
-                    WatchWorkItemCard(
-                        item = item,
-                        project = data.projectFor(item.projectId),
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier.transformedHeight(this, transformationSpec),
-                        onInspect = { onInspectItem(item) },
-                        onToggleFocus = { onToggleFocus(item) }
-                    )
-                }
-            }
-
-            if (buckets.unscheduledItems.isNotEmpty()) {
-                item(key = "sec_unscheduled") { WatchSectionLabel("Unscheduled") }
-                items(buckets.unscheduledItems, key = { "un_${it.id}" }) { item ->
+            if (schedule.unscheduledBacklog.isNotEmpty()) {
+                item(key = "sec_unscheduled") { WatchSectionLabel("Unscheduled Backlog") }
+                items(schedule.unscheduledBacklog, key = { "un_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),

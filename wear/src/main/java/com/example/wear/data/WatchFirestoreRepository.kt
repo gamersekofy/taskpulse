@@ -47,7 +47,6 @@ class WatchFirestoreRepository(
                         FirestoreProjectDoc::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
-                        .filter { !it.archived }
                         .map { it.toShared() }
                         .sortedByDescending { it.createdAtMillis }
                 }
@@ -87,7 +86,6 @@ class WatchFirestoreRepository(
     suspend fun fetchProjectsOnce(userId: String): List<SharedProject> {
         val snap = db.collection("users").document(userId).collection("projects").get().await()
         return snap.toObjects(FirestoreProjectDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            .filter { !it.archived }
             .map { it.toShared() }
             .sortedByDescending { it.createdAtMillis }
     }
@@ -144,6 +142,19 @@ class WatchFirestoreRepository(
                     "colorKey" to WatchProjectColor.safeValueOf(colorKey).name,
                     "iconKey" to WatchProjectIcon.safeValueOf(iconKey).name,
                     "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Unit
+    }
+
+    suspend fun setProjectArchived(projectId: String, archived: Boolean): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        require(projectId.isNotBlank())
+        db.collection("users").document(uid).collection("projects").document(projectId)
+            .update(
+                mapOf(
+                    "archived" to archived,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

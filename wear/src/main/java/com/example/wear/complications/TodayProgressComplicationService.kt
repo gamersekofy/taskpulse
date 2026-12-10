@@ -31,7 +31,7 @@ class TodayProgressComplicationService : SuspendingComplicationDataSourceService
         val tapAction = WatchSurfaceUpdater.launchAppPendingIntent(
             context = applicationContext,
             requestCode = 8200,
-            openTab = 2
+            openTab = 1
         )
 
         val shortLabel = if (summary.totalTodayCount > 0) {

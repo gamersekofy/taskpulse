@@ -111,14 +111,23 @@ object WidgetSnapshotCodec {
         if (!isSignedIn) {
             return TaskPulseWidgetState(isSignedIn = false, updatedAtMillis = nowMillis)
         }
-        val projectMap = projects.associateBy { it.id }
-        val itemMap = workItems.associateBy { it.id }
+        val partition = com.example.shared.SharedWorkspaceFilter.partition(
+            projects = projects.map { it.toShared() },
+            workItems = workItems.map { it.toShared() }
+        )
+        val activeProjectIds = partition.activeProjects.map { it.id }.toSet()
+        val archivedProjectIds = partition.archivedProjects.map { it.id }.toSet()
+        val activeProjects = projects.filter { !it.archived && it.id in activeProjectIds }
+        val activeWorkItems = workItems.filter { it.projectId.isBlank() || it.projectId !in archivedProjectIds }
 
-        val active = workItems.firstOrNull { it.statusEnum == WorkStatus.IN_PROGRESS }
+        val projectMap = activeProjects.associateBy { it.id }
+        val itemMap = activeWorkItems.associateBy { it.id }
+
+        val active = activeWorkItems.firstOrNull { it.statusEnum == WorkStatus.IN_PROGRESS }
         val paused = if (active == null) {
-            workItems.firstOrNull { it.statusEnum == WorkStatus.PAUSED }
+            activeWorkItems.firstOrNull { it.statusEnum == WorkStatus.PAUSED }
         } else null
-        val sortedPlanned = workItems
+        val sortedPlanned = activeWorkItems
             .filter { it.statusEnum != WorkStatus.DONE && it.id != active?.id && it.id != paused?.id }
             .sortedWith(
                 compareBy<WorkItem>(

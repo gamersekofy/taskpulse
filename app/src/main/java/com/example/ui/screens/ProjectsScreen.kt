@@ -8,6 +8,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,7 +34,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
@@ -62,6 +67,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -77,13 +83,15 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import com.example.data.Project
 import com.example.data.ProjectColor
 import com.example.data.ProjectWithStats
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.data.toShared
+import com.example.shared.ProjectItemSortOrder
 import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
@@ -120,11 +128,72 @@ fun ProjectsScreen(
     onPostponeItem: (WorkItem) -> Unit,
     onDuplicateItem: (WorkItem) -> Unit,
     onDeleteItem: (WorkItem) -> Unit,
+    onArchiveProject: (Project) -> Unit = {},
+    onUnarchiveProject: (Project) -> Unit = {},
+    selectedProjectId: String? = null,
+    onSelectProject: ((String?) -> Unit)? = null,
+    isProjectDetailOpen: Boolean? = null,
+    onSetProjectDetailOpen: ((Boolean) -> Unit)? = null,
+    viewingArchivedProjects: Boolean? = null,
+    onSetViewingArchivedProjects: ((Boolean) -> Unit)? = null,
+    projectItemFilters: Map<String, String> = emptyMap(),
+    onSetProjectItemFilter: ((String, String) -> Unit)? = null,
+    projectSortOrders: Map<String, ProjectItemSortOrder> = emptyMap(),
+    onSetProjectSortOrder: ((String, ProjectItemSortOrder) -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
-    var isDetailOpenOnPhone by rememberSaveable { mutableStateOf(false) }
+    var localSelectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var localIsDetailOpenOnPhone by rememberSaveable { mutableStateOf(false) }
+    var localViewingArchived by rememberSaveable { mutableStateOf(false) }
+    var localFilters by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var localSortOrders by remember { mutableStateOf<Map<String, ProjectItemSortOrder>>(emptyMap()) }
+
+    val activeSelectedId = if (onSelectProject != null) selectedProjectId else localSelectedProjectId
+    val activeDetailOpen = if (onSetProjectDetailOpen != null) (isProjectDetailOpen ?: false) else localIsDetailOpenOnPhone
+    val activeViewingArchived = if (onSetViewingArchivedProjects != null) (viewingArchivedProjects ?: false) else localViewingArchived
+    val activeFilters = if (onSetProjectItemFilter != null) projectItemFilters else localFilters
+    val activeSortOrders = if (onSetProjectSortOrder != null) projectSortOrders else localSortOrders
+
+    val updateSelectedProject: (String?, Boolean) -> Unit = { id, open ->
+        if (onSelectProject != null) {
+            onSelectProject(id)
+            onSetProjectDetailOpen?.invoke(open)
+        } else {
+            localSelectedProjectId = id
+            localIsDetailOpenOnPhone = open
+        }
+    }
+    val updateViewingArchived: (Boolean) -> Unit = { archivedView ->
+        if (onSetViewingArchivedProjects != null) {
+            onSetViewingArchivedProjects(archivedView)
+        } else {
+            localViewingArchived = archivedView
+            if (archivedView) {
+                localIsDetailOpenOnPhone = false
+                localSelectedProjectId = null
+            }
+        }
+    }
+    val updateProjectFilter: (String, ProjectItemFilter) -> Unit = { projectKey, nextFilter ->
+        if (onSetProjectItemFilter != null) {
+            onSetProjectItemFilter(projectKey, nextFilter.name)
+        } else {
+            localFilters = localFilters + (projectKey to nextFilter.name)
+            val valid = ProjectItemSortOrder.optionsForFilter(nextFilter.name)
+            val curSort = localSortOrders[projectKey]
+            if (curSort == null || curSort !in valid) {
+                localSortOrders = localSortOrders + (projectKey to ProjectItemSortOrder.defaultForFilter(nextFilter.name))
+            }
+        }
+    }
+    val updateProjectSort: (String, ProjectItemSortOrder) -> Unit = { projectKey, nextSort ->
+        if (onSetProjectSortOrder != null) {
+            onSetProjectSortOrder(projectKey, nextSort)
+        } else {
+            localSortOrders = localSortOrders + (projectKey to nextSort)
+        }
+    }
 
     val inboxItems = data.inboxItems
     val inboxDoneCount = inboxItems.count { it.statusEnum == WorkStatus.DONE }
@@ -142,16 +211,19 @@ fun ProjectsScreen(
         totalElapsedSeconds = inboxItems.sumOf { it.elapsedSeconds },
         completionFraction = if (inboxItems.isEmpty()) 0f else inboxDoneCount.toFloat() / inboxItems.size
     )
-    val allWorkspaces = listOf(inboxStats) + data.projectsWithStats
+    val allWorkspaces = listOf(inboxStats) + data.projectsWithStats + data.archivedProjectsWithStats
 
-    val selectedStats = allWorkspaces.firstOrNull { it.project.id == selectedProjectId }
-        ?: inboxStats
+    val selectedStats = if (activeViewingArchived) {
+        data.archivedProjectsWithStats.firstOrNull { it.project.id == activeSelectedId }
+            ?: data.archivedProjectsWithStats.firstOrNull()
+    } else {
+        allWorkspaces.firstOrNull { it.project.id == activeSelectedId } ?: inboxStats
+    }
 
-    // Close detail pane automatically if the inspected project was deleted
-    LaunchedEffect(allWorkspaces, selectedProjectId) {
-        if (selectedProjectId != null && allWorkspaces.none { it.project.id == selectedProjectId }) {
-            selectedProjectId = SharedRecurrenceEngine.INBOX_ROUTE_ID
-            isDetailOpenOnPhone = false
+    // Close detail pane automatically if the inspected project was removed
+    LaunchedEffect(allWorkspaces, activeSelectedId) {
+        if (activeSelectedId != null && allWorkspaces.none { it.project.id == activeSelectedId }) {
+            updateSelectedProject(SharedRecurrenceEngine.INBOX_ROUTE_ID, false)
         }
     }
 
@@ -169,6 +241,9 @@ fun ProjectsScreen(
         ).isTabletSplit
 
         if (isTwoPane) {
+            BackHandler(enabled = activeViewingArchived) {
+                updateViewingArchived(false)
+            }
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -184,13 +259,19 @@ fun ProjectsScreen(
                     ProjectsListPane(
                         inboxStats = inboxStats,
                         projectsWithStats = data.projectsWithStats,
-                        selectedProjectId = selectedStats.project.id,
+                        archivedProjectsWithStats = data.archivedProjectsWithStats,
+                        viewingArchived = activeViewingArchived,
+                        selectedProjectId = selectedStats?.project?.id,
                         highlightSelection = true,
                         nowMillis = nowMillis,
+                        onOpenArchivedList = { updateViewingArchived(true) },
+                        onExitArchivedList = { updateViewingArchived(false) },
                         onSelectProject = { projectId ->
-                            selectedProjectId = projectId
+                            updateSelectedProject(projectId, true)
                         },
                         onEditProject = onEditProject,
+                        onArchiveProject = onArchiveProject,
+                        onUnarchiveProject = onUnarchiveProject,
                         onDeleteProject = onDeleteProject,
                         onAddWorkItemForProject = onAddWorkItemForProject,
                         onCreateProject = onCreateProject,
@@ -208,8 +289,21 @@ fun ProjectsScreen(
                         stats = selectedStats,
                         nowMillis = nowMillis,
                         canNavigateBack = false,
+                        viewingArchived = activeViewingArchived,
+                        filterForProject = { key ->
+                            ProjectItemFilter.entries.firstOrNull { it.name == activeFilters[key] } ?: ProjectItemFilter.ALL
+                        },
+                        sortForProject = { key, filter ->
+                            val valid = ProjectItemSortOrder.optionsForFilter(filter.name)
+                            val saved = activeSortOrders[key]
+                            if (saved != null && saved in valid) saved else ProjectItemSortOrder.defaultForFilter(filter.name)
+                        },
+                        onSetFilter = { key, next -> updateProjectFilter(key, next) },
+                        onSetSortOrder = { key, next -> updateProjectSort(key, next) },
                         onBack = {},
                         onEditProject = onEditProject,
+                        onArchiveProject = onArchiveProject,
+                        onUnarchiveProject = onUnarchiveProject,
                         onDeleteProject = onDeleteProject,
                         onAddWorkItem = onAddWorkItemForProject,
                         onStartOrPauseItem = onStartOrPauseItem,
@@ -226,10 +320,15 @@ fun ProjectsScreen(
                 }
             }
         } else {
-            val showingDetail = isDetailOpenOnPhone
+            val showingDetail = activeDetailOpen
 
-            BackHandler(enabled = showingDetail) {
-                isDetailOpenOnPhone = false
+            BackHandler(enabled = showingDetail || activeViewingArchived) {
+                if (showingDetail) {
+                    onSetProjectDetailOpen?.invoke(false)
+                    if (onSetProjectDetailOpen == null) localIsDetailOpenOnPhone = false
+                } else if (activeViewingArchived) {
+                    updateViewingArchived(false)
+                }
             }
 
             LaunchedEffect(showingDetail) {
@@ -261,8 +360,27 @@ fun ProjectsScreen(
                             stats = selectedStats,
                             nowMillis = nowMillis,
                             canNavigateBack = true,
-                            onBack = { isDetailOpenOnPhone = false },
+                            viewingArchived = activeViewingArchived,
+                            filterForProject = { key ->
+                                ProjectItemFilter.entries.firstOrNull { it.name == activeFilters[key] } ?: ProjectItemFilter.ALL
+                            },
+                            sortForProject = { key, filter ->
+                                val valid = ProjectItemSortOrder.optionsForFilter(filter.name)
+                                val saved = activeSortOrders[key]
+                                if (saved != null && saved in valid) saved else ProjectItemSortOrder.defaultForFilter(filter.name)
+                            },
+                            onSetFilter = { key, next -> updateProjectFilter(key, next) },
+                            onSetSortOrder = { key, next -> updateProjectSort(key, next) },
+                            onBack = {
+                                if (onSetProjectDetailOpen != null) {
+                                    onSetProjectDetailOpen(false)
+                                } else {
+                                    localIsDetailOpenOnPhone = false
+                                }
+                            },
                             onEditProject = onEditProject,
+                            onArchiveProject = onArchiveProject,
+                            onUnarchiveProject = onUnarchiveProject,
                             onDeleteProject = onDeleteProject,
                             onAddWorkItem = onAddWorkItemForProject,
                             onStartOrPauseItem = onStartOrPauseItem,
@@ -281,14 +399,19 @@ fun ProjectsScreen(
                         ProjectsListPane(
                             inboxStats = inboxStats,
                             projectsWithStats = data.projectsWithStats,
-                            selectedProjectId = selectedStats.project.id,
+                            archivedProjectsWithStats = data.archivedProjectsWithStats,
+                            viewingArchived = activeViewingArchived,
+                            selectedProjectId = selectedStats?.project?.id,
                             highlightSelection = false,
                             nowMillis = nowMillis,
+                            onOpenArchivedList = { updateViewingArchived(true) },
+                            onExitArchivedList = { updateViewingArchived(false) },
                             onSelectProject = { projectId ->
-                                selectedProjectId = projectId
-                                isDetailOpenOnPhone = true
+                                updateSelectedProject(projectId, true)
                             },
                             onEditProject = onEditProject,
+                            onArchiveProject = onArchiveProject,
+                            onUnarchiveProject = onUnarchiveProject,
                             onDeleteProject = onDeleteProject,
                             onAddWorkItemForProject = onAddWorkItemForProject,
                             onCreateProject = onCreateProject,
@@ -306,11 +429,17 @@ fun ProjectsScreen(
 private fun ProjectsListPane(
     inboxStats: ProjectWithStats,
     projectsWithStats: List<ProjectWithStats>,
+    archivedProjectsWithStats: List<ProjectWithStats>,
+    viewingArchived: Boolean,
     selectedProjectId: String?,
     highlightSelection: Boolean,
     nowMillis: Long,
+    onOpenArchivedList: () -> Unit,
+    onExitArchivedList: () -> Unit,
     onSelectProject: (String) -> Unit,
     onEditProject: (Project) -> Unit,
+    onArchiveProject: (Project) -> Unit,
+    onUnarchiveProject: (Project) -> Unit,
     onDeleteProject: (Project, List<WorkItem>) -> Unit,
     onAddWorkItemForProject: (String) -> Unit,
     onCreateProject: () -> Unit,
@@ -332,80 +461,161 @@ private fun ProjectsListPane(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("projects_list"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Projects", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "${projectsWithStats.size} active workspaces",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+        if (viewingArchived) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            haptics.select()
+                            onExitArchivedList()
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("archived_list_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to active projects"
+                        )
+                    }
+                    Column {
+                        Text("Archived", style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            text = if (archivedProjectsWithStats.size == 1) {
+                                "1 read-only archived project"
+                            } else {
+                                "${archivedProjectsWithStats.size} read-only archived projects"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (archivedProjectsWithStats.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "No archived projects",
+                        subtitle = "Completed projects you archive will appear here in read-only mode so they stay out of your daily workspace.",
+                        actionLabel = "Back to Projects",
+                        onAction = onExitArchivedList
                     )
                 }
-                val newProjInteraction = remember { MutableInteractionSource() }
-                FilledTonalButton(
-                    onClick = {
-                        haptics.select()
-                        onCreateProject()
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                    interactionSource = newProjInteraction,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .bouncyPressScale(newProjInteraction)
-                        .testTag("new_project_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Project")
+            } else {
+                items(archivedProjectsWithStats, key = { it.project.id }) { stats ->
+                    WorkspaceSummaryCard(
+                        stats = stats,
+                        isInbox = false,
+                        isSelected = highlightSelection && stats.project.id == selectedProjectId,
+                        darkTheme = darkTheme,
+                        nowMillis = nowMillis,
+                        onSelect = { onSelectProject(stats.project.id) },
+                        onAddWorkItem = {},
+                        onEditProject = {},
+                        onArchiveProject = {},
+                        onUnarchiveProject = { onUnarchiveProject(stats.project) },
+                        onRequestDeleteProject = { pendingDeleteStats = stats }
+                    )
                 }
             }
-        }
-
-        item(key = SharedRecurrenceEngine.INBOX_ROUTE_ID) {
-            WorkspaceSummaryCard(
-                stats = inboxStats,
-                isInbox = true,
-                isSelected = highlightSelection && inboxStats.project.id == selectedProjectId,
-                darkTheme = darkTheme,
-                nowMillis = nowMillis,
-                onSelect = { onSelectProject(inboxStats.project.id) },
-                onAddWorkItem = { onAddWorkItemForProject(SharedRecurrenceEngine.INBOX_PROJECT_ID) },
-                onEditProject = {},
-                onRequestDeleteProject = {}
-            )
-        }
-
-        if (projectsWithStats.isEmpty()) {
+        } else {
             item {
-                EmptyStateCard(
-                    title = "Create your first project",
-                    subtitle = "Group related tasks, pick a project color, and track real-time Pomodoro progress & deadlines.",
-                    actionLabel = "Launch Project",
-                    onAction = onCreateProject
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Projects", style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            "${projectsWithStats.size} active workspaces",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    val newProjInteraction = remember { MutableInteractionSource() }
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onCreateProject()
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                        interactionSource = newProjInteraction,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .bouncyPressScale(newProjInteraction)
+                            .testTag("new_project_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Project")
+                    }
+                }
+            }
+
+            // WhatsApp-style "Archived" entry row above Inbox & active projects
+            item(key = "__archived_entry__") {
+                ArchivedEntryRow(
+                    archivedCount = archivedProjectsWithStats.size,
+                    onClick = {
+                        haptics.select()
+                        onOpenArchivedList()
+                    }
                 )
             }
-        } else {
-            items(projectsWithStats, key = { it.project.id }) { stats ->
+
+            item(key = SharedRecurrenceEngine.INBOX_ROUTE_ID) {
                 WorkspaceSummaryCard(
-                    stats = stats,
-                    isInbox = false,
-                    isSelected = highlightSelection && stats.project.id == selectedProjectId,
+                    stats = inboxStats,
+                    isInbox = true,
+                    isSelected = highlightSelection && inboxStats.project.id == selectedProjectId,
                     darkTheme = darkTheme,
                     nowMillis = nowMillis,
-                    onSelect = { onSelectProject(stats.project.id) },
-                    onAddWorkItem = { onAddWorkItemForProject(stats.project.id) },
-                    onEditProject = { onEditProject(stats.project) },
-                    onRequestDeleteProject = { pendingDeleteStats = stats }
+                    onSelect = { onSelectProject(inboxStats.project.id) },
+                    onAddWorkItem = { onAddWorkItemForProject(SharedRecurrenceEngine.INBOX_PROJECT_ID) },
+                    onEditProject = {},
+                    onArchiveProject = {},
+                    onUnarchiveProject = {},
+                    onRequestDeleteProject = {}
                 )
+            }
+
+            if (projectsWithStats.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "Create your first project",
+                        subtitle = "Group related tasks, pick a project color, and track real-time Pomodoro progress & deadlines.",
+                        actionLabel = "Launch Project",
+                        onAction = onCreateProject
+                    )
+                }
+            } else {
+                items(projectsWithStats, key = { it.project.id }) { stats ->
+                    WorkspaceSummaryCard(
+                        stats = stats,
+                        isInbox = false,
+                        isSelected = highlightSelection && stats.project.id == selectedProjectId,
+                        darkTheme = darkTheme,
+                        nowMillis = nowMillis,
+                        onSelect = { onSelectProject(stats.project.id) },
+                        onAddWorkItem = { onAddWorkItemForProject(stats.project.id) },
+                        onEditProject = { onEditProject(stats.project) },
+                        onArchiveProject = { onArchiveProject(stats.project) },
+                        onUnarchiveProject = {},
+                        onRequestDeleteProject = { pendingDeleteStats = stats }
+                    )
+                }
             }
         }
     }
@@ -422,14 +632,86 @@ private fun ProjectsListPane(
     }
 }
 
+@Composable
+private fun ArchivedEntryRow(
+    archivedCount: Int,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+            .testTag("archived_projects_entry")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Archive,
+                    contentDescription = "Archived projects",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = "Archived",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (archivedCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Text(
+                            text = archivedCount.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProjectDetailPane(
     stats: ProjectWithStats?,
     nowMillis: Long,
     canNavigateBack: Boolean,
+    viewingArchived: Boolean,
+    filterForProject: (String) -> ProjectItemFilter,
+    sortForProject: (String, ProjectItemFilter) -> ProjectItemSortOrder,
+    onSetFilter: (String, ProjectItemFilter) -> Unit,
+    onSetSortOrder: (String, ProjectItemSortOrder) -> Unit,
     onBack: () -> Unit,
     onEditProject: (Project) -> Unit,
+    onArchiveProject: (Project) -> Unit,
+    onUnarchiveProject: (Project) -> Unit,
     onDeleteProject: (Project, List<WorkItem>) -> Unit,
     onAddWorkItem: (String) -> Unit,
     onStartOrPauseItem: (WorkItem) -> Unit,
@@ -454,22 +736,33 @@ private fun ProjectDetailPane(
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            EmptyStateCard(
-                title = "Select or create a project",
-                subtitle = "Your project work items, Pomodoro timelines, and deadlines will appear here.",
-                actionLabel = "New Project",
-                onAction = onCreateProject
-            )
+            if (viewingArchived) {
+                EmptyStateCard(
+                    title = "No archived project selected",
+                    subtitle = "Choose an archived project to inspect its read-only tasks or unarchive it."
+                )
+            } else {
+                EmptyStateCard(
+                    title = "Select or create a project",
+                    subtitle = "Your project work items, Pomodoro timelines, and deadlines will appear here.",
+                    actionLabel = "New Project",
+                    onAction = onCreateProject
+                )
+            }
         }
         return
     }
 
     val project = stats.project
     val isInbox = project.id == SharedRecurrenceEngine.INBOX_ROUTE_ID
+    val isReadOnly = project.archived
+    val isProjectCompleted = !isInbox && !isReadOnly && stats.totalCount > 0 && stats.doneCount == stats.totalCount
     val targetProjectIdForNewItem = if (isInbox) SharedRecurrenceEngine.INBOX_PROJECT_ID else project.id
     val accentVibrant = project.accent.vibrantColor(darkTheme)
     val accentOnVibrant = project.accent.onVibrantColor(darkTheme)
-    var filter by remember(project.id) { mutableStateOf(ProjectItemFilter.ALL) }
+    val filter = filterForProject(project.id)
+    val sortOrder = sortForProject(project.id, filter)
+    var showSortMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     val detailListState = rememberLazyListState()
@@ -484,20 +777,20 @@ private fun ProjectDetailPane(
         }
     }
 
-    val filteredItems = stats.items
-        .filter { item ->
+    val itemsById = remember(stats.items) { stats.items.associateBy { it.id } }
+    val filteredItems = remember(stats.items, filter, sortOrder) {
+        val filtered = stats.items.filter { item ->
             when (filter) {
                 ProjectItemFilter.ALL -> true
                 ProjectItemFilter.ACTIVE -> item.statusEnum != WorkStatus.DONE
                 ProjectItemFilter.DONE -> item.statusEnum == WorkStatus.DONE
             }
         }
-        .sortedWith(
-            compareBy<WorkItem>(
-                { it.statusEnum == WorkStatus.DONE },
-                { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else Long.MAX_VALUE }
-            )
-        )
+        SharedWorkspaceFilter.sortWorkItems(
+            items = filtered.map { it.toShared() },
+            sortOrder = sortOrder
+        ).mapNotNull { itemsById[it.id] }
+    }
 
     LazyColumn(
         state = detailListState,
@@ -557,14 +850,39 @@ private fun ProjectDetailPane(
 
                         if (!isInbox) {
                             Row {
-                                IconButton(
-                                    onClick = {
-                                        haptics.select()
-                                        onEditProject(project)
-                                    },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit project")
+                                if (!isReadOnly) {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.select()
+                                            onEditProject(project)
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit project")
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            haptics.confirm()
+                                            onArchiveProject(project)
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("detail_archive_project_icon")
+                                    ) {
+                                        Icon(Icons.Outlined.Archive, contentDescription = "Archive project")
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.confirm()
+                                            onUnarchiveProject(project)
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("detail_unarchive_project_icon")
+                                    ) {
+                                        Icon(Icons.Outlined.Unarchive, contentDescription = "Unarchive project")
+                                    }
                                 }
                                 IconButton(
                                     onClick = {
@@ -576,6 +894,20 @@ private fun ProjectDetailPane(
                                     Icon(Icons.Rounded.Delete, contentDescription = "Delete project")
                                 }
                             }
+                        }
+                    }
+
+                    if (isReadOnly) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ) {
+                            Text(
+                                text = "Archived • Read-only",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
                         }
                     }
 
@@ -619,23 +951,41 @@ private fun ProjectDetailPane(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val addInteraction = remember { MutableInteractionSource() }
-                        Button(
-                            onClick = {
-                                haptics.select()
-                                onAddWorkItem(targetProjectIdForNewItem)
-                            },
-                            shapes = ButtonDefaults.shapes(),
-                            interactionSource = addInteraction,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .bouncyPressScale(addInteraction)
-                                .testTag("add_item_in_project_button")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Add Work Item")
+                        if (isReadOnly) {
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.confirm()
+                                    onUnarchiveProject(project)
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("unarchive_project_button")
+                            ) {
+                                Icon(Icons.Outlined.Unarchive, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Unarchive Project")
+                            }
+                        } else {
+                            val addInteraction = remember { MutableInteractionSource() }
+                            Button(
+                                onClick = {
+                                    haptics.select()
+                                    onAddWorkItem(targetProjectIdForNewItem)
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                interactionSource = addInteraction,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .bouncyPressScale(addInteraction)
+                                    .testTag("add_item_in_project_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add Work Item")
+                            }
                         }
+
                         if (project.deadlineMillis > 0L) {
                             Spacer(Modifier.width(10.dp))
                             Box(modifier = Modifier.testTag("project_detail_deadline_badge")) {
@@ -647,43 +997,123 @@ private fun ProjectDetailPane(
                             }
                         }
                     }
-                }
-            }
-        }
 
-        item {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                ProjectItemFilter.entries.forEachIndexed { idx, option ->
-                    SegmentedButton(
-                        selected = filter == option,
-                        onClick = {
-                            haptics.select()
-                            filter = option
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = idx,
-                            count = ProjectItemFilter.entries.size
-                        ),
-                        modifier = Modifier.testTag("project_filter_${option.name.lowercase()}")
-                    ) {
-                        Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (isProjectCompleted) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.confirm()
+                                onArchiveProject(project)
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("detail_archive_completed_project_button")
+                        ) {
+                            Icon(Icons.Outlined.Archive, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Archive Completed Project")
+                        }
                     }
                 }
             }
         }
 
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
+                        ProjectItemFilter.entries.forEachIndexed { idx, option ->
+                            SegmentedButton(
+                                selected = filter == option,
+                                onClick = {
+                                    haptics.select()
+                                    onSetFilter(project.id, option)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = idx,
+                                    count = ProjectItemFilter.entries.size
+                                ),
+                                modifier = Modifier.testTag("project_filter_${option.name.lowercase()}")
+                            ) {
+                                Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = {
+                                haptics.select()
+                                showSortMenu = true
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("project_sort_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "Sort work items (${sortOrder.label})",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            ProjectItemSortOrder.optionsForFilter(filter.name).forEach { option ->
+                                val selected = sortOrder == option
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        showSortMenu = false
+                                        haptics.select()
+                                        onSetSortOrder(project.id, option)
+                                    },
+                                    modifier = Modifier.testTag("project_sort_option_${option.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Sorted by ${sortOrder.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+        }
+
         if (filteredItems.isEmpty()) {
             item {
-                EmptyStateCard(
-                    title = if (isInbox) "Inbox is clear" else "No work items here yet",
-                    subtitle = if (isInbox) {
-                        "Quickly capture tasks without a project or add an Inbox work item below."
-                    } else {
-                        "Schedule a work item under ${project.name} with Pomodoro focus periods and a deadline."
-                    },
-                    actionLabel = "Add Work Item",
-                    onAction = { onAddWorkItem(targetProjectIdForNewItem) }
-                )
+                if (isReadOnly) {
+                    EmptyStateCard(
+                        title = "No work items matching filter",
+                        subtitle = "This archived project is read-only."
+                    )
+                } else {
+                    EmptyStateCard(
+                        title = if (isInbox) "Inbox is clear" else "No work items here yet",
+                        subtitle = if (isInbox) {
+                            "Quickly capture tasks without a project or add an Inbox work item below."
+                        } else {
+                            "Schedule a work item under ${project.name} with Pomodoro focus periods and a deadline."
+                        },
+                        actionLabel = "Add Work Item",
+                        onAction = { onAddWorkItem(targetProjectIdForNewItem) }
+                    )
+                }
             }
         } else {
             items(filteredItems, key = { it.id }) { item ->
@@ -691,17 +1121,20 @@ private fun ProjectDetailPane(
                     item = item,
                     project = if (isInbox) null else project,
                     nowMillis = nowMillis,
-                    onStartOrPause = { onStartOrPauseItem(item) },
+                    onStartOrPause = { if (!isReadOnly) onStartOrPauseItem(item) },
                     onToggleComplete = {
-                        if (item.statusEnum == WorkStatus.DONE) onReopenItem(item)
-                        else onCompleteItem(item)
+                        if (!isReadOnly) {
+                            if (item.statusEnum == WorkStatus.DONE) onReopenItem(item)
+                            else onCompleteItem(item)
+                        }
                     },
                     onClick = { onInspectItem(item) },
-                    onEdit = { onEditItem(item) },
-                    onAdvancePhase = { onAdvancePhase(item) },
-                    onPostpone = { onPostponeItem(item) },
-                    onDuplicate = { onDuplicateItem(item) },
-                    onDelete = { onDeleteItem(item) }
+                    onEdit = if (isReadOnly) null else ({ onEditItem(item) }),
+                    onAdvancePhase = if (isReadOnly) null else ({ onAdvancePhase(item) }),
+                    onPostpone = if (isReadOnly) null else ({ onPostponeItem(item) }),
+                    onDuplicate = if (isReadOnly) null else ({ onDuplicateItem(item) }),
+                    onDelete = if (isReadOnly) null else ({ onDeleteItem(item) }),
+                    readOnly = isReadOnly
                 )
             }
         }
@@ -730,10 +1163,14 @@ private fun WorkspaceSummaryCard(
     onSelect: () -> Unit,
     onAddWorkItem: () -> Unit,
     onEditProject: () -> Unit,
+    onArchiveProject: () -> Unit,
+    onUnarchiveProject: () -> Unit,
     onRequestDeleteProject: () -> Unit
 ) {
     val haptics = rememberExpressiveHaptics()
     val project = stats.project
+    val isArchived = project.archived
+    val isCompletedProject = !isInbox && !isArchived && stats.totalCount > 0 && stats.doneCount == stats.totalCount
     val accentVibrant = project.accent.vibrantColor(darkTheme)
     val accentOnVibrant = project.accent.onVibrantColor(darkTheme)
     var showProjectMenu by remember { mutableStateOf(false) }
@@ -857,23 +1294,46 @@ private fun WorkspaceSummaryCard(
                                     onSelect()
                                 }
                             )
-                            DropdownMenuItem(
-                                text = { Text("Add Work Item") },
-                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                                onClick = {
-                                    showProjectMenu = false
-                                    onAddWorkItem()
-                                }
-                            )
-                            if (!isInbox) {
+                            if (!isArchived) {
                                 DropdownMenuItem(
-                                    text = { Text("Edit Project") },
-                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    text = { Text("Add Work Item") },
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                                     onClick = {
                                         showProjectMenu = false
-                                        onEditProject()
+                                        onAddWorkItem()
                                     }
                                 )
+                            }
+                            if (!isInbox) {
+                                if (!isArchived) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit Project") },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                        onClick = {
+                                            showProjectMenu = false
+                                            onEditProject()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Archive Project") },
+                                        leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                                        onClick = {
+                                            showProjectMenu = false
+                                            haptics.confirm()
+                                            onArchiveProject()
+                                        }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text("Unarchive Project") },
+                                        leadingIcon = { Icon(Icons.Outlined.Unarchive, contentDescription = null) },
+                                        onClick = {
+                                            showProjectMenu = false
+                                            haptics.confirm()
+                                            onUnarchiveProject()
+                                        }
+                                    )
+                                }
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text("Delete Project", color = MaterialTheme.colorScheme.error) },
@@ -916,12 +1376,62 @@ private fun WorkspaceSummaryCard(
                 amplitude = { 0f }
             )
 
-            if (!isInbox && project.deadlineMillis > 0L) {
-                DeadlineBadge(
-                    deadlineMillis = project.deadlineMillis,
-                    nowMillis = nowMillis,
-                    isDone = stats.totalCount > 0 && stats.doneCount == stats.totalCount
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!isInbox && project.deadlineMillis > 0L) {
+                    DeadlineBadge(
+                        deadlineMillis = project.deadlineMillis,
+                        nowMillis = nowMillis,
+                        isDone = stats.totalCount > 0 && stats.doneCount == stats.totalCount
+                    )
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+
+                if (isCompletedProject) {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.confirm()
+                            onArchiveProject()
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("archive_project_button_${project.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Archive,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Archive", style = MaterialTheme.typography.labelLarge)
+                    }
+                } else if (isArchived) {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.confirm()
+                            onUnarchiveProject()
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("unarchive_project_button_${project.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Unarchive,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Unarchive", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
         }
     }

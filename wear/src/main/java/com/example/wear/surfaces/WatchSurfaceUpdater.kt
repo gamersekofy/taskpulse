@@ -141,7 +141,7 @@ object WatchSurfaceUpdater {
             if (!openItemId.isNullOrBlank()) {
                 putExtra(EXTRA_OPEN_ITEM_ID, openItemId)
             }
-            if (openTab in 0..2) {
+            if (openTab in 0..4) {
                 putExtra(EXTRA_OPEN_TAB, openTab)
             }
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or

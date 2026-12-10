@@ -181,14 +181,12 @@ service cloud.firestore {
                              'pomodoroPhase', 'currentPeriodIndex', 'phaseElapsedSeconds', 'updatedAt'
                            ])
                          ) ||
-                         // Action: Recurring work item completion rollover to next occurrence
+                         // Action: Recurring work item completion rollover or undo restore
                          (
                            existing().status != 'DONE' &&
                            ('recurrenceType' in existing()) &&
                            existing().recurrenceType in ['WEEKLY_DAYS', 'INTERVAL_DAYS'] &&
-                           incoming().status == 'TODO' &&
-                           incoming().progressPercent == 0 &&
-                           incoming().phaseElapsedSeconds == 0 &&
+                           incoming().status in ['TODO', 'PAUSED'] &&
                            incoming().sessionStartedAtMillis == 0 &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'progressPercent', 'elapsedSeconds', 'sessionStartedAtMillis',
@@ -196,12 +194,13 @@ service cloud.firestore {
                              'scheduledStartMillis', 'deadlineMillis', 'updatedAt'
                            ])
                          ) ||
-                         // Action: Reopen a completed work item back to TODO
+                         // Action: Reopen or undo a completed work item back to TODO or PAUSED
                          (
                            existing().status == 'DONE' &&
-                           incoming().status == 'TODO' &&
+                           incoming().status in ['TODO', 'PAUSED'] &&
+                           incoming().sessionStartedAtMillis == 0 &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'status', 'progressPercent', 'sessionStartedAtMillis',
+                             'status', 'progressPercent', 'elapsedSeconds', 'sessionStartedAtMillis',
                              'pomodoroPhase', 'currentPeriodIndex', 'phaseElapsedSeconds', 'updatedAt'
                            ])
                          )

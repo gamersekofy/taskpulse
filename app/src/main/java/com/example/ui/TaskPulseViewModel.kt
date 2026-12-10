@@ -15,30 +15,52 @@ import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.shared.NlpProjectHeuristics
+import com.example.shared.ProjectItemSortOrder
 import com.example.shared.ProjectStatsCalculator
+import com.example.shared.SearchDueWindow
+import com.example.shared.SearchStatusFilter
 import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTaskSearchFilter
 import com.example.shared.SharedTimeFormatting
+import com.example.shared.SharedWorkspaceFilter
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class UiFeedbackEvent(
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null
+)
+
 data class DashboardData(
     val projects: List<Project>,
     val workItems: List<WorkItem>,
     val projectsWithStats: List<ProjectWithStats>,
     val activeRunningItem: WorkItem?,
-    val pausedItem: WorkItem?
+    val pausedItem: WorkItem?,
+    val archivedProjects: List<Project> = emptyList(),
+    val archivedWorkItems: List<WorkItem> = emptyList(),
+    val archivedProjectsWithStats: List<ProjectWithStats> = emptyList()
 ) {
+    val allProjectsForSync: List<Project>
+        get() = projects + archivedProjects
+
+    val allWorkItemsForSync: List<WorkItem>
+        get() = workItems + archivedWorkItems
+
     val inboxItems: List<WorkItem>
         get() = workItems.filter { it.projectId.isBlank() }
 
@@ -46,11 +68,18 @@ data class DashboardData(
         if (projectId.isBlank()) {
             SharedRecurrenceEngine.INBOX_DISPLAY_NAME
         } else {
-            projects.firstOrNull { it.id == projectId }?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+            projects.firstOrNull { it.id == projectId }?.name
+                ?: archivedProjects.firstOrNull { it.id == projectId }?.name
+                ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
         }
 
     fun projectFor(projectId: String): Project? =
-        if (projectId.isBlank()) null else projects.firstOrNull { it.id == projectId }
+        if (projectId.isBlank()) {
+            null
+        } else {
+            projects.firstOrNull { it.id == projectId }
+                ?: archivedProjects.firstOrNull { it.id == projectId }
+        }
 }
 
 class TaskPulseViewModel(
@@ -58,8 +87,30 @@ class TaskPulseViewModel(
     private val currentUserId: String
 ) : ViewModel() {
 
-    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val events: SharedFlow<String> = _events.asSharedFlow()
+    private val _events = MutableSharedFlow<UiFeedbackEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<UiFeedbackEvent> = _events.asSharedFlow()
+
+    // Persistent UI navigation/filter/sort state across bottom-tab switches
+    private val _selectedProjectId = MutableStateFlow<String?>(null)
+    val selectedProjectId: StateFlow<String?> = _selectedProjectId.asStateFlow()
+
+    private val _isProjectDetailOpen = MutableStateFlow(false)
+    val isProjectDetailOpen: StateFlow<Boolean> = _isProjectDetailOpen.asStateFlow()
+
+    private val _viewingArchivedProjects = MutableStateFlow(false)
+    val viewingArchivedProjects: StateFlow<Boolean> = _viewingArchivedProjects.asStateFlow()
+
+    private val _projectItemFilters = MutableStateFlow<Map<String, String>>(emptyMap())
+    val projectItemFilters: StateFlow<Map<String, String>> = _projectItemFilters.asStateFlow()
+
+    private val _projectSortOrders = MutableStateFlow<Map<String, ProjectItemSortOrder>>(emptyMap())
+    val projectSortOrders: StateFlow<Map<String, ProjectItemSortOrder>> = _projectSortOrders.asStateFlow()
+
+    private val _hideOverdueInToday = MutableStateFlow(false)
+    val hideOverdueInToday: StateFlow<Boolean> = _hideOverdueInToday.asStateFlow()
+
+    private val _searchFilter = MutableStateFlow(SharedTaskSearchFilter())
+    val searchFilter: StateFlow<SharedTaskSearchFilter> = _searchFilter.asStateFlow()
 
     val tickerMillis: StateFlow<Long> = flow {
         while (true) {
@@ -75,39 +126,57 @@ class TaskPulseViewModel(
     val dashboardState: StateFlow<UiState<DashboardData>> = combine(
         repository.observeProjects(currentUserId),
         repository.observeWorkItems(currentUserId)
-    ) { projects, items ->
-        // Stat rollups come from :shared so the phone and watch dashboards agree.
-        val sharedStats = ProjectStatsCalculator.compute(
-            projects = projects.map { it.toShared() },
-            workItems = items.map { it.toShared() }
+    ) { allProjects, allItems ->
+        val partition = SharedWorkspaceFilter.partition(
+            projects = allProjects.map { it.toShared() },
+            workItems = allItems.map { it.toShared() }
         )
-        val statsById = sharedStats.associateBy { it.project.id }
-        val stats = projects.map { project ->
-            val shared = statsById.getValue(project.id)
-            ProjectWithStats(
-                project = project,
-                items = items.filter { it.projectId == project.id },
-                doneCount = shared.doneCount,
-                totalCount = shared.totalCount,
-                totalProjectedMinutes = shared.totalProjectedMinutes,
-                // Elapsed seconds is a phone-only concern (not part of the shared rollup).
-                totalElapsedSeconds = items.filter { it.projectId == project.id }.sumOf { it.elapsedSeconds },
-                completionFraction = shared.completionFraction
+        val activeProjectIds = partition.activeProjects.map { it.id }.toSet()
+        val archivedProjectIds = partition.archivedProjects.map { it.id }.toSet()
+
+        val activeProjects = allProjects.filter { !it.archived && it.id in activeProjectIds }
+        val archivedProjects = allProjects.filter { it.archived || it.id in archivedProjectIds }
+        val activeItems = allItems.filter { it.projectId.isBlank() || it.projectId !in archivedProjectIds }
+        val archivedItems = allItems.filter { it.projectId.isNotBlank() && it.projectId in archivedProjectIds }
+
+        fun buildStatsList(projectList: List<Project>, itemList: List<WorkItem>): List<ProjectWithStats> {
+            val sharedStats = ProjectStatsCalculator.compute(
+                projects = projectList.map { it.toShared() },
+                workItems = itemList.map { it.toShared() }
             )
+            val statsById = sharedStats.associateBy { it.project.id }
+            return projectList.map { project ->
+                val shared = statsById.getValue(project.id)
+                val projItems = itemList.filter { it.projectId == project.id }
+                ProjectWithStats(
+                    project = project,
+                    items = projItems,
+                    doneCount = shared.doneCount,
+                    totalCount = shared.totalCount,
+                    totalProjectedMinutes = shared.totalProjectedMinutes,
+                    totalElapsedSeconds = projItems.sumOf { it.elapsedSeconds },
+                    completionFraction = shared.completionFraction
+                )
+            }
         }
 
-        val focus = ProjectStatsCalculator.selectFocus(items.map { it.toShared() })
-        // Map the shared selection back onto the phone model instances.
-        val active = focus.activeRunningItem?.let { selected -> items.firstOrNull { it.id == selected.id } }
-        val paused = focus.pausedItem?.let { selected -> items.firstOrNull { it.id == selected.id } }
+        val activeStats = buildStatsList(activeProjects, activeItems)
+        val archivedStats = buildStatsList(archivedProjects, archivedItems)
+
+        val focus = ProjectStatsCalculator.selectFocus(activeItems.map { it.toShared() })
+        val active = focus.activeRunningItem?.let { selected -> activeItems.firstOrNull { it.id == selected.id } }
+        val paused = focus.pausedItem?.let { selected -> activeItems.firstOrNull { it.id == selected.id } }
 
         UiState.Success(
             DashboardData(
-                projects = projects,
-                workItems = items,
-                projectsWithStats = stats,
+                projects = activeProjects,
+                workItems = activeItems,
+                projectsWithStats = activeStats,
                 activeRunningItem = active,
-                pausedItem = paused
+                pausedItem = paused,
+                archivedProjects = archivedProjects,
+                archivedWorkItems = archivedItems,
+                archivedProjectsWithStats = archivedStats
             )
         ) as UiState<DashboardData>
     }.catch { error ->
@@ -124,6 +193,78 @@ class TaskPulseViewModel(
         initialValue = UiState.Loading
     )
 
+    fun selectProject(projectId: String?, openDetail: Boolean) {
+        _selectedProjectId.value = projectId
+        _isProjectDetailOpen.value = openDetail
+    }
+
+    fun setViewingArchivedProjects(viewing: Boolean) {
+        _viewingArchivedProjects.value = viewing
+        if (viewing) {
+            _isProjectDetailOpen.value = false
+            _selectedProjectId.value = null
+        }
+    }
+
+    fun setProjectItemFilter(projectKey: String, filterName: String) {
+        _projectItemFilters.value = _projectItemFilters.value + (projectKey to filterName)
+        val currentSort = _projectSortOrders.value[projectKey]
+        val validOptions = ProjectItemSortOrder.optionsForFilter(filterName)
+        if (currentSort == null || currentSort !in validOptions) {
+            _projectSortOrders.value = _projectSortOrders.value +
+                (projectKey to ProjectItemSortOrder.defaultForFilter(filterName))
+        }
+    }
+
+    fun setProjectSortOrder(projectKey: String, sortOrder: ProjectItemSortOrder) {
+        _projectSortOrders.value = _projectSortOrders.value + (projectKey to sortOrder)
+    }
+
+    fun setHideOverdueInToday(hide: Boolean) {
+        _hideOverdueInToday.value = hide
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchFilter.value = _searchFilter.value.copy(query = query)
+    }
+
+    fun setSearchStatus(status: SearchStatusFilter) {
+        _searchFilter.value = _searchFilter.value.copy(status = status)
+    }
+
+    fun setSearchDueWindow(dueWindow: SearchDueWindow) {
+        _searchFilter.value = _searchFilter.value.copy(dueWindow = dueWindow)
+    }
+
+    fun toggleSearchPriority(priorityKey: String) {
+        val current = _searchFilter.value.priorities
+        val next = if (priorityKey in current) current - priorityKey else current + priorityKey
+        _searchFilter.value = _searchFilter.value.copy(priorities = next)
+    }
+
+    fun toggleSearchProjectId(projectKey: String) {
+        val current = _searchFilter.value.projectIds
+        val next = if (projectKey in current) current - projectKey else current + projectKey
+        _searchFilter.value = _searchFilter.value.copy(projectIds = next)
+    }
+
+    fun clearSearchFilters() {
+        _searchFilter.value = _searchFilter.value.copy(
+            status = SearchStatusFilter.ALL,
+            priorities = emptySet(),
+            projectIds = emptySet(),
+            dueWindow = SearchDueWindow.ALL
+        )
+    }
+
+    fun clearAllSearch() {
+        _searchFilter.value = SharedTaskSearchFilter()
+    }
+
+    private fun emitMessage(message: String) {
+        _events.tryEmit(UiFeedbackEvent(message = message))
+    }
+
     fun saveProject(
         existingProjectId: String?,
         name: String,
@@ -137,32 +278,61 @@ class TaskPulseViewModel(
             if (existingProjectId.isNullOrBlank()) {
                 repository.createProject(name, description, color, icon, deadlineMillis)
                     .onSuccess { newId ->
-                        _events.tryEmit("Project \"$name\" created")
+                        emitMessage("Project \"$name\" created")
                         onComplete(newId)
                     }
                     .onFailure { e ->
-                        _events.tryEmit(e.message ?: "Could not create project")
+                        emitMessage(e.message ?: "Could not create project")
                         onComplete(null)
                     }
             } else {
                 repository.updateProject(existingProjectId, name, description, color, icon, deadlineMillis)
                     .onSuccess {
-                        _events.tryEmit("Project updated")
+                        emitMessage("Project updated")
                         onComplete(existingProjectId)
                     }
                     .onFailure { e ->
-                        _events.tryEmit(e.message ?: "Could not update project")
+                        emitMessage(e.message ?: "Could not update project")
                         onComplete(null)
                     }
             }
         }
     }
 
+    fun setProjectArchived(project: Project, archived: Boolean) {
+        viewModelScope.launch {
+            repository.setProjectArchived(project.id, archived)
+                .onSuccess {
+                    if (archived && _selectedProjectId.value == project.id) {
+                        _isProjectDetailOpen.value = false
+                        _selectedProjectId.value = null
+                    }
+                    if (!archived && _viewingArchivedProjects.value && _selectedProjectId.value == project.id) {
+                        _isProjectDetailOpen.value = false
+                        _selectedProjectId.value = null
+                    }
+                    emitMessage(
+                        if (archived) "Archived \"${project.name}\""
+                        else "Unarchived \"${project.name}\""
+                    )
+                }
+                .onFailure { e ->
+                    emitMessage(e.message ?: "Could not update project archive state")
+                }
+        }
+    }
+
     fun deleteProject(project: Project, childItems: List<WorkItem>) {
         viewModelScope.launch {
             repository.deleteProjectAndWorkItems(project.id, childItems.map { it.id })
-                .onSuccess { _events.tryEmit("Deleted \"${project.name}\"") }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Failed to delete project") }
+                .onSuccess {
+                    if (_selectedProjectId.value == project.id) {
+                        _isProjectDetailOpen.value = false
+                        _selectedProjectId.value = null
+                    }
+                    emitMessage("Deleted \"${project.name}\"")
+                }
+                .onFailure { e -> emitMessage(e.message ?: "Failed to delete project") }
         }
     }
 
@@ -204,10 +374,10 @@ class TaskPulseViewModel(
                     recurrenceDaysMask = recurrenceDaysMask,
                     recurrenceIntervalDays = recurrenceIntervalDays
                 ).onSuccess {
-                    _events.tryEmit("Added \"$title\"")
+                    emitMessage("Added \"$title\"")
                     onComplete(true)
                 }.onFailure { e ->
-                    _events.tryEmit(e.message ?: "Could not add work item")
+                    emitMessage(e.message ?: "Could not add work item")
                     onComplete(false)
                 }
             } else {
@@ -229,10 +399,10 @@ class TaskPulseViewModel(
                     recurrenceDaysMask = recurrenceDaysMask,
                     recurrenceIntervalDays = recurrenceIntervalDays
                 ).onSuccess {
-                    _events.tryEmit("Work item updated")
+                    emitMessage("Work item updated")
                     onComplete(true)
                 }.onFailure { e ->
-                    _events.tryEmit(e.message ?: "Could not update work item")
+                    emitMessage(e.message ?: "Could not update work item")
                     onComplete(false)
                 }
             }
@@ -279,7 +449,7 @@ class TaskPulseViewModel(
                         resolvedProjectId = newId
                         createdProjectName = desiredName
                     }.onFailure { e ->
-                        _events.tryEmit(e.message ?: "Could not create project #$desiredName")
+                        emitMessage(e.message ?: "Could not create project #$desiredName")
                         onComplete(false)
                         return@launch
                     }
@@ -316,10 +486,10 @@ class TaskPulseViewModel(
                 } else {
                     "Added \"$cleanTitle\""
                 }
-                _events.tryEmit(msg)
+                emitMessage(msg)
                 onComplete(true)
             }.onFailure { e ->
-                _events.tryEmit(e.message ?: "Could not add work item")
+                emitMessage(e.message ?: "Could not add work item")
                 onComplete(false)
             }
         }
@@ -336,45 +506,53 @@ class TaskPulseViewModel(
                     } else {
                         "Pomodoro started for \"${targetItem.title}\""
                     }
-                    _events.tryEmit(label)
+                    emitMessage(label)
                 }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not start session") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not start session") }
         }
     }
 
     fun pauseSession(item: WorkItem) {
         viewModelScope.launch {
             repository.pauseWorkSession(item)
-                .onSuccess { _events.tryEmit("Pomodoro paused") }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not pause session") }
+                .onSuccess { emitMessage("Pomodoro paused") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not pause session") }
         }
     }
 
     fun advancePhase(item: WorkItem) {
         viewModelScope.launch {
             val nowMillis = System.currentTimeMillis()
+            val snapshotBefore = item
             repository.advancePomodoroPhase(item, autoContinue = item.statusEnum == WorkStatus.IN_PROGRESS, nowMillis = nowMillis)
                 .onSuccess { next ->
-                    val msg = if (next == null) {
-                        if (item.isRecurring) {
+                    if (next == null) {
+                        val msg = if (item.isRecurring) {
                             val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
                             val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
                             "Rolled \"${item.title}\" to $dayLabel"
                         } else {
                             "Completed \"${item.title}\"!"
                         }
+                        _events.tryEmit(
+                            UiFeedbackEvent(
+                                message = msg,
+                                actionLabel = "Undo",
+                                onAction = { undoCompletion(snapshotBefore) }
+                            )
+                        )
                     } else {
-                        "Moved to ${next.label} (${next.durationMinutes}m)"
+                        emitMessage("Moved to ${next.label} (${next.durationMinutes}m)")
                     }
-                    _events.tryEmit(msg)
                 }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not switch period") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not switch period") }
         }
     }
 
     fun completeSession(item: WorkItem) {
         viewModelScope.launch {
             val nowMillis = System.currentTimeMillis()
+            val snapshotBefore = item
             repository.completeWorkSession(item, nowMillis)
                 .onSuccess { rolledOver ->
                     val msg = if (rolledOver) {
@@ -382,55 +560,84 @@ class TaskPulseViewModel(
                         val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
                         "Rolled \"${item.title}\" to $dayLabel"
                     } else {
-                        "Completed \"${item.title}\"!"
+                        "Completed \"${item.title}\""
                     }
-                    _events.tryEmit(msg)
+                    _events.tryEmit(
+                        UiFeedbackEvent(
+                            message = msg,
+                            actionLabel = "Undo",
+                            onAction = { undoCompletion(snapshotBefore) }
+                        )
+                    )
                 }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not complete work item") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not complete work item") }
+        }
+    }
+
+    fun undoCompletion(previousItem: WorkItem) {
+        viewModelScope.launch {
+            repository.restoreWorkItemSnapshot(previousItem)
+                .onSuccess { emitMessage("Undid completion for \"${previousItem.title}\"") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not undo completion") }
         }
     }
 
     fun reopenWorkItem(item: WorkItem) {
         viewModelScope.launch {
             repository.reopenWorkItem(item)
-                .onSuccess { _events.tryEmit("Reopened \"${item.title}\"") }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not reopen work item") }
+                .onSuccess { emitMessage("Reopened \"${item.title}\"") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not reopen work item") }
         }
     }
 
     fun updateProgress(item: WorkItem, newPercent: Long) {
         viewModelScope.launch {
+            val snapshotBefore = item
             repository.updateProgressPercent(item, newPercent)
                 .onSuccess { rolledOver ->
                     if (rolledOver) {
-                        _events.tryEmit("Rolled \"${item.title}\" to next occurrence (${item.recurrenceSummary()})")
+                        _events.tryEmit(
+                            UiFeedbackEvent(
+                                message = "Rolled \"${item.title}\" to next occurrence (${item.recurrenceSummary()})",
+                                actionLabel = "Undo",
+                                onAction = { undoCompletion(snapshotBefore) }
+                            )
+                        )
+                    } else if (newPercent >= 100L) {
+                        _events.tryEmit(
+                            UiFeedbackEvent(
+                                message = "Completed \"${item.title}\"",
+                                actionLabel = "Undo",
+                                onAction = { undoCompletion(snapshotBefore) }
+                            )
+                        )
                     }
                 }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not update progress") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not update progress") }
         }
     }
 
     fun postponeWorkItem(item: WorkItem) {
         viewModelScope.launch {
             repository.postponeWorkItem(item)
-                .onSuccess { _events.tryEmit("Moved \"${item.title}\" forward 1 day") }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not postpone work item") }
+                .onSuccess { emitMessage("Moved \"${item.title}\" forward 1 day") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not postpone work item") }
         }
     }
 
     fun duplicateWorkItem(item: WorkItem) {
         viewModelScope.launch {
             repository.duplicateWorkItem(item)
-                .onSuccess { _events.tryEmit("Duplicated \"${item.title}\"") }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not duplicate work item") }
+                .onSuccess { emitMessage("Duplicated \"${item.title}\"") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not duplicate work item") }
         }
     }
 
     fun deleteWorkItem(item: WorkItem) {
         viewModelScope.launch {
             repository.deleteWorkItem(item.id)
-                .onSuccess { _events.tryEmit("Removed \"${item.title}\"") }
-                .onFailure { e -> _events.tryEmit(e.message ?: "Could not delete work item") }
+                .onSuccess { emitMessage("Removed \"${item.title}\"") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not delete work item") }
         }
     }
 

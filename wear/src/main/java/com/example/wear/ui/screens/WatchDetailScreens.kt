@@ -1,12 +1,15 @@
 package com.example.wear.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +19,7 @@ import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -23,7 +27,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,12 +59,16 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Slider
+import androidx.wear.compose.material3.SliderDefaults
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.example.shared.ProjectItemSortOrder
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
+import com.example.shared.SharedWorkspaceFilter
 import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
@@ -69,6 +79,7 @@ import com.example.wear.data.snapshot
 import com.example.wear.data.statusEnum
 import com.example.wear.ui.components.WatchDeadlineChip
 import com.example.wear.ui.components.WatchDeleteConfirmDialog
+import com.example.wear.ui.components.WatchLinearProgressBar
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
@@ -81,6 +92,7 @@ import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
+import kotlinx.coroutines.delay
 
 private enum class WatchProjectFilter(val label: String) {
     ALL("All"),
@@ -99,8 +111,12 @@ fun WatchProjectDetailScreen(
     projectId: String,
     data: WatchDashboardData,
     selectedFilterName: String,
+    selectedSortOrder: ProjectItemSortOrder = ProjectItemSortOrder.defaultForFilter(selectedFilterName),
     onFilterSelected: (String) -> Unit,
+    onSortOrderSelected: (ProjectItemSortOrder) -> Unit = {},
     onEditProject: () -> Unit,
+    onArchiveProject: () -> Unit = {},
+    onUnarchiveProject: () -> Unit = {},
     onDeleteProject: (List<SharedWorkItem>) -> Unit,
     onAddWorkItem: () -> Unit,
     onInspectItem: (SharedWorkItem) -> Unit,
@@ -108,27 +124,55 @@ fun WatchProjectDetailScreen(
 ) {
     val isInbox = projectId == SharedRecurrenceEngine.INBOX_ROUTE_ID
     val project = if (isInbox) null else data.projectFor(projectId)
+    val isReadOnly = project?.archived == true
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     val filter = WatchProjectFilter.entries.firstOrNull { it.name == selectedFilterName } ?: WatchProjectFilter.ALL
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    val validSorts = remember(filter) { ProjectItemSortOrder.optionsForFilter(filter.name) }
+    val effectiveSort = if (selectedSortOrder in validSorts) {
+        selectedSortOrder
+    } else {
+        ProjectItemSortOrder.defaultForFilter(filter.name)
+    }
 
-    val allItems = remember(data.workItems, projectId, isInbox) {
-        if (isInbox) {
-            data.workItems.filter { it.projectId.isBlank() }
-        } else {
-            data.workItems.filter { it.projectId == projectId }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showSortPicker by remember { mutableStateOf(false) }
+
+    if (showSortPicker) {
+        BackHandler { showSortPicker = false }
+        WatchSortPickerSubScreen(
+            options = validSorts,
+            selected = effectiveSort,
+            onSelect = { nextSort ->
+                onSortOrderSelected(nextSort)
+                showSortPicker = false
+            }
+        )
+        return
+    }
+
+    val allItems = remember(data.workItems, data.archivedWorkItems, projectId, isInbox, isReadOnly) {
+        when {
+            isInbox -> data.workItems.filter { it.projectId.isBlank() }
+            isReadOnly -> data.archivedWorkItems.filter { it.projectId == projectId }
+            else -> data.workItems.filter { it.projectId == projectId }
         }
     }
-    val filteredItems = remember(allItems, filter) {
-        when (filter) {
+    val doneCount = remember(allItems) {
+        allItems.count { it.statusEnum() == WatchWorkStatus.DONE }
+    }
+    val isProjectCompleted = !isInbox && !isReadOnly && allItems.isNotEmpty() && doneCount == allItems.size
+
+    val filteredItems = remember(allItems, filter, effectiveSort) {
+        val base = when (filter) {
             WatchProjectFilter.ALL -> allItems
             WatchProjectFilter.ACTIVE -> allItems.filter { it.statusEnum() != WatchWorkStatus.DONE }
             WatchProjectFilter.DONE -> allItems.filter { it.statusEnum() == WatchWorkStatus.DONE }
         }
+        SharedWorkspaceFilter.sortWorkItems(base, effectiveSort)
     }
 
     val accent = if (isInbox) {
@@ -153,8 +197,8 @@ fun WatchProjectDetailScreen(
         ) {
             item(key = "proj_header") {
                 Card(
-                    onClick = { if (!isInbox) onEditProject() },
-                    enabled = !isInbox,
+                    onClick = { if (!isInbox && !isReadOnly) onEditProject() },
+                    enabled = !isInbox && !isReadOnly,
                     transformation = rememberSurfaceTransformation(transformationSpec),
                     border = BorderStroke(1.dp, accent.accent.copy(alpha = 0.65f)),
                     modifier = Modifier
@@ -183,9 +227,13 @@ fun WatchProjectDetailScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${allItems.count { it.statusEnum() == WatchWorkStatus.DONE }}/${allItems.size} completed",
+                                    text = if (isReadOnly) {
+                                        "Archived • Read-only"
+                                    } else {
+                                        "$doneCount/${allItems.size} completed"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isReadOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -216,46 +264,91 @@ fun WatchProjectDetailScreen(
             item(key = "proj_actions") {
                 val addInteraction = remember { MutableInteractionSource() }
                 val editInteraction = remember { MutableInteractionSource() }
+                val unarchiveInteraction = remember { MutableInteractionSource() }
                 val deleteInteraction = remember { MutableInteractionSource() }
                 ButtonGroup(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    IconButton(
-                        onClick = {
-                            haptics.select()
-                            onAddWorkItem()
-                        },
-                        interactionSource = addInteraction,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = accent.accent,
-                            contentColor = Color.Black
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .animateWidth(addInteraction)
-                            .testTag("watch_project_add_item")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "New work item"
-                        )
-                    }
-                    if (!isInbox) {
+                    if (!isReadOnly) {
                         IconButton(
                             onClick = {
                                 haptics.select()
-                                onEditProject()
+                                onAddWorkItem()
                             },
-                            interactionSource = editInteraction,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                            interactionSource = addInteraction,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = accent.accent,
+                                contentColor = Color.Black
+                            ),
                             modifier = Modifier
                                 .weight(1f)
-                                .animateWidth(editInteraction)
-                                .testTag("watch_project_edit_button")
+                                .animateWidth(addInteraction)
+                                .testTag("watch_project_add_item")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit project"
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "New work item"
+                            )
+                        }
+                        if (!isInbox) {
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    onEditProject()
+                                },
+                                interactionSource = editInteraction,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .animateWidth(editInteraction)
+                                    .testTag("watch_project_edit_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Edit project"
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    showDeleteDialog = true
+                                },
+                                interactionSource = deleteInteraction,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .animateWidth(deleteInteraction)
+                                    .testTag("watch_project_delete_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Delete project",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    } else if (!isInbox) {
+                        IconButton(
+                            onClick = {
+                                haptics.confirm()
+                                onUnarchiveProject()
+                            },
+                            interactionSource = unarchiveInteraction,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = accent.accent,
+                                contentColor = Color.Black
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateWidth(unarchiveInteraction)
+                                .testTag("watch_project_unarchive_button")
+                        ) {
+                            Icon(
+                                imageVector = WatchSyncAndEditorIcons.Unarchive,
+                                contentDescription = "Unarchive project"
                             )
                         }
                         IconButton(
@@ -266,8 +359,6 @@ fun WatchProjectDetailScreen(
                             interactionSource = deleteInteraction,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
-                                // Explicit contrast: onErrorContainer on an errorContainer fill was
-                                // hard to read against the dark red button.
                                 contentColor = MaterialTheme.colorScheme.error
                             ),
                             modifier = Modifier
@@ -282,6 +373,40 @@ fun WatchProjectDetailScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (isProjectCompleted) {
+                item(key = "proj_archive_completed") {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.confirm()
+                            onArchiveProject()
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_project_archive_button"),
+                        icon = { Icon(WatchSyncAndEditorIcons.Archive, contentDescription = null) },
+                        label = { Text("Archive Completed Project", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                }
+            } else if (!isInbox && !isReadOnly) {
+                item(key = "proj_archive_action") {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.confirm()
+                            onArchiveProject()
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_project_archive_button"),
+                        icon = { Icon(WatchSyncAndEditorIcons.Archive, contentDescription = null) },
+                        label = { Text("Archive Project", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
                 }
             }
 
@@ -316,10 +441,33 @@ fun WatchProjectDetailScreen(
                 }
             }
 
+            item(key = "proj_sort_btn") {
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        showSortPicker = true
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_project_sort_button"),
+                    icon = { Icon(WatchSyncAndEditorIcons.Sort, contentDescription = null) },
+                    label = {
+                        Text(
+                            text = "Sort: ${effectiveSort.shortLabel}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+
             if (filteredItems.isEmpty()) {
                 item(key = "proj_empty") {
                     Card(
-                        onClick = onAddWorkItem,
+                        onClick = { if (!isReadOnly) onAddWorkItem() },
+                        enabled = !isReadOnly,
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
@@ -347,13 +495,16 @@ fun WatchProjectDetailScreen(
                         project = project,
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
+                        readOnly = isReadOnly,
                         onInspect = {
                             haptics.select()
                             onInspectItem(item)
                         },
                         onToggleFocus = {
-                            haptics.confirm()
-                            onToggleFocus(item)
+                            if (!isReadOnly) {
+                                haptics.confirm()
+                                onToggleFocus(item)
+                            }
                         }
                     )
                 }
@@ -376,6 +527,73 @@ fun WatchProjectDetailScreen(
 }
 
 @Composable
+private fun WatchSortPickerSubScreen(
+    options: List<ProjectItemSortOrder>,
+    selected: ProjectItemSortOrder,
+    onSelect: (ProjectItemSortOrder) -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+        ) {
+            item(key = "sort_header") {
+                Text(
+                    text = "Sort Items",
+                    style = WatchHeroSerifStyle,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp)
+                )
+            }
+
+            items(options, key = { it.name }) { option ->
+                val isSelected = option == selected
+                val itemModifier = Modifier
+                    .transformedHeight(this, transformationSpec)
+                    .fillMaxWidth()
+                    .testTag("watch_sort_option_${option.name.lowercase()}")
+                val transform = rememberSurfaceTransformation(transformationSpec)
+                if (isSelected) {
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            onSelect(option)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        icon = { Icon(Icons.Rounded.Check, contentDescription = null) },
+                        label = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                } else {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onSelect(option)
+                        },
+                        transformation = transform,
+                        modifier = itemModifier,
+                        label = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun snapWatchSliderPercent(percent: Int): Int = ((percent.coerceIn(0, 100) + 2) / 5) * 5
+
+@Composable
 fun WatchWorkItemDetailScreen(
     itemId: String,
     data: WatchDashboardData,
@@ -391,7 +609,7 @@ fun WatchWorkItemDetailScreen(
     onEditItem: (SharedWorkItem) -> Unit,
     onDeleteItem: (SharedWorkItem) -> Unit
 ) {
-    val item = data.workItems.firstOrNull { it.id == itemId }
+    val item = (data.workItems + data.archivedWorkItems).firstOrNull { it.id == itemId }
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -413,6 +631,7 @@ fun WatchWorkItemDetailScreen(
     }
 
     val project = data.projectFor(item.projectId)
+    val isReadOnly = project?.archived == true
     val accent = item.accentColor(project)
     val status = item.statusEnum()
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
@@ -420,7 +639,37 @@ fun WatchWorkItemDetailScreen(
     val isDone = status == WatchWorkStatus.DONE
     val snap = remember(item) { item.snapshot(0L) }
 
-    if (isAmbient && isRunning) {
+    val livePct = if (isRunning) {
+        val now by rememberNow(periodMillis = 1_000L)
+        (item.liveProgressFraction(now) * 100f).toInt().coerceIn(0, 100)
+    } else {
+        when {
+            isDone -> 100
+            isPaused -> (item.liveProgressFraction(0L) * 100f).toInt().coerceIn(0, 100)
+            else -> item.progressPercent.toInt().coerceIn(0, 100)
+        }
+    }
+    val snappedFromItem = snapWatchSliderPercent(livePct)
+    var pendingSliderTarget by remember(item.id) { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(item.id, snappedFromItem) {
+        val pending = pendingSliderTarget ?: return@LaunchedEffect
+        if (snappedFromItem == pending) {
+            pendingSliderTarget = null
+        }
+    }
+
+    LaunchedEffect(item.id, pendingSliderTarget) {
+        val target = pendingSliderTarget ?: return@LaunchedEffect
+        delay(350L)
+        onUpdateProgress(item, target.toLong())
+        delay(1_200L)
+        if (pendingSliderTarget == target) {
+            pendingSliderTarget = null
+        }
+    }
+
+    if (isAmbient && isRunning && !isReadOnly) {
         val ambientNow by rememberNow(periodMillis = 60_000L)
         WatchAmbientFocusOverlay(
             item = item,
@@ -430,49 +679,14 @@ fun WatchWorkItemDetailScreen(
         return
     }
 
-    ScreenScaffold(
-        scrollState = listState,
-        edgeButton = {
-            EdgeButton(
-                onClick = {
-                    haptics.confirm()
-                    when {
-                        isDone -> onReopenItem(item)
-                        isRunning -> onPauseSession(item)
-                        else -> onStartSession(item)
-                    }
-                },
-                modifier = Modifier
-                    .testTag("watch_item_primary_edge_button")
-                    .scrollable(
-                        listState,
-                        orientation = Orientation.Vertical,
-                        reverseDirection = true,
-                        overscrollEffect = rememberOverscrollEffect()
-                    )
-            ) {
-                Icon(
-                    imageVector = when {
-                        isDone -> WatchTimerAndNotificationIcons.Replay
-                        isRunning -> WatchTimerAndNotificationIcons.Pause
-                        else -> Icons.Rounded.PlayArrow
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    when {
-                        isDone -> " Reopen"
-                        isRunning -> " Pause"
-                        else -> " Start Focus"
-                    }
-                )
-            }
-        }
-    ) { contentPadding ->
+    val bodyContent: @Composable BoxScope.(PaddingValues) -> Unit = { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding),
+            contentPadding = if (isReadOnly) {
+                WatchListDefaults.edgeAwareContentPadding(contentPadding)
+            } else {
+                WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding)
+            },
             modifier = Modifier
                 .fillMaxSize()
                 // Clip list content to the scaffold bounds so items scrolling out do not
@@ -482,7 +696,8 @@ fun WatchWorkItemDetailScreen(
         ) {
             item(key = "item_summary") {
                 Card(
-                    onClick = { onEditItem(item) },
+                    onClick = { if (!isReadOnly) onEditItem(item) },
+                    enabled = !isReadOnly,
                     transformation = rememberSurfaceTransformation(transformationSpec),
                     border = BorderStroke(1.dp, accent.accent.copy(alpha = 0.65f)),
                     modifier = Modifier
@@ -491,7 +706,11 @@ fun WatchWorkItemDetailScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                            text = if (isReadOnly && project != null) {
+                                "${project.name} • Archived"
+                            } else {
+                                project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+                            },
                             style = WatchHeroSerifStyle.copy(fontSize = MaterialTheme.typography.labelLarge.fontSize),
                             color = accent.accent,
                             maxLines = 1,
@@ -566,178 +785,238 @@ fun WatchWorkItemDetailScreen(
             }
 
             item(key = "item_progress_tuner") {
-                val minusInteraction = remember { MutableInteractionSource() }
-                val plusInteraction = remember { MutableInteractionSource() }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     LiveItemProgressLabel(
                         item = item,
                         isRunning = isRunning,
                         isPaused = isPaused,
-                        isDone = isDone
+                        isDone = isDone,
+                        overridePercent = if (isDone || isReadOnly) null else pendingSliderTarget
                     )
-                    ButtonGroup(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        FilledTonalButton(
-                            onClick = {
+                    if (!isDone && !isReadOnly) {
+                        val displayedSliderValue = pendingSliderTarget ?: snappedFromItem
+                        Slider(
+                            value = displayedSliderValue,
+                            onValueChange = { nextValue ->
                                 haptics.select()
-                                val currentPct = (item.liveProgressFraction(System.currentTimeMillis()) * 100f).toInt().coerceIn(0, 100)
-                                onUpdateProgress(item, (currentPct - 10).coerceAtLeast(0).toLong())
+                                pendingSliderTarget = snapWatchSliderPercent(nextValue)
                             },
-                            interactionSource = minusInteraction,
+                            valueProgression = 0..100 step 5,
+                            segmented = true,
+                            colors = SliderDefaults.sliderColors(
+                                selectedBarColor = accent.accent,
+                                unselectedBarColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                selectedBarSeparatorColor = Color.Black.copy(alpha = 0.45f),
+                                unselectedBarSeparatorColor = Color.Black.copy(alpha = 0.45f),
+                                buttonIconColor = accent.accent
+                            ),
                             modifier = Modifier
-                                .weight(1f)
-                                .animateWidth(minusInteraction)
-                                .testTag("watch_item_progress_minus")
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text("-10%")
-                            }
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                haptics.select()
-                                val currentPct = (item.liveProgressFraction(System.currentTimeMillis()) * 100f).toInt().coerceIn(0, 100)
-                                onUpdateProgress(item, (currentPct + 10).coerceAtMost(100).toLong())
-                            },
-                            interactionSource = plusInteraction,
+                                .fillMaxWidth()
+                                .testTag("watch_item_progress_slider")
+                        )
+                    } else {
+                        WatchLinearProgressBar(
+                            fraction = (if (isDone) 100 else livePct) / 100f,
+                            fillColor = accent.accent,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
-                                .weight(1f)
-                                .animateWidth(plusInteraction)
-                                .testTag("watch_item_progress_plus")
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text("+10%")
-                            }
-                        }
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                        )
                     }
                 }
             }
 
-            if (!isDone) {
-                item(key = "act_next_period") {
+            if (isReadOnly) {
+                item(key = "item_archived_notice") {
+                    Card(
+                        onClick = {},
+                        enabled = false,
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_item_readonly_notice")
+                    ) {
+                        Text(
+                            text = "This work item belongs to an archived project. Unarchive the project to edit or track focus time.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                if (!isDone) {
+                    item(key = "act_next_period") {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.confirm()
+                                onAdvancePhase(item)
+                            },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_item_next_period"),
+                            icon = { Icon(WatchTimerAndNotificationIcons.SkipNext, contentDescription = null) },
+                            label = {
+                                Text(snap.nextSlot?.let { "Next: ${it.label}" } ?: "Finish Last Period")
+                            }
+                        )
+                    }
+
+                    item(key = "act_complete") {
+                        Button(
+                            onClick = {
+                                haptics.confirm()
+                                onCompleteSession(item)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = WatchBreakMintColor,
+                                contentColor = Color.Black
+                            ),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_item_complete"),
+                            icon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
+                            label = { Text("Mark Completed") }
+                        )
+                    }
+
+                    item(key = "act_postpone") {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.select()
+                                onPostponeItem(item)
+                            },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_item_postpone"),
+                            icon = { Icon(WatchTimerAndNotificationIcons.Schedule, contentDescription = null) },
+                            label = { Text("Postpone +1 Day") }
+                        )
+                    }
+                }
+
+                item(key = "act_edit") {
                     FilledTonalButton(
                         onClick = {
-                            haptics.confirm()
-                            onAdvancePhase(item)
+                            haptics.select()
+                            onEditItem(item)
                         },
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
-                            .testTag("watch_item_next_period"),
-                        icon = { Icon(WatchTimerAndNotificationIcons.SkipNext, contentDescription = null) },
-                        label = {
-                            Text(snap.nextSlot?.let { "Next: ${it.label}" } ?: "Finish Last Period")
-                        }
+                            .testTag("watch_item_edit"),
+                        icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                        label = { Text("Edit Work Item") }
                     )
                 }
 
-                item(key = "act_complete") {
+                item(key = "act_duplicate") {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onDuplicateItem(item)
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_item_duplicate"),
+                        icon = { Icon(WatchSyncAndEditorIcons.ContentCopy, contentDescription = null) },
+                        label = { Text("Duplicate") }
+                    )
+                }
+
+                item(key = "act_delete") {
                     Button(
                         onClick = {
-                            haptics.confirm()
-                            onCompleteSession(item)
+                            haptics.select()
+                            showDeleteConfirm = true
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = WatchBreakMintColor,
-                            contentColor = Color.Black
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.error
                         ),
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
-                            .testTag("watch_item_complete"),
-                        icon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
-                        label = { Text("Mark Completed") }
-                    )
-                }
-
-                item(key = "act_postpone") {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.select()
-                            onPostponeItem(item)
+                            .testTag("watch_item_delete"),
+                        // Explicit tint: inheriting `onErrorContainer` on an errorContainer fill gave
+                        // a muddy, low-contrast icon against the dark red button.
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         },
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier
-                            .transformedHeight(this, transformationSpec)
-                            .fillMaxWidth()
-                            .testTag("watch_item_postpone"),
-                        icon = { Icon(WatchTimerAndNotificationIcons.Schedule, contentDescription = null) },
-                        label = { Text("Postpone +1 Day") }
+                        label = {
+                            Text(
+                                text = "Delete",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     )
                 }
-            }
-
-            item(key = "act_edit") {
-                FilledTonalButton(
-                    onClick = {
-                        haptics.select()
-                        onEditItem(item)
-                    },
-                    transformation = rememberSurfaceTransformation(transformationSpec),
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
-                        .testTag("watch_item_edit"),
-                    icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                    label = { Text("Edit Work Item") }
-                )
-            }
-
-            item(key = "act_duplicate") {
-                FilledTonalButton(
-                    onClick = {
-                        haptics.select()
-                        onDuplicateItem(item)
-                    },
-                    transformation = rememberSurfaceTransformation(transformationSpec),
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
-                        .testTag("watch_item_duplicate"),
-                    icon = { Icon(WatchSyncAndEditorIcons.ContentCopy, contentDescription = null) },
-                    label = { Text("Duplicate") }
-                )
-            }
-
-            item(key = "act_delete") {
-                Button(
-                    onClick = {
-                        haptics.select()
-                        showDeleteConfirm = true
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    transformation = rememberSurfaceTransformation(transformationSpec),
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
-                        .testTag("watch_item_delete"),
-                    // Explicit tint: inheriting `onErrorContainer` on an errorContainer fill gave
-                    // a muddy, low-contrast icon against the dark red button.
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = "Delete",
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                )
             }
         }
+    }
+
+    if (isReadOnly) {
+        ScreenScaffold(scrollState = listState, content = bodyContent)
+    } else {
+        ScreenScaffold(
+            scrollState = listState,
+            edgeButton = {
+                EdgeButton(
+                    onClick = {
+                        haptics.confirm()
+                        when {
+                            isDone -> onReopenItem(item)
+                            isRunning -> onPauseSession(item)
+                            else -> onStartSession(item)
+                        }
+                    },
+                    modifier = Modifier
+                        .testTag("watch_item_primary_edge_button")
+                        .scrollable(
+                            listState,
+                            orientation = Orientation.Vertical,
+                            reverseDirection = true,
+                            overscrollEffect = rememberOverscrollEffect()
+                        )
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isDone -> WatchTimerAndNotificationIcons.Replay
+                            isRunning -> WatchTimerAndNotificationIcons.Pause
+                            else -> Icons.Rounded.PlayArrow
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        when {
+                            isDone -> " Reopen"
+                            isRunning -> " Pause"
+                            else -> " Start Focus"
+                        }
+                    )
+                }
+            },
+            content = bodyContent
+        )
     }
 
     WatchDeleteConfirmDialog(
@@ -776,9 +1055,10 @@ private fun LiveItemProgressLabel(
     item: SharedWorkItem,
     isRunning: Boolean,
     isPaused: Boolean,
-    isDone: Boolean
+    isDone: Boolean,
+    overridePercent: Int? = null
 ) {
-    val pct = if (isRunning) {
+    val pct = overridePercent ?: if (isRunning) {
         val now by rememberNow(periodMillis = 1_000L)
         (item.liveProgressFraction(now) * 100f).toInt().coerceIn(0, 100)
     } else {

@@ -1,5 +1,8 @@
 package com.example.wear
 
+import com.example.shared.SharedProject
+import com.example.shared.SharedWorkItem
+import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.data.icon
 import com.example.wear.liveupdates.WatchLiveSurfaceMode
@@ -8,8 +11,11 @@ import com.example.wear.ui.components.WatchDateTimePickerState
 import com.example.wear.ui.components.WatchDateTimeStep
 import com.example.wear.ui.components.toEndOfDayMillis
 import com.example.wear.ui.screens.projectDetailEmptyLabel
+import com.example.wear.ui.screens.snapWatchSliderPercent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -142,5 +148,34 @@ class WatchUpdateFixesTest {
         assertEquals("No work items.", projectDetailEmptyLabel("ALL"))
         assertEquals("No active work items.", projectDetailEmptyLabel("ACTIVE"))
         assertEquals("No completed work items.", projectDetailEmptyLabel("DONE"))
+    }
+
+    @Test
+    fun snapWatchSliderPercent_roundsToNearestFiveStep() {
+        assertEquals(0, snapWatchSliderPercent(-4))
+        assertEquals(0, snapWatchSliderPercent(2))
+        assertEquals(5, snapWatchSliderPercent(3))
+        assertEquals(25, snapWatchSliderPercent(23))
+        assertEquals(25, snapWatchSliderPercent(27))
+        assertEquals(30, snapWatchSliderPercent(28))
+        assertEquals(100, snapWatchSliderPercent(99))
+        assertEquals(100, snapWatchSliderPercent(120))
+    }
+
+    @Test
+    fun watchDashboardData_projectForIncludesArchivedProjects() {
+        val active = SharedProject(id = "p1", name = "Active", archived = false)
+        val archived = SharedProject(id = "p2", name = "Archived", archived = true)
+        val archivedItem = SharedWorkItem(id = "w2", projectId = "p2", title = "Read only")
+        val data = WatchDashboardData(
+            projects = listOf(active),
+            workItems = emptyList(),
+            archivedProjects = listOf(archived),
+            archivedWorkItems = listOf(archivedItem)
+        )
+
+        assertNotNull(data.projectFor("p1"))
+        assertTrue(data.projectFor("p2")?.archived == true)
+        assertNull(data.projectFor(""))
     }
 }

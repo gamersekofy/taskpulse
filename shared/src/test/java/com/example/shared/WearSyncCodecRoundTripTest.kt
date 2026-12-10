@@ -141,7 +141,8 @@ class WearSyncCodecRoundTripTest {
             pomodoroBreakCount = 2L,
             recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS,
             recurrenceDaysMask = 12L,
-            recurrenceIntervalDays = 4L
+            recurrenceIntervalDays = 4L,
+            archived = true
         )
 
     /** Assertions for every [WearCommand] field. */
@@ -172,6 +173,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.recurrenceType", expected.recurrenceType, actual.recurrenceType)
         assertEquals("$label.recurrenceDaysMask", expected.recurrenceDaysMask, actual.recurrenceDaysMask)
         assertEquals("$label.recurrenceIntervalDays", expected.recurrenceIntervalDays, actual.recurrenceIntervalDays)
+        assertEquals("$label.archived", expected.archived, actual.archived)
     }
 
     // ---- Coverage guards -----------------------------------------------------
@@ -196,7 +198,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "WearCommand gained a field: extend sentinelCommand() AND assertCommandEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            26,
+            27,
             WearCommand::class.java.declaredFields.count { it.name != "Companion" }
         )
     }

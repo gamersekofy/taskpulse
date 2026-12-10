@@ -559,6 +559,7 @@ fun WorkItemExpressiveCard(
     onPostpone: (() -> Unit)? = null,
     onDuplicate: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    readOnly: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
@@ -632,17 +633,22 @@ fun WorkItemExpressiveCard(
                     ) {
                         IconButton(
                             onClick = {
-                                haptics.confirm()
-                                onToggleComplete()
+                                if (!readOnly) {
+                                    haptics.confirm()
+                                    onToggleComplete()
+                                }
                             },
+                            enabled = !readOnly,
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("complete_toggle_${item.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = if (isDone) "Reopen task" else "Mark task completed",
-                                tint = if (isDone) MintTertiary else MaterialTheme.colorScheme.outline,
+                                contentDescription = if (readOnly) {
+                                    if (isDone) "Completed (read-only)" else "Task (read-only)"
+                                } else if (isDone) "Reopen task" else "Mark task completed",
+                                tint = if (isDone) MintTertiary else MaterialTheme.colorScheme.outline.copy(alpha = if (readOnly) 0.45f else 1f),
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -671,7 +677,7 @@ fun WorkItemExpressiveCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (!isDone) {
+                        if (!isDone && !readOnly) {
                             val actionInteraction = remember { MutableInteractionSource() }
                             FilledTonalButton(
                                 onClick = {
@@ -719,7 +725,7 @@ fun WorkItemExpressiveCard(
                                 expanded = showContextMenu,
                                 onDismissRequest = { showContextMenu = false }
                             ) {
-                                if (!isDone) {
+                                if (!readOnly && !isDone) {
                                     DropdownMenuItem(
                                         text = { Text(if (isRunning) "Pause Pomodoro" else "Start Work Period") },
                                         leadingIcon = {
@@ -754,7 +760,7 @@ fun WorkItemExpressiveCard(
                                             onToggleComplete()
                                         }
                                     )
-                                } else {
+                                } else if (!readOnly && isDone) {
                                     DropdownMenuItem(
                                         text = { Text("Reopen Work Item") },
                                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
@@ -775,7 +781,7 @@ fun WorkItemExpressiveCard(
                                     }
                                 )
 
-                                if (onEdit != null && !isDone) {
+                                if (!readOnly && onEdit != null && !isDone) {
                                     DropdownMenuItem(
                                         text = { Text("Edit") },
                                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
@@ -786,7 +792,7 @@ fun WorkItemExpressiveCard(
                                     )
                                 }
 
-                                if (onPostpone != null && !isDone) {
+                                if (!readOnly && onPostpone != null && !isDone) {
                                     DropdownMenuItem(
                                         text = { Text("Postpone +1 Day") },
                                         leadingIcon = { Icon(Icons.Rounded.EventRepeat, contentDescription = null) },
@@ -798,7 +804,7 @@ fun WorkItemExpressiveCard(
                                     )
                                 }
 
-                                if (onDuplicate != null) {
+                                if (!readOnly && onDuplicate != null) {
                                     DropdownMenuItem(
                                         text = { Text("Duplicate") },
                                         leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
@@ -810,7 +816,7 @@ fun WorkItemExpressiveCard(
                                     )
                                 }
 
-                                if (onDelete != null) {
+                                if (!readOnly && onDelete != null) {
                                     HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
@@ -1026,8 +1032,8 @@ private fun MetaPill(icon: androidx.compose.ui.graphics.vector.ImageVector, text
 fun EmptyStateCard(
     title: String,
     subtitle: String,
-    actionLabel: String,
-    onAction: () -> Unit,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
@@ -1062,20 +1068,22 @@ fun EmptyStateCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            OutlinedButton(
-                onClick = {
-                    haptics.select()
-                    onAction()
-                },
-                shapes = ButtonDefaults.shapes(),
-                interactionSource = actionInteraction,
-                modifier = Modifier
-                    .height(48.dp)
-                    .bouncyPressScale(actionInteraction)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(actionLabel, style = MaterialTheme.typography.labelLarge)
+            if (!actionLabel.isNullOrBlank() && onAction != null) {
+                OutlinedButton(
+                    onClick = {
+                        haptics.select()
+                        onAction()
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                    interactionSource = actionInteraction,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .bouncyPressScale(actionInteraction)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(actionLabel, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }

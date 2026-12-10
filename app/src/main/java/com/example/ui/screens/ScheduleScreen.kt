@@ -39,7 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.data.WorkItem
-import com.example.data.WorkStatus
+import com.example.data.toShared
+import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.EmptyStateCard
@@ -62,7 +63,6 @@ fun ScheduleScreen(
     onDuplicateItem: (WorkItem) -> Unit,
     onDeleteItem: (WorkItem) -> Unit,
     onAddWorkItem: () -> Unit,
-    onCreateProject: () -> Unit,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -77,23 +77,32 @@ fun ScheduleScreen(
         onFabExpandedChange(isAtTop)
     }
 
-    val activeItems = data.workItems.filter { it.statusEnum != WorkStatus.DONE }
-    val overdueItems = activeItems
-        .filter { it.deadlineMillis in 1 until nowMillis }
-        .sortedBy { it.deadlineMillis }
+    val upcoming = remember(data.workItems, nowMillis) {
+        SharedWorkspaceFilter.buildUpcomingSchedule(
+            activeWorkItems = data.workItems.map { it.toShared() },
+            nowMillis = nowMillis
+        )
+    }
+    val itemById = remember(data.workItems) { data.workItems.associateBy { it.id } }
 
-    val overdueIds = overdueItems.map { it.id }.toSet()
+    val futureDayBuckets = remember(upcoming, itemById) {
+        upcoming.futureDayBuckets.map { bucket ->
+            bucket.dayStartMillis to bucket.items.mapNotNull { itemById[it.id] }
+        }.filter { it.second.isNotEmpty() }
+    }
+    val futureDeadlineUnscheduled = remember(upcoming, itemById) {
+        upcoming.futureDeadlineUnscheduled.mapNotNull { itemById[it.id] }
+    }
+    val unscheduledBacklog = remember(upcoming, itemById) {
+        upcoming.unscheduledBacklog.mapNotNull { itemById[it.id] }
+    }
 
-    val scheduledGroups = activeItems
-        .filter { it.id !in overdueIds && it.scheduledStartMillis > 0L }
-        .sortedBy { it.scheduledStartMillis }
-        .groupBy { TimeFormatting.formatRelativeDay(it.scheduledStartMillis, nowMillis) }
-
-    val unscheduledItems = activeItems
-        .filter { it.id !in overdueIds && it.scheduledStartMillis <= 0L }
-        .sortedBy { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
-
-    val totalPlannedMinutes = activeItems.sumOf { it.totalPomodoroMinutes }
+    val totalUpcomingItems = futureDayBuckets.sumOf { it.second.size } +
+        futureDeadlineUnscheduled.size +
+        unscheduledBacklog.size
+    val totalPlannedMinutes = futureDayBuckets.sumOf { (_, list) -> list.sumOf { it.totalPomodoroMinutes } } +
+        futureDeadlineUnscheduled.sumOf { it.totalPomodoroMinutes } +
+        unscheduledBacklog.sumOf { it.totalPomodoroMinutes }
 
     LazyVerticalGrid(
         state = gridState,
@@ -125,10 +134,10 @@ fun ScheduleScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("Work Timeline", style = MaterialTheme.typography.headlineSmall)
+                            Text("Upcoming Timeline", style = MaterialTheme.typography.headlineSmall)
                         }
                         Text(
-                            text = "${activeItems.size} open items • ${TimeFormatting.formatMinutesCompact(totalPlannedMinutes)} with breaks",
+                            text = "$totalUpcomingItems upcoming items • ${TimeFormatting.formatMinutesCompact(totalPlannedMinutes)} with breaks",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -153,45 +162,20 @@ fun ScheduleScreen(
             }
         }
 
-        if (activeItems.isEmpty()) {
+        if (totalUpcomingItems == 0) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyStateCard(
-                    title = "Nothing scheduled yet",
-                    subtitle = "Plan when you want to tackle each work item with custom Pomodoro focus and break blocks.",
+                    title = "Nothing scheduled ahead",
+                    subtitle = "Today's tasks live in the Today tab. Plan upcoming sessions here for tomorrow and beyond.",
                     actionLabel = "Schedule Work Item",
                     onAction = onAddWorkItem
                 )
             }
         }
 
-        if (overdueItems.isNotEmpty()) {
+        futureDayBuckets.forEach { (dayStartMillis, dayItems) ->
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = "Overdue Deadlines (${overdueItems.size})",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-            items(overdueItems, key = { "overdue_${it.id}" }) { item ->
-                WorkItemExpressiveCard(
-                    item = item,
-                    project = data.projectFor(item.projectId),
-                    nowMillis = nowMillis,
-                    onStartOrPause = { onStartOrPauseItem(item) },
-                    onToggleComplete = { onCompleteItem(item) },
-                    onClick = { onInspectItem(item) },
-                    onEdit = { onEditItem(item) },
-                    onAdvancePhase = { onAdvancePhase(item) },
-                    onPostpone = { onPostponeItem(item) },
-                    onDuplicate = { onDuplicateItem(item) },
-                    onDelete = { onDeleteItem(item) }
-                )
-            }
-        }
-
-        scheduledGroups.forEach { (dayLabel, dayItems) ->
-            item(span = { GridItemSpan(maxLineSpan) }) {
+                val dayLabel = TimeFormatting.formatRelativeDay(dayStartMillis, nowMillis)
                 val mins = dayItems.sumOf { it.totalPomodoroMinutes }
                 Row(
                     modifier = Modifier
@@ -214,10 +198,7 @@ fun ScheduleScreen(
                     project = data.projectFor(item.projectId),
                     nowMillis = nowMillis,
                     onStartOrPause = { onStartOrPauseItem(item) },
-                    onToggleComplete = {
-                        if (item.statusEnum == WorkStatus.DONE) onReopenItem(item)
-                        else onCompleteItem(item)
-                    },
+                    onToggleComplete = { onCompleteItem(item) },
                     onClick = { onInspectItem(item) },
                     onEdit = { onEditItem(item) },
                     onAdvancePhase = { onAdvancePhase(item) },
@@ -228,7 +209,32 @@ fun ScheduleScreen(
             }
         }
 
-        if (unscheduledItems.isNotEmpty()) {
+        if (futureDeadlineUnscheduled.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = "Upcoming Deadlines",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            items(futureDeadlineUnscheduled, key = { "future_due_${it.id}" }) { item ->
+                WorkItemExpressiveCard(
+                    item = item,
+                    project = data.projectFor(item.projectId),
+                    nowMillis = nowMillis,
+                    onStartOrPause = { onStartOrPauseItem(item) },
+                    onToggleComplete = { onCompleteItem(item) },
+                    onClick = { onInspectItem(item) },
+                    onEdit = { onEditItem(item) },
+                    onAdvancePhase = { onAdvancePhase(item) },
+                    onPostpone = { onPostponeItem(item) },
+                    onDuplicate = { onDuplicateItem(item) },
+                    onDelete = { onDeleteItem(item) }
+                )
+            }
+        }
+
+        if (unscheduledBacklog.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     text = "Unscheduled Backlog",
@@ -236,7 +242,7 @@ fun ScheduleScreen(
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
-            items(unscheduledItems, key = { "unsched_${it.id}" }) { item ->
+            items(unscheduledBacklog, key = { "unsched_${it.id}" }) { item ->
                 WorkItemExpressiveCard(
                     item = item,
                     project = data.projectFor(item.projectId),

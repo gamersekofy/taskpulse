@@ -17,13 +17,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -42,6 +48,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,6 +69,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -81,6 +89,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -127,6 +136,7 @@ import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TodayScreen
 import com.example.ui.sheets.ProjectEditorSheet
 import com.example.ui.sheets.WorkItemDetailSheet
 import com.example.ui.sheets.WorkItemDraft
@@ -150,8 +160,9 @@ enum class PulseDestination(
     val unselectedIcon: ImageVector
 ) {
     FOCUS(R.string.nav_focus, Icons.Rounded.Timer, Icons.Outlined.Timer),
-    PROJECTS(R.string.nav_projects, Icons.Rounded.Folder, Icons.Outlined.Folder),
+    TODAY(R.string.nav_today, Icons.Rounded.Today, Icons.Outlined.Today),
     SCHEDULE(R.string.nav_schedule, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
+    PROJECTS(R.string.nav_projects, Icons.Rounded.Folder, Icons.Outlined.Folder),
     SEARCH(R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search)
 }
 
@@ -259,18 +270,30 @@ private fun AuthenticatedTaskPulse(
 
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val nowMillis by viewModel.tickerMillis.collectAsStateWithLifecycle()
+    val selectedProjectId by viewModel.selectedProjectId.collectAsStateWithLifecycle()
+    val isProjectDetailOpen by viewModel.isProjectDetailOpen.collectAsStateWithLifecycle()
+    val viewingArchivedProjects by viewModel.viewingArchivedProjects.collectAsStateWithLifecycle()
+    val projectItemFilters by viewModel.projectItemFilters.collectAsStateWithLifecycle()
+    val projectSortOrders by viewModel.projectSortOrders.collectAsStateWithLifecycle()
+    val hideOverdueInToday by viewModel.hideOverdueInToday.collectAsStateWithLifecycle()
+    val searchFilter by viewModel.searchFilter.collectAsStateWithLifecycle()
+    val saveableStateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
         var currentJob: Job? = null
-        viewModel.events.collect { message ->
+        viewModel.events.collect { event ->
             currentJob?.cancel()
             snackbarHostState.currentSnackbarData?.dismiss()
             currentJob = launch {
-                snackbarHostState.showSnackbar(
-                    message = message,
-                    duration = SnackbarDuration.Short
+                val result = snackbarHostState.showSnackbar(
+                    message = event.message,
+                    actionLabel = event.actionLabel,
+                    duration = if (event.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
                 )
+                if (result == SnackbarResult.ActionPerformed) {
+                    event.onAction?.invoke()
+                }
             }
         }
     }
@@ -295,7 +318,7 @@ private fun AuthenticatedTaskPulse(
         if (dashboardState !is UiState.Success<DashboardData>) return@LaunchedEffect
         when (launchAction) {
             MainActivity.ACTION_QUICK_CAPTURE -> {
-                currentDestination = PulseDestination.FOCUS
+                currentDestination = PulseDestination.TODAY
                 autoFocusQuickCapture = true
                 onConsumeLaunchAction()
             }
@@ -361,8 +384,8 @@ private fun AuthenticatedTaskPulse(
                     userId = user.uid,
                     userName = user.displayName.orEmpty(),
                     userEmail = user.email.orEmpty(),
-                    projects = successData.projects,
-                    workItems = successData.workItems
+                    projects = successData.allProjectsForSync,
+                    workItems = successData.allWorkItemsForSync
                 )
             }
         }
@@ -466,7 +489,9 @@ private fun AuthenticatedTaskPulse(
                             .padding(top = 64.dp)
                     } else {
                         Modifier.windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                            WindowInsets.navigationBars
+                                .union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
                         )
                     }
                 ) {
@@ -530,7 +555,7 @@ private fun AuthenticatedTaskPulse(
                     },
                     actions = {
                         when (currentDestination) {
-                            PulseDestination.FOCUS, PulseDestination.SCHEDULE -> {
+                            PulseDestination.FOCUS, PulseDestination.TODAY, PulseDestination.SCHEDULE -> {
                                 IconButton(
                                     onClick = {
                                         haptics.select()
@@ -609,7 +634,7 @@ private fun AuthenticatedTaskPulse(
                                     onClick = {
                                         showTopOverflowMenu = false
                                         haptics.select()
-                                        currentDestination = PulseDestination.FOCUS
+                                        currentDestination = PulseDestination.TODAY
                                         autoFocusQuickCapture = true
                                     }
                                 )
@@ -675,7 +700,7 @@ private fun AuthenticatedTaskPulse(
                 )
             },
             floatingActionButton = {
-                if (successData != null) {
+                if (successData != null && !(currentDestination == PulseDestination.PROJECTS && viewingArchivedProjects)) {
                     val fabInteraction = remember { MutableInteractionSource() }
                     ExtendedFloatingActionButton(
                         onClick = {
@@ -708,6 +733,8 @@ private fun AuthenticatedTaskPulse(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
             ) {
                 when (val state = dashboardState) {
                     UiState.Loading -> {
@@ -739,137 +766,174 @@ private fun AuthenticatedTaskPulse(
 
                     is UiState.Success -> {
                         val data = state.data
-                        when (currentDestination) {
-                            PulseDestination.FOCUS -> FocusScreen(
-                                data = data,
-                                nowMillis = nowMillis,
-                                hasNotificationPermission = hasNotificationPermission,
-                                canPostPromotedLiveUpdates = canPostPromoted,
-                                isAndroid16OrAbove = Build.VERSION.SDK_INT >= 36,
-                                onRequestNotificationPermission = requestNotificationPermission,
-                                onOpenLiveUpdateSettings = {
-                                    context.startActivity(
-                                        WorkSessionNotificationHelper.createLiveUpdatesSettingsIntent(context)
-                                    )
-                                },
-                                onStartOrPauseItem = startOrPauseHandler,
-                                onAdvancePhase = { viewModel.advancePhase(it) },
-                                onCompleteItem = { viewModel.completeSession(it) },
-                                onReopenItem = { viewModel.reopenWorkItem(it) },
-                                onInspectItem = { inspectingWorkItemId = it.id },
-                                onEditItem = openEditWorkItem,
-                                onPostponeItem = { viewModel.postponeWorkItem(it) },
-                                onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                onDeleteItem = { pendingDeleteWorkItem = it },
-                                onCreateWorkItem = {
-                                    editingWorkItem = null
-                                    pendingWorkItemDraft = null
-                                    defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                    showWorkItemEditor = true
-                                },
-                                onCreateProject = {
-                                    editingProject = null
-                                    showProjectEditor = true
-                                },
-                                onQuickCreateParsed = { parsed ->
-                                    viewModel.quickCreateFromNlp(
-                                        parsed = parsed,
-                                        projects = data.projects,
-                                        fallbackProjectId = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                    )
-                                },
-                                onRefineParsedDraft = { draft ->
-                                    editingWorkItem = null
-                                    pendingWorkItemDraft = draft
-                                    defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                    showWorkItemEditor = true
-                                },
-                                autoFocusQuickCapture = autoFocusQuickCapture,
-                                onQuickCaptureFocusConsumed = { autoFocusQuickCapture = false },
-                                smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
-                                defaultWorkMinutes = userPrefs.defaultWorkMinutes,
-                                defaultBreakMinutes = userPrefs.defaultBreakMinutes,
-                                defaultWorkPeriods = userPrefs.defaultWorkPeriods,
-                                onFabExpandedChange = { isFabExpanded = it }
-                            )
+                        saveableStateHolder.SaveableStateProvider(currentDestination.name) {
+                            when (currentDestination) {
+                                PulseDestination.FOCUS -> FocusScreen(
+                                    data = data,
+                                    nowMillis = nowMillis,
+                                    hasNotificationPermission = hasNotificationPermission,
+                                    canPostPromotedLiveUpdates = canPostPromoted,
+                                    isAndroid16OrAbove = Build.VERSION.SDK_INT >= 36,
+                                    onRequestNotificationPermission = requestNotificationPermission,
+                                    onOpenLiveUpdateSettings = {
+                                        context.startActivity(
+                                            WorkSessionNotificationHelper.createLiveUpdatesSettingsIntent(context)
+                                        )
+                                    },
+                                    onStartOrPauseItem = startOrPauseHandler,
+                                    onAdvancePhase = { viewModel.advancePhase(it) },
+                                    onCompleteItem = { viewModel.completeSession(it) },
+                                    onReopenItem = { viewModel.reopenWorkItem(it) },
+                                    onInspectItem = { inspectingWorkItemId = it.id },
+                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
+                                    onDeleteItem = { pendingDeleteWorkItem = it },
+                                    onCreateWorkItem = {
+                                        editingWorkItem = null
+                                        pendingWorkItemDraft = null
+                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        showWorkItemEditor = true
+                                    },
+                                    onFabExpandedChange = { isFabExpanded = it }
+                                )
 
-                            PulseDestination.PROJECTS -> ProjectsScreen(
-                                data = data,
-                                nowMillis = nowMillis,
-                                onCreateProject = {
-                                    editingProject = null
-                                    showProjectEditor = true
-                                },
-                                onEditProject = { proj ->
-                                    editingProject = proj
-                                    showProjectEditor = true
-                                },
-                                onDeleteProject = { proj, items ->
-                                    viewModel.deleteProject(proj, items)
-                                },
-                                onAddWorkItemForProject = { projId ->
-                                    editingWorkItem = null
-                                    pendingWorkItemDraft = null
-                                    defaultProjectIdForNewItem = projId
-                                    showWorkItemEditor = true
-                                },
-                                onStartOrPauseItem = startOrPauseHandler,
-                                onAdvancePhase = { viewModel.advancePhase(it) },
-                                onCompleteItem = { viewModel.completeSession(it) },
-                                onReopenItem = { viewModel.reopenWorkItem(it) },
-                                onInspectItem = { inspectingWorkItemId = it.id },
-                                onEditItem = openEditWorkItem,
-                                onPostponeItem = { viewModel.postponeWorkItem(it) },
-                                onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                onDeleteItem = { pendingDeleteWorkItem = it },
-                                onFabExpandedChange = { isFabExpanded = it }
-                            )
+                                PulseDestination.TODAY -> TodayScreen(
+                                    data = data,
+                                    nowMillis = nowMillis,
+                                    hideOverdue = hideOverdueInToday,
+                                    onSetHideOverdue = viewModel::setHideOverdueInToday,
+                                    onStartOrPauseItem = startOrPauseHandler,
+                                    onAdvancePhase = { viewModel.advancePhase(it) },
+                                    onCompleteItem = { viewModel.completeSession(it) },
+                                    onInspectItem = { inspectingWorkItemId = it.id },
+                                    onEditItem = openEditWorkItem,
+                                    onPostponeItem = { viewModel.postponeWorkItem(it) },
+                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
+                                    onDeleteItem = { pendingDeleteWorkItem = it },
+                                    onCreateWorkItem = {
+                                        editingWorkItem = null
+                                        pendingWorkItemDraft = null
+                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        showWorkItemEditor = true
+                                    },
+                                    onQuickCreateParsed = { parsed ->
+                                        viewModel.quickCreateFromNlp(
+                                            parsed = parsed,
+                                            projects = data.projects,
+                                            fallbackProjectId = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        )
+                                    },
+                                    onRefineParsedDraft = { draft ->
+                                        editingWorkItem = null
+                                        pendingWorkItemDraft = draft
+                                        defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        showWorkItemEditor = true
+                                    },
+                                    autoFocusQuickCapture = autoFocusQuickCapture,
+                                    onQuickCaptureFocusConsumed = { autoFocusQuickCapture = false },
+                                    smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
+                                    defaultWorkMinutes = userPrefs.defaultWorkMinutes,
+                                    defaultBreakMinutes = userPrefs.defaultBreakMinutes,
+                                    defaultWorkPeriods = userPrefs.defaultWorkPeriods,
+                                    onFabExpandedChange = { isFabExpanded = it }
+                                )
 
-                            PulseDestination.SCHEDULE -> ScheduleScreen(
-                                data = data,
-                                nowMillis = nowMillis,
-                                onStartOrPauseItem = startOrPauseHandler,
-                                onAdvancePhase = { viewModel.advancePhase(it) },
-                                onCompleteItem = { viewModel.completeSession(it) },
-                                onReopenItem = { viewModel.reopenWorkItem(it) },
-                                onInspectItem = { inspectingWorkItemId = it.id },
-                                onEditItem = openEditWorkItem,
-                                onPostponeItem = { viewModel.postponeWorkItem(it) },
-                                onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                onDeleteItem = { pendingDeleteWorkItem = it },
-                                onAddWorkItem = {
-                                    editingWorkItem = null
-                                    pendingWorkItemDraft = null
-                                    defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                    showWorkItemEditor = true
-                                },
-                                onCreateProject = {
-                                    editingProject = null
-                                    showProjectEditor = true
-                                },
-                                onFabExpandedChange = { isFabExpanded = it }
-                            )
+                                PulseDestination.SCHEDULE -> ScheduleScreen(
+                                    data = data,
+                                    nowMillis = nowMillis,
+                                    onStartOrPauseItem = startOrPauseHandler,
+                                    onAdvancePhase = { viewModel.advancePhase(it) },
+                                    onCompleteItem = { viewModel.completeSession(it) },
+                                    onReopenItem = { viewModel.reopenWorkItem(it) },
+                                    onInspectItem = { inspectingWorkItemId = it.id },
+                                    onEditItem = openEditWorkItem,
+                                    onPostponeItem = { viewModel.postponeWorkItem(it) },
+                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
+                                    onDeleteItem = { pendingDeleteWorkItem = it },
+                                    onAddWorkItem = {
+                                        editingWorkItem = null
+                                        pendingWorkItemDraft = null
+                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        showWorkItemEditor = true
+                                    },
+                                    onFabExpandedChange = { isFabExpanded = it }
+                                )
 
-                            PulseDestination.SEARCH -> SearchScreen(
-                                data = data,
-                                nowMillis = nowMillis,
-                                onStartOrPauseItem = startOrPauseHandler,
-                                onAdvancePhase = { viewModel.advancePhase(it) },
-                                onCompleteItem = { viewModel.completeSession(it) },
-                                onReopenItem = { viewModel.reopenWorkItem(it) },
-                                onInspectItem = { inspectingWorkItemId = it.id },
-                                onEditItem = openEditWorkItem,
-                                onPostponeItem = { viewModel.postponeWorkItem(it) },
-                                onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                onDeleteItem = { pendingDeleteWorkItem = it },
-                                onCreateWorkItem = {
-                                    editingWorkItem = null
-                                    pendingWorkItemDraft = null
-                                    defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                    showWorkItemEditor = true
-                                },
-                                onFabExpandedChange = { isFabExpanded = it }
-                            )
+                                PulseDestination.PROJECTS -> ProjectsScreen(
+                                    data = data,
+                                    nowMillis = nowMillis,
+                                    onCreateProject = {
+                                        editingProject = null
+                                        showProjectEditor = true
+                                    },
+                                    onEditProject = { proj ->
+                                        editingProject = proj
+                                        showProjectEditor = true
+                                    },
+                                    onDeleteProject = { proj, items ->
+                                        viewModel.deleteProject(proj, items)
+                                    },
+                                    onAddWorkItemForProject = { projId ->
+                                        editingWorkItem = null
+                                        pendingWorkItemDraft = null
+                                        defaultProjectIdForNewItem = projId
+                                        showWorkItemEditor = true
+                                    },
+                                    onStartOrPauseItem = startOrPauseHandler,
+                                    onAdvancePhase = { viewModel.advancePhase(it) },
+                                    onCompleteItem = { viewModel.completeSession(it) },
+                                    onReopenItem = { viewModel.reopenWorkItem(it) },
+                                    onInspectItem = { inspectingWorkItemId = it.id },
+                                    onEditItem = openEditWorkItem,
+                                    onPostponeItem = { viewModel.postponeWorkItem(it) },
+                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
+                                    onDeleteItem = { pendingDeleteWorkItem = it },
+                                    onArchiveProject = { proj -> viewModel.setProjectArchived(proj, archived = true) },
+                                    onUnarchiveProject = { proj -> viewModel.setProjectArchived(proj, archived = false) },
+                                    selectedProjectId = selectedProjectId,
+                                    onSelectProject = { projId ->
+                                        viewModel.selectProject(projId, isProjectDetailOpen)
+                                    },
+                                    isProjectDetailOpen = isProjectDetailOpen,
+                                    onSetProjectDetailOpen = { open ->
+                                        viewModel.selectProject(selectedProjectId, open)
+                                    },
+                                    viewingArchivedProjects = viewingArchivedProjects,
+                                    onSetViewingArchivedProjects = viewModel::setViewingArchivedProjects,
+                                    projectItemFilters = projectItemFilters,
+                                    onSetProjectItemFilter = viewModel::setProjectItemFilter,
+                                    projectSortOrders = projectSortOrders,
+                                    onSetProjectSortOrder = viewModel::setProjectSortOrder,
+                                    onFabExpandedChange = { isFabExpanded = it }
+                                )
+
+                                PulseDestination.SEARCH -> SearchScreen(
+                                    data = data,
+                                    nowMillis = nowMillis,
+                                    onStartOrPauseItem = startOrPauseHandler,
+                                    onAdvancePhase = { viewModel.advancePhase(it) },
+                                    onCompleteItem = { viewModel.completeSession(it) },
+                                    onReopenItem = { viewModel.reopenWorkItem(it) },
+                                    onInspectItem = { inspectingWorkItemId = it.id },
+                                    onEditItem = openEditWorkItem,
+                                    onPostponeItem = { viewModel.postponeWorkItem(it) },
+                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
+                                    onDeleteItem = { pendingDeleteWorkItem = it },
+                                    onCreateWorkItem = {
+                                        editingWorkItem = null
+                                        pendingWorkItemDraft = null
+                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        showWorkItemEditor = true
+                                    },
+                                    filter = searchFilter,
+                                    onUpdateQuery = viewModel::updateSearchQuery,
+                                    onSetStatus = viewModel::setSearchStatus,
+                                    onTogglePriority = viewModel::toggleSearchPriority,
+                                    onSetDueWindow = viewModel::setSearchDueWindow,
+                                    onToggleProjectId = viewModel::toggleSearchProjectId,
+                                    onClearAll = viewModel::clearAllSearch,
+                                    onFabExpandedChange = { isFabExpanded = it }
+                                )
+                            }
                         }
                     }
                 }
@@ -939,12 +1003,13 @@ private fun AuthenticatedTaskPulse(
     }
 
     val inspectedItem = inspectingWorkItemId?.let { id ->
-        successData?.workItems?.firstOrNull { it.id == id }
+        successData?.allWorkItemsForSync?.firstOrNull { it.id == id }
     }
     if (inspectedItem != null) {
+        val inspectedProject = successData?.projectFor(inspectedItem.projectId)
         WorkItemDetailSheet(
             item = inspectedItem,
-            project = successData?.projectFor(inspectedItem.projectId),
+            project = inspectedProject,
             nowMillis = nowMillis,
             onDismiss = { inspectingWorkItemId = null },
             onStartOrPause = { startOrPauseHandler(inspectedItem) },
@@ -964,7 +1029,8 @@ private fun AuthenticatedTaskPulse(
             },
             onDelete = {
                 pendingDeleteWorkItem = inspectedItem
-            }
+            },
+            readOnly = inspectedProject?.archived == true
         )
     }
 

@@ -42,7 +42,6 @@ class TaskPulseRepository(
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(Project::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { !it.archived }
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
@@ -145,6 +144,28 @@ class TaskPulseRepository(
                     "colorKey" to color.name,
                     "iconKey" to icon.name,
                     "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setProjectArchived(projectId: String, archived: Boolean): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/projects/$projectId"
+        return try {
+            val uid = requireUserId()
+            require(projectId.isNotBlank()) { "Project ID is required." }
+            val docRef = db.collection("users").document(uid).collection("projects").document(projectId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "archived" to archived,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -530,6 +551,41 @@ class TaskPulseRepository(
         }
     }
 
+    suspend fun restoreWorkItemSnapshot(previousItem: WorkItem): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${previousItem.id}"
+        return try {
+            val uid = requireUserId()
+            require(previousItem.id.isNotBlank()) { "Work item ID is required." }
+            val docRef = db.collection("users").document(uid).collection("workItems").document(previousItem.id)
+            docPath = docRef.path
+            val restoredStatus = when (previousItem.statusEnum) {
+                WorkStatus.IN_PROGRESS, WorkStatus.PAUSED -> WorkStatus.PAUSED.name
+                else -> WorkStatus.TODO.name
+            }
+            val payload = buildMap<String, Any> {
+                put("status", restoredStatus)
+                put("progressPercent", previousItem.progressPercent.coerceIn(0L, 99L))
+                put("elapsedSeconds", previousItem.elapsedSeconds.coerceIn(0L, 8_640_000L))
+                put("sessionStartedAtMillis", 0L)
+                put("pomodoroPhase", previousItem.phaseEnum.name)
+                put("currentPeriodIndex", previousItem.currentPeriodIndex.coerceIn(1L, 12L))
+                put("phaseElapsedSeconds", previousItem.phaseElapsedSeconds.coerceIn(0L, 86_400L))
+                if (previousItem.isRecurring) {
+                    put("scheduledStartMillis", previousItem.scheduledStartMillis.coerceAtLeast(0L))
+                    put("deadlineMillis", previousItem.deadlineMillis.coerceAtLeast(0L))
+                }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            docRef.update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateProgressPercent(item: WorkItem, newPercent: Long): Result<Boolean> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${item.id}"
         return try {
@@ -589,7 +645,6 @@ class TaskPulseRepository(
             .get()
             .await()
         return snapshot.toObjects(Project::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            .filter { !it.archived }
             .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
     }
 

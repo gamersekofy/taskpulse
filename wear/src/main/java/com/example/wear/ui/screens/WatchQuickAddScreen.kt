@@ -93,12 +93,18 @@ fun WatchQuickAddScreen(
 
     var rawText by remember { mutableStateOf("") }
     var overrideProjectId by remember { mutableStateOf<String?>(null) }
+    var overrideRecurrence by remember { mutableStateOf<Triple<String, Long, Long>?>(null) }
     var showProjectPicker by remember { mutableStateOf(false) }
+    var showRecurrencePicker by remember { mutableStateOf(false) }
     var autoLaunched by remember { mutableStateOf(false) }
 
     val parsed = remember(rawText, projects) {
         OfflineNlpTaskParser.parse(rawText, projects)
     }
+
+    val resolvedRecurrenceType = overrideRecurrence?.first ?: parsed.recurrenceType
+    val resolvedRecurrenceMask = overrideRecurrence?.second ?: parsed.recurrenceDaysMask
+    val resolvedRecurrenceInterval = overrideRecurrence?.third ?: parsed.recurrenceIntervalDays
 
     val resolvedProjectId = remember(overrideProjectId, parsed.matchedProjectId, defaultProjectId, projects) {
         val candidate = overrideProjectId ?: parsed.matchedProjectId ?: defaultProjectId
@@ -113,8 +119,19 @@ fun WatchQuickAddScreen(
 
     val resolvedProject = projects.firstOrNull { it.id == resolvedProjectId }
 
-    val effectiveDraft = remember(parsed, resolvedProjectId) {
-        parsed.copy(matchedProjectId = resolvedProjectId)
+    val effectiveDraft = remember(
+        parsed,
+        resolvedProjectId,
+        resolvedRecurrenceType,
+        resolvedRecurrenceMask,
+        resolvedRecurrenceInterval
+    ) {
+        parsed.copy(
+            matchedProjectId = resolvedProjectId,
+            recurrenceType = resolvedRecurrenceType,
+            recurrenceDaysMask = resolvedRecurrenceMask,
+            recurrenceIntervalDays = resolvedRecurrenceInterval
+        )
     }
 
     val launchInput = rememberWatchTextInputLauncher(
@@ -140,6 +157,20 @@ fun WatchQuickAddScreen(
             onSelect = { picked ->
                 overrideProjectId = picked
                 showProjectPicker = false
+            }
+        )
+        return
+    }
+
+    if (showRecurrencePicker) {
+        BackHandler { showRecurrencePicker = false }
+        WatchRecurrenceSubScreen(
+            initialType = resolvedRecurrenceType,
+            initialDaysMask = resolvedRecurrenceMask,
+            initialIntervalDays = resolvedRecurrenceInterval,
+            onConfirm = { rType, rMask, rInterval ->
+                overrideRecurrence = Triple(rType, rMask, rInterval)
+                showRecurrencePicker = false
             }
         )
         return
@@ -204,9 +235,9 @@ fun WatchQuickAddScreen(
                             parsed.pomodoroBreakCount,
                             parsed.deadlineMillis,
                             parsed.deadlineHasTime,
-                            parsed.recurrenceType,
-                            parsed.recurrenceDaysMask,
-                            parsed.recurrenceIntervalDays
+                            resolvedRecurrenceType,
+                            resolvedRecurrenceMask,
+                            resolvedRecurrenceInterval
                         )
                     }
                 },
@@ -312,17 +343,17 @@ fun WatchQuickAddScreen(
                                 )
                             }
                             if (SharedRecurrenceEngine.isRecurring(
-                                    parsed.recurrenceType,
-                                    parsed.recurrenceDaysMask,
-                                    parsed.recurrenceIntervalDays
+                                    resolvedRecurrenceType,
+                                    resolvedRecurrenceMask,
+                                    resolvedRecurrenceInterval
                                 )
                             ) {
                                 Text(
                                     text = "Repeat: ${
                                         SharedRecurrenceEngine.formatSummaryLabel(
-                                            parsed.recurrenceType,
-                                            parsed.recurrenceDaysMask,
-                                            parsed.recurrenceIntervalDays
+                                            resolvedRecurrenceType,
+                                            resolvedRecurrenceMask,
+                                            resolvedRecurrenceInterval
                                         )
                                     }",
                                     style = MaterialTheme.typography.bodySmall,
@@ -377,6 +408,34 @@ fun WatchQuickAddScreen(
                             modifier = Modifier.transformedHeight(this, transformationSpec)
                         )
                     }
+                }
+
+                item(key = "qa_repeat") {
+                    val repeatSummary = SharedRecurrenceEngine.formatSummaryLabel(
+                        recurrenceType = resolvedRecurrenceType,
+                        recurrenceDaysMask = resolvedRecurrenceMask,
+                        recurrenceIntervalDays = resolvedRecurrenceInterval
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            showRecurrencePicker = true
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_quick_add_repeat_button"),
+                        icon = { Icon(WatchSyncAndEditorIcons.Repeat, contentDescription = null) },
+                        label = {
+                            Text(
+                                text = "Repeat: $repeatSummary",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        secondaryLabel = { Text("Tap for days or Every N days") }
+                    )
                 }
 
                 item(key = "qa_edit_details") {

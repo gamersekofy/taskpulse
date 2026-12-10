@@ -55,6 +55,7 @@ import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.example.shared.ProjectItemSortOrder
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.example.wear.auth.WatchAuthHelper
@@ -68,6 +69,7 @@ import com.example.wear.ui.LocalComposeClock
 import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchViewModel
 import com.example.wear.ui.screens.WatchAccountSyncScreen
+import com.example.wear.ui.screens.WatchArchivedProjectsScreen
 import com.example.wear.ui.screens.WatchFocusPage
 import com.example.wear.ui.screens.WatchProjectDetailScreen
 import com.example.wear.ui.screens.WatchProjectEditorScreen
@@ -75,6 +77,7 @@ import com.example.wear.ui.screens.WatchProjectsPage
 import com.example.wear.ui.screens.WatchQuickAddScreen
 import com.example.wear.ui.screens.WatchSchedulePage
 import com.example.wear.ui.screens.WatchSearchPage
+import com.example.wear.ui.screens.WatchTodayPage
 import com.example.wear.ui.screens.WatchWorkItemDetailScreen
 import com.example.wear.ui.screens.WatchWorkItemEditorScreen
 import com.example.wear.ui.theme.TaskPulseWearTheme
@@ -84,6 +87,7 @@ import kotlinx.coroutines.withContext
 
 private object WatchRoutes {
     const val HOME = "home"
+    const val ARCHIVED_PROJECTS = "archived_projects"
     const val PROJECT_DETAIL = "project/{projectId}"
     const val ITEM_DETAIL = "item/{itemId}"
     const val EDIT_PROJECT = "edit_project?projectId={projectId}"
@@ -187,7 +191,7 @@ class WatchMainActivity : ComponentActivity() {
                 WatchLaunchTarget.NewWorkItem(nextLaunchId++)
             focusItemId != null ->
                 WatchLaunchTarget.ItemDetail(nextLaunchId++, focusItemId)
-            targetTab in 0..3 ->
+            targetTab in 0..4 ->
                 WatchLaunchTarget.HomeTab(nextLaunchId++, targetTab)
             else -> null
         }
@@ -222,6 +226,9 @@ private fun WatchAppRoot(
 
     val dashboardData by watchViewModel.dashboardData.collectAsStateWithLifecycle()
     val projectFilters by watchViewModel.projectFilters.collectAsStateWithLifecycle()
+    val projectSortOrders by watchViewModel.projectSortOrders.collectAsStateWithLifecycle()
+    val hideOverdueInToday by watchViewModel.hideOverdueInToday.collectAsStateWithLifecycle()
+    val searchFilter by watchViewModel.searchFilter.collectAsStateWithLifecycle()
     val pendingQuickAddDraft by watchViewModel.pendingQuickAddDraft.collectAsStateWithLifecycle()
 
     // Keep a single stable MutableState for ambient clock so leaf readers recompose without
@@ -320,7 +327,7 @@ private fun WatchAppRoot(
     }
 
     val navController = rememberSwipeDismissableNavController()
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
 
     LaunchedEffect(launchTarget?.requestId) {
         val target = launchTarget ?: return@LaunchedEffect
@@ -342,7 +349,7 @@ private fun WatchAppRoot(
             }
             is WatchLaunchTarget.HomeTab -> {
                 navController.popBackStack(WatchRoutes.HOME, inclusive = false)
-                pagerState.scrollToPage(target.pageIndex)
+                pagerState.scrollToPage(target.pageIndex.coerceIn(0, 4))
             }
         }
         onConsumeLaunchTarget(target.requestId)
@@ -389,10 +396,16 @@ private fun WatchAppRoot(
                                                 onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
                                             )
 
-                                            1 -> WatchProjectsPage(
+                                            1 -> WatchTodayPage(
                                                 data = dashboardData,
-                                                onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) },
-                                                onAddProject = { navController.navigate(WatchRoutes.editProject()) }
+                                                hideOverdue = hideOverdueInToday,
+                                                onToggleHideOverdue = {
+                                                    watchViewModel.setHideOverdueInToday(!hideOverdueInToday)
+                                                },
+                                                onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
+                                                onToggleFocus = toggleFocusWithPermission,
+                                                onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
+                                                onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) }
                                             )
 
                                             2 -> WatchSchedulePage(
@@ -403,8 +416,21 @@ private fun WatchAppRoot(
                                                 onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) }
                                             )
 
+                                            3 -> WatchProjectsPage(
+                                                data = dashboardData,
+                                                onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) },
+                                                onOpenArchived = { navController.navigate(WatchRoutes.ARCHIVED_PROJECTS) },
+                                                onArchiveProject = { proj ->
+                                                    watchViewModel.setProjectArchived(proj.id, archived = true)
+                                                },
+                                                onAddProject = { navController.navigate(WatchRoutes.editProject()) }
+                                            )
+
                                             else -> WatchSearchPage(
                                                 data = dashboardData,
+                                                searchFilter = searchFilter,
+                                                onUpdateSearchFilter = { watchViewModel.setSearchFilter(it) },
+                                                onClearSearchFilters = { watchViewModel.clearSearchFilters() },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onToggleFocus = toggleFocusWithPermission
                                             )
@@ -415,19 +441,41 @@ private fun WatchAppRoot(
                         }
                     }
 
+                    composable(WatchRoutes.ARCHIVED_PROJECTS) {
+                        WatchArchivedProjectsScreen(
+                            data = dashboardData,
+                            onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) }
+                        )
+                    }
+
                     composable(
                         route = WatchRoutes.PROJECT_DETAIL,
                         arguments = listOf(navArgument("projectId") { type = NavType.StringType })
                     ) { entry ->
                         val projectId = entry.arguments?.getString("projectId").orEmpty()
+                        val selectedFilterName = projectFilters[projectId] ?: "ALL"
+                        val selectedSort = projectSortOrders[projectId]
+                            ?: ProjectItemSortOrder.defaultForFilter(selectedFilterName)
                         WatchProjectDetailScreen(
                             projectId = projectId,
                             data = dashboardData,
-                            selectedFilterName = projectFilters[projectId] ?: "ALL",
+                            selectedFilterName = selectedFilterName,
+                            selectedSortOrder = selectedSort,
                             onFilterSelected = { filterName ->
                                 watchViewModel.setProjectFilter(projectId, filterName)
                             },
+                            onSortOrderSelected = { nextSort ->
+                                watchViewModel.setProjectSortOrder(projectId, nextSort)
+                            },
                             onEditProject = { navController.navigate(WatchRoutes.editProject(projectId)) },
+                            onArchiveProject = {
+                                watchViewModel.setProjectArchived(projectId, archived = true)
+                                navController.popBackStack()
+                            },
+                            onUnarchiveProject = {
+                                watchViewModel.setProjectArchived(projectId, archived = false)
+                                navController.popBackStack()
+                            },
                             onDeleteProject = { children ->
                                 watchViewModel.deleteProject(projectId, children)
                                 navController.popBackStack()

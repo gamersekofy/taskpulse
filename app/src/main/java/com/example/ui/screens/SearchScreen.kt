@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
@@ -49,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.WorkItem
@@ -81,6 +83,14 @@ fun SearchScreen(
     onDuplicateItem: (WorkItem) -> Unit,
     onDeleteItem: (WorkItem) -> Unit,
     onCreateWorkItem: () -> Unit,
+    filter: SharedTaskSearchFilter? = null,
+    onUpdateQuery: ((String) -> Unit)? = null,
+    onSetStatus: ((SearchStatusFilter) -> Unit)? = null,
+    onTogglePriority: ((String) -> Unit)? = null,
+    onSetDueWindow: ((SearchDueWindow) -> Unit)? = null,
+    onToggleProjectId: ((String) -> Unit)? = null,
+    onClearProjectIds: (() -> Unit)? = null,
+    onClearAll: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -95,24 +105,29 @@ fun SearchScreen(
         onFabExpandedChange(isAtTop)
     }
 
-    var query by rememberSaveable { mutableStateOf("") }
-    var statusFilterName by rememberSaveable { mutableStateOf(SearchStatusFilter.ALL.name) }
-    var selectedPrioritiesCsv by rememberSaveable { mutableStateOf("") }
-    var selectedProjectIdsCsv by rememberSaveable { mutableStateOf("") }
-    var dueWindowName by rememberSaveable { mutableStateOf(SearchDueWindow.ALL.name) }
+    var localQuery by rememberSaveable { mutableStateOf("") }
+    var localStatusName by rememberSaveable { mutableStateOf(SearchStatusFilter.ALL.name) }
+    var localPrioritiesCsv by rememberSaveable { mutableStateOf("") }
+    var localProjectIdsCsv by rememberSaveable { mutableStateOf("") }
+    var localDueWindowName by rememberSaveable { mutableStateOf(SearchDueWindow.ALL.name) }
 
-    val statusFilter = SearchStatusFilter.entries.firstOrNull { it.name == statusFilterName } ?: SearchStatusFilter.ALL
-    val dueWindow = SearchDueWindow.entries.firstOrNull { it.name == dueWindowName } ?: SearchDueWindow.ALL
-    val selectedPriorities = remember(selectedPrioritiesCsv) {
-        selectedPrioritiesCsv.split(',').filter { it.isNotBlank() }.toSet()
+    val query = filter?.query ?: localQuery
+    val statusFilter = filter?.status
+        ?: (SearchStatusFilter.entries.firstOrNull { it.name == localStatusName } ?: SearchStatusFilter.ALL)
+    val dueWindow = filter?.dueWindow
+        ?: (SearchDueWindow.entries.firstOrNull { it.name == localDueWindowName } ?: SearchDueWindow.ALL)
+    val selectedPriorities = filter?.priorities ?: remember(localPrioritiesCsv) {
+        localPrioritiesCsv.split(',').filter { it.isNotBlank() }.toSet()
     }
-    val validProjectIds = remember(selectedProjectIdsCsv, data.projects) {
+    val rawProjectIds = filter?.projectIds ?: remember(localProjectIdsCsv) {
+        localProjectIdsCsv.split(',').filter { it.isNotBlank() }.toSet()
+    }
+
+    val validProjectIds = remember(rawProjectIds, data.projects) {
         val validCatalog = data.projects.mapTo(hashSetOf()) { it.id }
-        selectedProjectIdsCsv
-            .split(',')
-            .filterTo(linkedSetOf()) { id ->
-                id.isNotBlank() && (id == SharedRecurrenceEngine.INBOX_FILTER_KEY || id in validCatalog)
-            }
+        rawProjectIds.filterTo(linkedSetOf()) { id ->
+            id.isNotBlank() && (id == SharedRecurrenceEngine.INBOX_FILTER_KEY || id in validCatalog)
+        }
     }
 
     val activeFilter = remember(query, statusFilter, selectedPriorities, validProjectIds, dueWindow) {
@@ -138,13 +153,51 @@ fun SearchScreen(
         )
     }
 
+    val setQueryValue: (String) -> Unit = { next ->
+        if (onUpdateQuery != null) onUpdateQuery(next) else localQuery = next
+    }
+    val setStatusValue: (SearchStatusFilter) -> Unit = { next ->
+        if (onSetStatus != null) onSetStatus(next) else localStatusName = next.name
+    }
+    val togglePriorityValue: (String) -> Unit = { priKey ->
+        if (onTogglePriority != null) {
+            onTogglePriority(priKey)
+        } else {
+            val next = if (priKey in selectedPriorities) selectedPriorities - priKey else selectedPriorities + priKey
+            localPrioritiesCsv = next.joinToString(",")
+        }
+    }
+    val setDueWindowValue: (SearchDueWindow) -> Unit = { next ->
+        if (onSetDueWindow != null) onSetDueWindow(next) else localDueWindowName = next.name
+    }
+    val toggleProjectValue: (String) -> Unit = { projKey ->
+        if (onToggleProjectId != null) {
+            onToggleProjectId(projKey)
+        } else {
+            val next = if (projKey in validProjectIds) validProjectIds - projKey else validProjectIds + projKey
+            localProjectIdsCsv = next.joinToString(",")
+        }
+    }
+    val clearProjectSelection: () -> Unit = {
+        if (onClearProjectIds != null) {
+            onClearProjectIds()
+        } else {
+            validProjectIds.forEach { id -> onToggleProjectId?.invoke(id) }
+            localProjectIdsCsv = ""
+        }
+    }
+
     val resetFilters = {
         haptics.select()
-        query = ""
-        statusFilterName = SearchStatusFilter.ALL.name
-        selectedPrioritiesCsv = ""
-        selectedProjectIdsCsv = ""
-        dueWindowName = SearchDueWindow.ALL.name
+        if (onClearAll != null) {
+            onClearAll()
+        } else {
+            localQuery = ""
+            localStatusName = SearchStatusFilter.ALL.name
+            localPrioritiesCsv = ""
+            localProjectIdsCsv = ""
+            localDueWindowName = SearchDueWindow.ALL.name
+        }
     }
 
     LazyVerticalGrid(
@@ -159,7 +212,10 @@ fun SearchScreen(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { if (it.length <= 100) query = it },
+                    onValueChange = { raw ->
+                        val sanitized = raw.replace("\n", "")
+                        if (sanitized.length <= 100) setQueryValue(sanitized)
+                    },
                     placeholder = { Text("Search tasks, notes, or projects...") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = null)
@@ -169,7 +225,7 @@ fun SearchScreen(
                             IconButton(
                                 onClick = {
                                     haptics.select()
-                                    query = ""
+                                    setQueryValue("")
                                 },
                                 modifier = Modifier.testTag("search_clear_query_button")
                             ) {
@@ -177,7 +233,9 @@ fun SearchScreen(
                             }
                         }
                     },
-                    singleLine = true,
+                    minLines = 1,
+                    maxLines = 2,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -244,7 +302,7 @@ fun SearchScreen(
                                     selected = statusFilter == st,
                                     onClick = {
                                         haptics.select()
-                                        statusFilterName = st.name
+                                        setStatusValue(st)
                                     },
                                     label = { Text(st.label, maxLines = 1) },
                                     modifier = Modifier
@@ -268,12 +326,7 @@ fun SearchScreen(
                                     selected = isSelected,
                                     onClick = {
                                         haptics.select()
-                                        val next = if (isSelected) {
-                                            selectedPriorities - pri.name
-                                        } else {
-                                            selectedPriorities + pri.name
-                                        }
-                                        selectedPrioritiesCsv = next.joinToString(",")
+                                        togglePriorityValue(pri.name)
                                     },
                                     label = {
                                         Icon(
@@ -301,7 +354,7 @@ fun SearchScreen(
                                     selected = dueWindow == win,
                                     onClick = {
                                         haptics.select()
-                                        dueWindowName = win.name
+                                        setDueWindowValue(win)
                                     },
                                     label = { Text(win.label, maxLines = 1) },
                                     modifier = Modifier.testTag("search_due_chip_${win.name.lowercase()}")
@@ -320,7 +373,7 @@ fun SearchScreen(
                                 selected = validProjectIds.isEmpty(),
                                 onClick = {
                                     haptics.select()
-                                    selectedProjectIdsCsv = ""
+                                    clearProjectSelection()
                                 },
                                 label = { Text("All", maxLines = 1) },
                                 modifier = Modifier.testTag("search_project_chip_all")
@@ -330,12 +383,7 @@ fun SearchScreen(
                                 selected = inboxSelected,
                                 onClick = {
                                     haptics.select()
-                                    val next = if (inboxSelected) {
-                                        validProjectIds - SharedRecurrenceEngine.INBOX_FILTER_KEY
-                                    } else {
-                                        validProjectIds + SharedRecurrenceEngine.INBOX_FILTER_KEY
-                                    }
-                                    selectedProjectIdsCsv = next.joinToString(",")
+                                    toggleProjectValue(SharedRecurrenceEngine.INBOX_FILTER_KEY)
                                 },
                                 leadingIcon = {
                                     Icon(
@@ -353,12 +401,7 @@ fun SearchScreen(
                                     selected = isSelected,
                                     onClick = {
                                         haptics.select()
-                                        val next = if (isSelected) {
-                                            validProjectIds - proj.id
-                                        } else {
-                                            validProjectIds + proj.id
-                                        }
-                                        selectedProjectIdsCsv = next.joinToString(",")
+                                        toggleProjectValue(proj.id)
                                     },
                                     leadingIcon = {
                                         Icon(
@@ -381,7 +424,6 @@ fun SearchScreen(
                     }
                 }
 
-                val clearFiltersAction = resetFilters
                 val hasFuzzy = results.any { it.matchKind == SharedTaskMatchKind.FUZZY }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -33,6 +33,7 @@ enum class WearCommandType {
     DELETE_PROJECT,
     CREATE_WORK_ITEM,
     UPDATE_WORK_ITEM,
+    SET_PROJECT_ARCHIVED,
     REQUEST_SYNC
 }
 
@@ -71,7 +72,8 @@ data class WearCommand(
     val pomodoroBreakCount: Long = 0L,
     val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
     val recurrenceDaysMask: Long = 0L,
-    val recurrenceIntervalDays: Long = 1L
+    val recurrenceIntervalDays: Long = 1L,
+    val archived: Boolean = false
 )
 
 object WearSyncCodec {
@@ -243,6 +245,7 @@ object WearSyncCodec {
             put("recurrenceType", cmd.recurrenceType)
             put("recurrenceDaysMask", cmd.recurrenceDaysMask)
             put("recurrenceIntervalDays", cmd.recurrenceIntervalDays)
+            put("archived", cmd.archived)
         }.toString()
     }
 
@@ -280,7 +283,8 @@ object WearSyncCodec {
                 pomodoroBreakCount = obj.optLong("pomodoroBreakCount", 0L),
                 recurrenceType = obj.optString("recurrenceType", SharedRecurrenceEngine.RECURRENCE_NONE),
                 recurrenceDaysMask = obj.optLong("recurrenceDaysMask", 0L),
-                recurrenceIntervalDays = obj.optLong("recurrenceIntervalDays", 1L)
+                recurrenceIntervalDays = obj.optLong("recurrenceIntervalDays", 1L),
+                archived = obj.optBoolean("archived", false)
             )
         } catch (_: Exception) {
             null

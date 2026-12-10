@@ -271,6 +271,7 @@ fun WatchWorkItemCard(
     project: SharedProject?,
     transformation: SurfaceTransformation,
     modifier: Modifier = Modifier,
+    readOnly: Boolean = false,
     onInspect: () -> Unit,
     onToggleFocus: () -> Unit
 ) {
@@ -354,7 +355,7 @@ fun WatchWorkItemCard(
                     }
                 }
 
-                if (!isDone) {
+                if (!isDone && !readOnly) {
                     IconButton(
                         onClick = onToggleFocus,
                         colors = IconButtonDefaults.filledIconButtonColors(

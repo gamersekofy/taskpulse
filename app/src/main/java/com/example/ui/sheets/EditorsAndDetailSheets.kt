@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -101,6 +102,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -266,10 +269,24 @@ fun ProjectEditorSheet(
 
             OutlinedTextField(
                 value = name,
-                onValueChange = { if (it.length <= 60) name = it },
+                onValueChange = { raw ->
+                    val sanitized = raw.replace("\n", "")
+                    if (sanitized.length <= 60) name = sanitized
+                },
                 label = { Text("Project name") },
                 placeholder = { Text("e.g. Mobile App Launch") },
-                singleLine = true,
+                supportingText = {
+                    Text(
+                        text = "${name.length} / 60",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("project_name_counter"),
+                        textAlign = TextAlign.End
+                    )
+                },
+                minLines = 1,
+                maxLines = 2,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -280,7 +297,15 @@ fun ProjectEditorSheet(
                 value = description,
                 onValueChange = { if (it.length <= 300) description = it },
                 label = { Text("Goal or notes (optional)") },
-                maxLines = 3,
+                supportingText = {
+                    Text(
+                        text = "${description.length} / 300",
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.End
+                    )
+                },
+                minLines = 2,
+                maxLines = 5,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -895,10 +920,24 @@ fun WorkItemEditorSheet(
 
             OutlinedTextField(
                 value = title,
-                onValueChange = { if (it.length <= 100) title = it },
+                onValueChange = { raw ->
+                    val sanitized = raw.replace("\n", "")
+                    if (sanitized.length <= 100) title = sanitized
+                },
                 label = { Text("What are you working on?") },
                 placeholder = { Text("e.g. Finalize sprint wireframes") },
-                singleLine = true,
+                supportingText = {
+                    Text(
+                        text = "${title.length} / 100",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("work_item_title_counter"),
+                        textAlign = TextAlign.End
+                    )
+                },
+                minLines = 1,
+                maxLines = 3,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -909,7 +948,15 @@ fun WorkItemEditorSheet(
                 value = notes,
                 onValueChange = { if (it.length <= 500) notes = it },
                 label = { Text("Notes or milestones (optional)") },
-                maxLines = 3,
+                supportingText = {
+                    Text(
+                        text = "${notes.length} / 500",
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.End
+                    )
+                },
+                minLines = 2,
+                maxLines = 5,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1789,7 +1836,8 @@ fun WorkItemDetailSheet(
     onReopen: () -> Unit,
     onUpdateProgress: (Long) -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    readOnly: Boolean = false
 ) {
     val haptics = rememberExpressiveHaptics()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1825,10 +1873,28 @@ fun WorkItemDetailSheet(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-            if (project != null) {
-                ProjectAccentBadge(project = project)
-            } else {
-                InboxAccentBadge()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (project != null) {
+                    ProjectAccentBadge(project = project)
+                } else {
+                    InboxAccentBadge()
+                }
+                if (readOnly) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Text(
+                            text = "Archived • Read-only",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
             Text(
@@ -1929,7 +1995,7 @@ fun WorkItemDetailSheet(
                 }
             }
 
-            if (!isDone) {
+            if (!isDone && !readOnly) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1956,11 +2022,25 @@ fun WorkItemDetailSheet(
                 }
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            if (readOnly) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "This work item belongs to an archived project and is read-only. Unarchive the project to edit or run Pomodoro sessions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 if (!isDone) {
                     val startInteraction = remember { MutableInteractionSource() }
                     Button(
@@ -2037,20 +2117,21 @@ fun WorkItemDetailSheet(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        haptics.reject()
-                        onDelete()
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Delete")
+                    OutlinedButton(
+                        onClick = {
+                            haptics.reject()
+                            onDelete()
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Delete, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Delete")
+                    }
                 }
             }
         }

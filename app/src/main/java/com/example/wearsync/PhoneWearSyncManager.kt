@@ -252,6 +252,11 @@ object PhoneWearSyncManager {
                     )
                 }
             }
+            WearCommandType.SET_PROJECT_ARCHIVED -> {
+                if (command.projectId.isNotBlank()) {
+                    repo.setProjectArchived(command.projectId, command.archived)
+                }
+            }
             WearCommandType.REQUEST_SYNC -> Unit
         }
 

@@ -68,6 +68,9 @@ import com.example.wear.ui.theme.rememberWatchHaptics
 @Composable
 fun WatchSearchPage(
     data: WatchDashboardData,
+    searchFilter: SharedTaskSearchFilter? = null,
+    onUpdateSearchFilter: ((SharedTaskSearchFilter) -> Unit)? = null,
+    onClearSearchFilters: (() -> Unit)? = null,
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit
 ) {
@@ -76,40 +79,78 @@ fun WatchSearchPage(
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
-    var query by rememberSaveable { mutableStateOf("") }
-    var statusFilterName by rememberSaveable { mutableStateOf(SearchStatusFilter.ALL.name) }
-    var selectedPriorities by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedProjectIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
-    var dueWindowName by rememberSaveable { mutableStateOf(SearchDueWindow.ALL.name) }
+    var localQuery by rememberSaveable { mutableStateOf("") }
+    var localStatusFilterName by rememberSaveable { mutableStateOf(SearchStatusFilter.ALL.name) }
+    var localPriorities by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var localProjectIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var localDueWindowName by rememberSaveable { mutableStateOf(SearchDueWindow.ALL.name) }
     var showFilters by remember { mutableStateOf(false) }
 
-    val statusFilter = SearchStatusFilter.entries.firstOrNull { it.name == statusFilterName }
-        ?: SearchStatusFilter.ALL
-    val dueWindow = SearchDueWindow.entries.firstOrNull { it.name == dueWindowName }
-        ?: SearchDueWindow.ALL
+    val activeFilterRaw = if (searchFilter != null && onUpdateSearchFilter != null) {
+        searchFilter
+    } else {
+        SharedTaskSearchFilter(
+            query = localQuery,
+            status = SearchStatusFilter.entries.firstOrNull { it.name == localStatusFilterName }
+                ?: SearchStatusFilter.ALL,
+            priorities = localPriorities,
+            projectIds = localProjectIds.toSet(),
+            dueWindow = SearchDueWindow.entries.firstOrNull { it.name == localDueWindowName }
+                ?: SearchDueWindow.ALL
+        )
+    }
 
-    val validProjectIds = remember(selectedProjectIds, data.projects) {
+    val query = activeFilterRaw.query
+    val statusFilter = activeFilterRaw.status
+    val selectedPriorities = activeFilterRaw.priorities
+    val dueWindow = activeFilterRaw.dueWindow
+
+    val validProjectIds = remember(activeFilterRaw.projectIds, data.projects) {
         val known = data.projects.mapTo(mutableSetOf()) { it.id }
-        selectedProjectIds.filterTo(linkedSetOf()) { id ->
+        activeFilterRaw.projectIds.filterTo(linkedSetOf()) { id ->
             id == SharedRecurrenceEngine.INBOX_FILTER_KEY || id in known
         }
     }
 
-    val effectiveFilter = remember(query, statusFilter, selectedPriorities, validProjectIds, dueWindow) {
-        SharedTaskSearchFilter(
-            query = query,
-            status = statusFilter,
-            priorities = selectedPriorities,
-            projectIds = validProjectIds,
-            dueWindow = dueWindow
-        )
+    val effectiveFilter = remember(activeFilterRaw, validProjectIds) {
+        activeFilterRaw.copy(projectIds = validProjectIds)
+    }
+
+    val updateFilter: ((SharedTaskSearchFilter) -> SharedTaskSearchFilter) -> Unit = { transform ->
+        val next = transform(effectiveFilter)
+        if (onUpdateSearchFilter != null) {
+            onUpdateSearchFilter(next)
+        } else {
+            localQuery = next.query
+            localStatusFilterName = next.status.name
+            localPriorities = next.priorities
+            localProjectIds = next.projectIds.toList()
+            localDueWindowName = next.dueWindow.name
+        }
+    }
+
+    val resetAllFilters: () -> Unit = {
+        if (onUpdateSearchFilter != null) {
+            if (onClearSearchFilters != null) {
+                onClearSearchFilters()
+                onUpdateSearchFilter(SharedTaskSearchFilter())
+            } else {
+                onUpdateSearchFilter(SharedTaskSearchFilter())
+            }
+        } else {
+            localQuery = ""
+            localStatusFilterName = SearchStatusFilter.ALL.name
+            localPriorities = emptySet()
+            localProjectIds = emptyList()
+            localDueWindowName = SearchDueWindow.ALL.name
+        }
     }
 
     val launchSearchInput = rememberWatchTextInputLauncher(
         promptLabel = "Search tasks",
         currentValue = query
     ) { spoken ->
-        query = spoken
+        updateFilter { it.copy(query = spoken) }
     }
 
     if (showFilters) {
@@ -119,23 +160,22 @@ fun WatchSearchPage(
             selectedProjectIds = effectiveFilter.projectIds,
             selectedDueWindow = dueWindow,
             onToggleProject = { projId ->
-                selectedProjectIds = if (projId == null) {
-                    emptyList()
-                } else {
-                    val current = validProjectIds.toMutableSet()
-                    if (projId in current) current.remove(projId) else current.add(projId)
-                    current.toList()
+                updateFilter { cur ->
+                    val nextProjects = if (projId == null) {
+                        emptySet()
+                    } else {
+                        val next = cur.projectIds.toMutableSet()
+                        if (projId in next) next.remove(projId) else next.add(projId)
+                        next
+                    }
+                    cur.copy(projectIds = nextProjects)
                 }
             },
             onSelectDueWindow = { window ->
-                dueWindowName = window.name
+                updateFilter { it.copy(dueWindow = window) }
             },
             onResetAll = {
-                query = ""
-                statusFilterName = SearchStatusFilter.ALL.name
-                selectedPriorities = emptySet()
-                selectedProjectIds = emptyList()
-                dueWindowName = SearchDueWindow.ALL.name
+                resetAllFilters()
                 showFilters = false
             },
             onDone = { showFilters = false }
@@ -222,7 +262,7 @@ fun WatchSearchPage(
                     FilledTonalButton(
                         onClick = {
                             haptics.select()
-                            query = ""
+                            updateFilter { it.copy(query = "") }
                         },
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
@@ -245,7 +285,7 @@ fun WatchSearchPage(
                         Button(
                             onClick = {
                                 haptics.select()
-                                statusFilterName = option.name
+                                updateFilter { it.copy(status = option) }
                             },
                             interactionSource = interaction,
                             colors = if (selected) {
@@ -281,10 +321,13 @@ fun WatchSearchPage(
                         Button(
                             onClick = {
                                 haptics.select()
-                                selectedPriorities = if (selected) {
-                                    selectedPriorities - p.name
-                                } else {
-                                    selectedPriorities + p.name
+                                updateFilter { cur ->
+                                    val next = if (p.name in cur.priorities) {
+                                        cur.priorities - p.name
+                                    } else {
+                                        cur.priorities + p.name
+                                    }
+                                    cur.copy(priorities = next)
                                 }
                             },
                             interactionSource = interaction,
@@ -348,11 +391,7 @@ fun WatchSearchPage(
                     Card(
                         onClick = {
                             haptics.select()
-                            query = ""
-                            statusFilterName = SearchStatusFilter.ALL.name
-                            selectedPriorities = emptySet()
-                            selectedProjectIds = emptyList()
-                            dueWindowName = SearchDueWindow.ALL.name
+                            resetAllFilters()
                         },
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

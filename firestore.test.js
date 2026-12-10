@@ -341,3 +341,91 @@ test("Supports Inbox work items (projectId == '') and recurring completion rollo
   );
 });
 
+test("Supports completion Undo (DONE -> PAUSED and recurring schedule rollback) and project archiving", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const projRef = aliceDb.collection("users").doc(ALICE_UID).collection("projects").doc("proj_undo");
+  const taskRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_undo");
+  const recRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_rec_undo");
+
+  await assertSucceeds(projRef.set(sampleProject()));
+  await assertSucceeds(taskRef.set(sampleWorkItem(ALICE_UID, "proj_undo")));
+  await assertSucceeds(
+    recRef.set({
+      ...sampleWorkItem(ALICE_UID, "proj_undo"),
+      recurrenceType: "INTERVAL_DAYS",
+      recurrenceIntervalDays: 2,
+    })
+  );
+
+  // Archive and unarchive project
+  await assertSucceeds(
+    projRef.update({
+      archived: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    projRef.update({
+      archived: false,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Complete a one-time task then Undo back to PAUSED with prior elapsedSeconds/phaseElapsedSeconds
+  await assertSucceeds(
+    taskRef.update({
+      status: "DONE",
+      progressPercent: 100,
+      elapsedSeconds: 900,
+      sessionStartedAtMillis: 0,
+      phaseElapsedSeconds: 0,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertSucceeds(
+    taskRef.update({
+      status: "PAUSED",
+      progressPercent: 30,
+      elapsedSeconds: 750,
+      sessionStartedAtMillis: 0,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 1,
+      phaseElapsedSeconds: 750,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Recurring completion rollover then Undo restoring previous scheduled dates & progress
+  const prevSched = Date.now() + 3600000;
+  const prevDeadline = Date.now() + 7200000;
+  await assertSucceeds(
+    recRef.update({
+      status: "TODO",
+      progressPercent: 0,
+      elapsedSeconds: 1200,
+      sessionStartedAtMillis: 0,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 1,
+      phaseElapsedSeconds: 0,
+      scheduledStartMillis: Date.now() + 172800000,
+      deadlineMillis: Date.now() + 259200000,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+  await assertSucceeds(
+    recRef.update({
+      status: "PAUSED",
+      progressPercent: 45,
+      elapsedSeconds: 600,
+      sessionStartedAtMillis: 0,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 1,
+      phaseElapsedSeconds: 600,
+      scheduledStartMillis: prevSched,
+      deadlineMillis: prevDeadline,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+

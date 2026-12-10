@@ -1318,7 +1318,7 @@ fun WatchProjectPickerSubScreen(
 }
 
 @Composable
-private fun WatchRecurrenceSubScreen(
+internal fun WatchRecurrenceSubScreen(
     initialType: String,
     initialDaysMask: Long,
     initialIntervalDays: Long,
@@ -1393,7 +1393,7 @@ private fun WatchRecurrenceSubScreen(
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier
                             .width(72.dp)
-                            .height(38.dp)
+                            .height(36.dp)
                             .testTag("watch_recurrence_confirm_button")
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1407,10 +1407,14 @@ private fun WatchRecurrenceSubScreen(
                 }
             }
 
-            item(key = "rec_row_1") {
+            item(key = "rec_mode_row") {
                 val isOneTime = draftType == SharedRecurrenceEngine.RECURRENCE_NONE
-                val isMon = draftType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS &&
-                    SharedRecurrenceEngine.isDaySelected(draftMask, 0)
+                val isInterval = draftType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                val intervalPillLabel = when {
+                    !isInterval -> "Every N days"
+                    draftInterval == 1L -> "Every 1 day"
+                    else -> "Every $draftInterval days"
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1426,14 +1430,14 @@ private fun WatchRecurrenceSubScreen(
                         colors = if (isOneTime) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier
-                            .weight(2.06f)
-                            .height(48.dp)
+                            .weight(1f)
+                            .height(46.dp)
                             .testTag("watch_recurrence_one_time")
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
                                 text = "One time",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -1441,25 +1445,69 @@ private fun WatchRecurrenceSubScreen(
                         }
                     }
 
-                    RecurrenceDayCircleButton(
-                        label = SharedRecurrenceEngine.dayLabelsShort[0],
-                        selected = isMon,
+                    Button(
+                        onClick = {
+                            haptics.select()
+                            if (isInterval) {
+                                showIntervalStepper = true
+                            } else {
+                                draftType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                                draftMask = 0L
+                            }
+                        },
+                        shape = CircleShape,
+                        colors = if (isInterval) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
-                            .testTag("watch_recurrence_day_0"),
-                        onClick = { toggleDay(0) }
+                            .height(46.dp)
+                            .testTag("watch_recurrence_interval_toggle")
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = intervalPillLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (draftType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS) {
+                item(key = "rec_interval_edit") {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            showIntervalStepper = true
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_recurrence_interval_edit"),
+                        icon = { Icon(WatchSyncAndEditorIcons.Repeat, contentDescription = null) },
+                        label = {
+                            Text(
+                                text = if (draftInterval == 1L) "Every 1 day (Daily)" else "Every $draftInterval days",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        secondaryLabel = { Text("Tap to change interval") }
                     )
                 }
             }
 
-            item(key = "rec_row_2") {
+            item(key = "rec_days_row_1") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    for (dayIdx in 1..3) {
+                    for (dayIdx in 0..3) {
                         val selected = draftType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS &&
                             SharedRecurrenceEngine.isDaySelected(draftMask, dayIdx)
                         RecurrenceDayCircleButton(
@@ -1467,7 +1515,7 @@ private fun WatchRecurrenceSubScreen(
                             selected = selected,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(42.dp)
                                 .testTag("watch_recurrence_day_$dayIdx"),
                             onClick = { toggleDay(dayIdx) }
                         )
@@ -1475,10 +1523,10 @@ private fun WatchRecurrenceSubScreen(
                 }
             }
 
-            item(key = "rec_row_3") {
+            item(key = "rec_days_row_2") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     for (dayIdx in 4..6) {
@@ -1489,46 +1537,11 @@ private fun WatchRecurrenceSubScreen(
                             selected = selected,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(42.dp)
                                 .testTag("watch_recurrence_day_$dayIdx"),
                             onClick = { toggleDay(dayIdx) }
                         )
                     }
-                }
-            }
-
-            item(key = "rec_interval") {
-                val isInterval = draftType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
-                val labelText = if (draftInterval == 1L) "Daily (Every 1 day)" else "Every $draftInterval days"
-                val transform = rememberSurfaceTransformation(transformationSpec)
-                val itemModifier = Modifier
-                    .transformedHeight(this, transformationSpec)
-                    .fillMaxWidth()
-                    .testTag("watch_recurrence_interval_toggle")
-                if (isInterval) {
-                    Button(
-                        onClick = {
-                            haptics.select()
-                            showIntervalStepper = true
-                        },
-                        transformation = transform,
-                        modifier = itemModifier,
-                        icon = { Icon(WatchSyncAndEditorIcons.Repeat, contentDescription = null) },
-                        label = { Text(labelText, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        secondaryLabel = { Text("Tap to change days") }
-                    )
-                } else {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.select()
-                            draftType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
-                            draftMask = 0L
-                        },
-                        transformation = transform,
-                        modifier = itemModifier,
-                        icon = { Icon(WatchSyncAndEditorIcons.Repeat, contentDescription = null) },
-                        label = { Text(labelText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
                 }
             }
         }

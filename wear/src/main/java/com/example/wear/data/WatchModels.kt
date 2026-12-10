@@ -196,6 +196,9 @@ data class WatchDashboardData(
     val projects: List<SharedProject> = emptyList(),
     val workItems: List<SharedWorkItem> = emptyList(),
     val projectsWithStats: List<WatchProjectStats> = emptyList(),
+    val archivedProjects: List<SharedProject> = emptyList(),
+    val archivedWorkItems: List<SharedWorkItem> = emptyList(),
+    val archivedProjectsWithStats: List<WatchProjectStats> = emptyList(),
     val activeRunningItem: SharedWorkItem? = null,
     val pausedItem: SharedWorkItem? = null,
     val syncMode: SyncConnectionMode = SyncConnectionMode.NEEDS_SETUP,
@@ -205,13 +208,22 @@ data class WatchDashboardData(
     val isSyncing: Boolean = false
 ) {
     val isReady: Boolean
-        get() = isDirectCloudSignedIn || userId.isNotBlank() || projects.isNotEmpty() || workItems.isNotEmpty()
+        get() = isDirectCloudSignedIn ||
+            userId.isNotBlank() ||
+            projects.isNotEmpty() ||
+            archivedProjects.isNotEmpty() ||
+            workItems.isNotEmpty()
 
     val inboxItems: List<SharedWorkItem>
         get() = workItems.filter { it.projectId.isBlank() }
 
     fun projectFor(projectId: String): SharedProject? =
-        if (projectId.isBlank()) null else projects.firstOrNull { it.id == projectId }
+        if (projectId.isBlank()) {
+            null
+        } else {
+            projects.firstOrNull { it.id == projectId }
+                ?: archivedProjects.firstOrNull { it.id == projectId }
+        }
 
     fun projectNameFor(projectId: String): String =
         if (projectId.isBlank()) {

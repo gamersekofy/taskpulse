@@ -34,9 +34,9 @@ class TodayAgendaTileService : Material3TileService() {
             pendingIntent = WatchSurfaceUpdater.launchAppPendingIntent(
                 context = applicationContext,
                 requestCode = 7200,
-                openTab = 2
+                openTab = 1
             ),
-            id = "open_schedule"
+            id = "open_today"
         )
 
         val layout = primaryLayout(
@@ -126,7 +126,7 @@ class TodayAgendaTileService : Material3TileService() {
                     colors = with(ButtonDefaults) { filledTonalButtonColors() },
                     labelContent = {
                         text(
-                            text = LayoutString("Open Schedule"),
+                            text = LayoutString("Open Today"),
                             typography = Typography.LABEL_MEDIUM,
                             maxLines = 1
                         )

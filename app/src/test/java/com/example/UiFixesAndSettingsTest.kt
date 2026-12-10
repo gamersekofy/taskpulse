@@ -19,6 +19,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.example.data.PomodoroSlot
 import com.example.data.PomodoroSlotState
 import com.example.data.Project
@@ -26,6 +29,7 @@ import com.example.data.ProjectColor
 import com.example.data.ProjectIcon
 import com.example.data.ProjectWithStats
 import com.example.data.WorkItem
+import com.example.data.WorkStatus
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.nlp.AiCoreDiagnosticInfo
 import com.example.nlp.AiCoreSupportStatus
@@ -35,6 +39,7 @@ import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.QuickCaptureCard
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TodayScreen
 import com.example.ui.sheets.ProjectEditorSheet
 import com.example.ui.theme.ExpressiveDarkColorScheme
 import com.example.ui.theme.TaskPulseTheme
@@ -352,5 +357,172 @@ class UiFixesAndSettingsTest {
         composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("sign_out_button"))
         composeRule.onNodeWithTag("sign_out_button").performClick()
         assertTrue(signedOut)
+    }
+
+    @Test
+    fun todayScreen_togglesOverdueVisibilityAndExcludesArchivedItems() {
+        val now = 1_796_000_000_000L
+        val activeProj = Project(id = "p_act", name = "Active")
+        val archivedProj = Project(id = "p_arch", name = "Old Archive", archived = true)
+        val overdueTask = WorkItem(
+            id = "w_over",
+            projectId = "p_act",
+            title = "Overdue Writeup",
+            scheduledStartMillis = now - 2L * 86_400_000L,
+            status = WorkStatus.TODO.name
+        )
+        val todayTask = WorkItem(
+            id = "w_today",
+            projectId = "p_act",
+            title = "Today Review",
+            scheduledStartMillis = now,
+            status = WorkStatus.TODO.name
+        )
+        val archivedTask = WorkItem(
+            id = "w_arch",
+            projectId = "p_arch",
+            title = "Secret Archived Task",
+            scheduledStartMillis = now,
+            status = WorkStatus.TODO.name
+        )
+        val data = DashboardData(
+            projects = listOf(activeProj),
+            workItems = listOf(overdueTask, todayTask),
+            projectsWithStats = listOf(ProjectWithStats(activeProj, listOf(overdueTask, todayTask), 2, 0, 0L, 0L, 0f)),
+            activeRunningItem = null,
+            pausedItem = null,
+            archivedProjects = listOf(archivedProj),
+            archivedWorkItems = listOf(archivedTask),
+            archivedProjectsWithStats = listOf(ProjectWithStats(archivedProj, listOf(archivedTask), 1, 0, 0L, 0L, 0f))
+        )
+
+        var hideOverdue by mutableStateOf(false)
+        composeRule.setContent {
+            TaskPulseTheme {
+                TodayScreen(
+                    data = data,
+                    nowMillis = now,
+                    hideOverdue = hideOverdue,
+                    onSetHideOverdue = { hideOverdue = it },
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onCreateWorkItem = {},
+                    onQuickCreateParsed = {},
+                    onRefineParsedDraft = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Secret Archived Task").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Overdue Writeup"))
+        composeRule.onNodeWithText("Overdue Writeup").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Today Review"))
+        composeRule.onNodeWithText("Today Review").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("today_list").performScrollToNode(hasTestTag("today_toggle_overdue_button"))
+        composeRule.onNodeWithTag("today_toggle_overdue_button").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(hideOverdue)
+        composeRule.onNodeWithText("Overdue Writeup").assertDoesNotExist()
+        composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Today Review"))
+        composeRule.onNodeWithText("Today Review").assertIsDisplayed()
+    }
+
+    @Test
+    fun projectsScreen_showsArchivedEntryCompletedArchiveCtaAndReadOnlyArchiveList() {
+        val now = 1_796_000_000_000L
+        val completedProj = Project(id = "p_done", name = "Sprint One")
+        val doneItem = WorkItem(
+            id = "w_done",
+            projectId = "p_done",
+            title = "Ship Release",
+            status = WorkStatus.DONE.name
+        )
+        val archivedProj = Project(id = "p_arch", name = "Past Launch", archived = true)
+        val archivedItem = WorkItem(
+            id = "w_arch",
+            projectId = "p_arch",
+            title = "Archived Note",
+            status = WorkStatus.DONE.name
+        )
+        val data = DashboardData(
+            projects = listOf(completedProj),
+            workItems = listOf(doneItem),
+            projectsWithStats = listOf(ProjectWithStats(completedProj, listOf(doneItem), 1, 1, 0L, 0L, 1f)),
+            activeRunningItem = null,
+            pausedItem = null,
+            archivedProjects = listOf(archivedProj),
+            archivedWorkItems = listOf(archivedItem),
+            archivedProjectsWithStats = listOf(ProjectWithStats(archivedProj, listOf(archivedItem), 1, 1, 0L, 0L, 1f))
+        )
+
+        var archivedClicked: Project? = null
+        var unarchivedClicked: Project? = null
+        composeRule.setContent {
+            TaskPulseTheme {
+                ProjectsScreen(
+                    data = data,
+                    nowMillis = now,
+                    onCreateProject = {},
+                    onEditProject = {},
+                    onDeleteProject = { _, _ -> },
+                    onAddWorkItemForProject = {},
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onArchiveProject = { archivedClicked = it },
+                    onUnarchiveProject = { unarchivedClicked = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("archived_projects_entry").assertIsDisplayed()
+        composeRule.onNodeWithTag("projects_list").performScrollToNode(hasTestTag("archive_project_button_p_done"))
+        composeRule.onNodeWithTag("archive_project_button_p_done").assertIsDisplayed().performClick()
+        assertEquals("p_done", archivedClicked?.id)
+
+        composeRule.onNodeWithTag("projects_list").performScrollToNode(hasTestTag("archived_projects_entry"))
+        composeRule.onNodeWithTag("archived_projects_entry").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Past Launch").assertIsDisplayed()
+        composeRule.onNodeWithTag("unarchive_project_button_p_arch").performClick()
+        assertEquals("p_arch", unarchivedClicked?.id)
+    }
+
+    @Test
+    fun projectEditorSheet_displaysLiveCharacterCounter() {
+        composeRule.setContent {
+            TaskPulseTheme {
+                ProjectEditorSheet(
+                    existingProject = null,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("project_name_counter", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("0 / 60", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("project_name_input").performTextInput("Thesis")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("6 / 60", useUnmergedTree = true).assertIsDisplayed()
     }
 }

@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">TaskPulse</string>
     <string name="nav_focus">Focus</string>
+    <string name="nav_today">Today</string>
     <string name="nav_projects">Projects</string>
     <string name="nav_schedule">Schedule</string>
     <string name="nav_search">Search</string>

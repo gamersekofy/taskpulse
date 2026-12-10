@@ -7,6 +7,7 @@ import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
+import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.applySessionUpdate
 import com.example.shared.WearCommand
 import com.example.shared.WearCommandType
@@ -341,22 +342,31 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     private fun buildDashboardFromSnapshot(snap: WearSyncSnapshot): WatchDashboardData {
-        val projects = snap.projects.filter { !it.archived }
-        val items = snap.workItems
-        // Stat rollups come from :shared so the phone and watch dashboards agree.
-        val sharedStats = ProjectStatsCalculator.compute(projects = projects, workItems = items)
-        val stats = sharedStats.map { shared ->
-            WatchProjectStats(
-                project = shared.project,
-                items = shared.items,
-                doneCount = shared.doneCount,
-                totalCount = shared.totalCount,
-                totalProjectedMinutes = shared.totalProjectedMinutes,
-                completionFraction = shared.completionFraction
-            )
-        }
+        val partition = SharedWorkspaceFilter.partition(
+            projects = snap.projects,
+            workItems = snap.workItems
+        )
+        val activeProjects = partition.activeProjects
+        val archivedProjects = partition.archivedProjects
+        val activeItems = partition.activeWorkItems
+        val archivedItems = partition.archivedWorkItems
 
-        val focus = ProjectStatsCalculator.selectFocus(items)
+        fun computeWatchStats(projs: List<SharedProject>, itemsList: List<SharedWorkItem>): List<WatchProjectStats> =
+            ProjectStatsCalculator.compute(projects = projs, workItems = itemsList).map { shared ->
+                WatchProjectStats(
+                    project = shared.project,
+                    items = shared.items,
+                    doneCount = shared.doneCount,
+                    totalCount = shared.totalCount,
+                    totalProjectedMinutes = shared.totalProjectedMinutes,
+                    completionFraction = shared.completionFraction
+                )
+            }
+
+        val stats = computeWatchStats(activeProjects, activeItems)
+        val archivedStats = computeWatchStats(archivedProjects, archivedItems)
+
+        val focus = ProjectStatsCalculator.selectFocus(activeItems)
         val running = focus.activeRunningItem
         val paused = focus.pausedItem
         val queueCount = pendingQueueCount()
@@ -376,9 +386,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             userId = currentUser?.uid ?: snap.userId,
             userName = currentUser?.displayName ?: snap.userName,
             userEmail = currentUser?.email ?: snap.userEmail,
-            projects = projects,
-            workItems = items,
+            projects = activeProjects,
+            workItems = activeItems,
             projectsWithStats = stats,
+            archivedProjects = archivedProjects,
+            archivedWorkItems = archivedItems,
+            archivedProjectsWithStats = archivedStats,
             activeRunningItem = running,
             pausedItem = paused,
             syncMode = mode,
@@ -656,6 +669,34 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                 }
                 sendOrQueueCommand(cmd)
                 _events.tryEmit(if (existingProjectId.isNullOrBlank()) "Project created" else "Project updated")
+            }
+        }
+    }
+
+    fun setProjectArchived(project: SharedProject, archived: Boolean) {
+        val cmd = WearCommand(
+            commandId = UUID.randomUUID().toString(),
+            type = WearCommandType.SET_PROJECT_ARCHIVED,
+            projectId = project.id,
+            archived = archived
+        )
+        scope.launch {
+            if (getOrInitAuth().currentUser != null) {
+                firestoreRepo.setProjectArchived(project.id, archived)
+                    .onSuccess {
+                        _events.tryEmit(if (archived) "Archived \"${project.name}\"" else "Unarchived \"${project.name}\"")
+                    }
+                    .onFailure { enqueueOrWarn(cmd, it.message) }
+            } else {
+                updateLocalSnapshot { snap ->
+                    snap.copy(
+                        projects = snap.projects.map {
+                            if (it.id == project.id) it.copy(archived = archived) else it
+                        }
+                    )
+                }
+                sendOrQueueCommand(cmd)
+                _events.tryEmit(if (archived) "Archived \"${project.name}\"" else "Unarchived \"${project.name}\"")
             }
         }
     }
