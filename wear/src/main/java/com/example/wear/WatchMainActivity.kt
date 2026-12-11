@@ -69,9 +69,13 @@ import com.example.wear.ui.LazyPagerPage
 import com.example.wear.ui.LocalComposeClock
 import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchViewModel
+import com.example.wear.ui.components.WatchDateTimePicker
+import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.screens.WatchAccountSyncScreen
+import com.example.wear.ui.screens.WatchAppearanceScreen
 import com.example.wear.ui.screens.WatchArchivedProjectsScreen
 import com.example.wear.ui.screens.WatchFocusPage
+import com.example.wear.ui.screens.WatchFocusSwitcherScreen
 import com.example.wear.ui.screens.WatchItemProgressStepperScreen
 import com.example.wear.ui.screens.WatchProjectDetailScreen
 import com.example.wear.ui.screens.WatchProjectEditorScreen
@@ -87,6 +91,9 @@ import com.example.wear.ui.theme.TaskPulseWearTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
+private const val SCHEDULE_PICKED_DATE_KEY = "schedule_picked_date_millis"
 
 private object WatchRoutes {
     const val HOME = "home"
@@ -98,6 +105,9 @@ private object WatchRoutes {
     const val EDIT_ITEM = "edit_item?itemId={itemId}&projectId={projectId}"
     const val QUICK_ADD = "quick_add"
     const val ACCOUNT = "account"
+    const val APPEARANCE = "appearance"
+    const val FOCUS_SWITCHER = "focus_switcher"
+    const val SCHEDULE_DATE_PICKER = "schedule_date_picker?initialMillis={initialMillis}"
 
     fun projectDetail(projectId: String) = "project/$projectId"
     fun itemDetail(itemId: String) = "item/$itemId"
@@ -111,6 +121,7 @@ private object WatchRoutes {
         }
         return if (params.isEmpty()) "edit_item" else "edit_item?${params.joinToString("&")}"
     }
+    fun scheduleDatePicker(initialMillis: Long) = "schedule_date_picker?initialMillis=$initialMillis"
 }
 
 private data class WatchBannerState(
@@ -234,6 +245,7 @@ private fun WatchAppRoot(
     val hideOverdueInToday by watchViewModel.hideOverdueInToday.collectAsStateWithLifecycle()
     val searchFilter by watchViewModel.searchFilter.collectAsStateWithLifecycle()
     val pendingQuickAddDraft by watchViewModel.pendingQuickAddDraft.collectAsStateWithLifecycle()
+    val selectedFocusCandidateId by watchViewModel.selectedFocusCandidateId.collectAsStateWithLifecycle()
     var activeStepperCount by remember { mutableIntStateOf(0) }
 
     // Keep a single stable MutableState for ambient clock so leaf readers recompose without
@@ -360,7 +372,10 @@ private fun WatchAppRoot(
         onConsumeLaunchTarget(target.requestId)
     }
 
-    TaskPulseWearTheme(fontSizePreset = userPreferences.fontSizePreset) {
+    TaskPulseWearTheme(
+        fontSizePreset = userPreferences.fontSizePreset,
+        colorPreset = userPreferences.themeColorPreset
+    ) {
         CompositionLocalProvider(
             LocalComposeClock provides if (isAmbient) ambientClockState else null,
             LocalIs24HourFormat provides is24HourFormat,
@@ -380,7 +395,10 @@ private fun WatchAppRoot(
                     navController = navController,
                     startDestination = WatchRoutes.HOME
                 ) {
-                    composable(WatchRoutes.HOME) {
+                    composable(WatchRoutes.HOME) { homeEntry ->
+                        val pickedScheduleDateMillis by homeEntry.savedStateHandle
+                            .getStateFlow<Long?>(SCHEDULE_PICKED_DATE_KEY, null)
+                            .collectAsStateWithLifecycle()
                         HorizontalPagerScaffold(pagerState = pagerState) {
                             HorizontalPager(
                                 state = pagerState,
@@ -398,13 +416,15 @@ private fun WatchAppRoot(
                                                 data = dashboardData,
                                                 isAmbient = isAmbient,
                                                 hasNotificationPermission = hasNotificationPermission,
+                                                selectedFocusCandidateId = selectedFocusCandidateId,
                                                 onRequestNotificationPermission = requestNotificationPermission,
                                                 onStartSession = startFocusWithPermission,
                                                 onPauseSession = { watchViewModel.pauseSession(it) },
                                                 onAdvancePhase = { watchViewModel.advancePhase(it) },
                                                 onCompleteSession = { watchViewModel.completeSession(it) },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                                onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) }
+                                                onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) },
+                                                onOpenFocusSwitcher = { navController.navigate(WatchRoutes.FOCUS_SWITCHER) }
                                             )
 
                                             1 -> WatchTodayPage(
@@ -421,6 +441,13 @@ private fun WatchAppRoot(
 
                                             2 -> WatchSchedulePage(
                                                 data = dashboardData,
+                                                pickedDateMillis = pickedScheduleDateMillis,
+                                                onConsumePickedDate = {
+                                                    homeEntry.savedStateHandle.remove<Long>(SCHEDULE_PICKED_DATE_KEY)
+                                                },
+                                                onPickDateRequested = { seedMillis ->
+                                                    navController.navigate(WatchRoutes.scheduleDatePicker(seedMillis))
+                                                },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onToggleFocus = toggleFocusWithPermission
                                             )
@@ -527,6 +554,9 @@ private fun WatchAppRoot(
                             onDeleteItem = { item ->
                                 watchViewModel.deleteWorkItem(item)
                                 navController.popBackStack()
+                            },
+                            onOpenProject = { projId ->
+                                navController.navigate(WatchRoutes.projectDetail(projId))
                             }
                         )
                     }
@@ -659,7 +689,9 @@ private fun WatchAppRoot(
                         WatchAccountSyncScreen(
                             data = dashboardData,
                             hasNotificationPermission = hasNotificationPermission,
+                            themeColorPreset = userPreferences.themeColorPreset,
                             fontSizePreset = userPreferences.fontSizePreset,
+                            onOpenAppearance = { navController.navigate(WatchRoutes.APPEARANCE) },
                             onSelectFontSizePreset = { preset ->
                                 watchViewModel.setFontSizePreset(preset)
                             },
@@ -690,6 +722,53 @@ private fun WatchAppRoot(
                                 WatchAuthHelper.openOnPairedPhone(context)
                             },
                             onRequestNotificationPermission = requestNotificationPermission
+                        )
+                    }
+
+                    composable(WatchRoutes.APPEARANCE) {
+                        WatchAppearanceScreen(
+                            themeColorPreset = userPreferences.themeColorPreset,
+                            fontSizePreset = userPreferences.fontSizePreset,
+                            onSelectThemeColorPreset = { watchViewModel.setThemeColorPreset(it) },
+                            onSelectFontSizePreset = { watchViewModel.setFontSizePreset(it) }
+                        )
+                    }
+
+                    composable(WatchRoutes.FOCUS_SWITCHER) {
+                        WatchFocusSwitcherScreen(
+                            data = dashboardData,
+                            selectedCandidateId = selectedFocusCandidateId ?: dashboardData.pausedItem?.id,
+                            onSelectCandidate = { item ->
+                                watchViewModel.selectFocusCandidate(item.id)
+                                navController.popBackStack()
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = WatchRoutes.SCHEDULE_DATE_PICKER,
+                        arguments = listOf(
+                            navArgument("initialMillis") {
+                                type = NavType.LongType
+                                defaultValue = 0L
+                            }
+                        )
+                    ) { entry ->
+                        val initialMillis = entry.arguments?.getLong("initialMillis") ?: 0L
+                        val pickerState = rememberWatchDateTimePickerState(
+                            initialMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+                        )
+                        val maxDate = remember { LocalDate.now().plusDays(59) }
+                        WatchDateTimePicker(
+                            state = pickerState,
+                            dateOnly = true,
+                            maxValidDate = maxDate,
+                            onPicked = { pickedMillis, _ ->
+                                navController.previousBackStackEntry
+                                    ?.savedStateHandle
+                                    ?.set(SCHEDULE_PICKED_DATE_KEY, pickedMillis)
+                                navController.popBackStack()
+                            }
                         )
                     }
                 }

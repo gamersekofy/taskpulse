@@ -158,4 +158,43 @@ class ProjectStatsCalculatorTest {
         val focus = ProjectStatsCalculator.selectFocus(items)
         assertEquals("first", focus.activeRunningItem?.id)
     }
+
+    @Test
+    fun selectFocusPicksMostRecentlyUpdatedPausedItem() {
+        val olderOverduePaused = item("aoc2", "p1", status = "PAUSED").copy(updatedAtMillis = 1_000L)
+        val newlyPausedToday = item("finals", "p1", status = "PAUSED").copy(updatedAtMillis = 9_000L)
+        val focus = ProjectStatsCalculator.selectFocus(listOf(olderOverduePaused, newlyPausedToday))
+        assertNull(focus.activeRunningItem)
+        assertEquals("finals", focus.pausedItem?.id)
+    }
+
+    @Test
+    fun selectFocusCandidatesOrdersTodayFirstUpcomingMiddleOverdueLastAndCapsAtSix() {
+        val dayMs = 86_400_000L
+        val now = 1_796_000_000_000L
+        val items = listOf(
+            item("done_today", "p1", status = "DONE").copy(deadlineMillis = now + 3_600_000L),
+            item("overdue_high", "p1", status = "TODO").copy(priority = "HIGH", deadlineMillis = now - dayMs),
+            item("overdue_paused", "p1", status = "PAUSED").copy(priority = "HIGH", deadlineMillis = now - 2 * dayMs),
+            item("upcoming_low", "p1", status = "TODO").copy(priority = "LOW", scheduledStartMillis = now + 3 * dayMs),
+            item("today_low", "p1", status = "TODO").copy(priority = "LOW", scheduledStartMillis = now + 1_800_000L),
+            item("today_high", "p1", status = "TODO").copy(priority = "HIGH", deadlineMillis = now + 3_600_000L),
+            item("today_med", "p1", status = "TODO").copy(priority = "MEDIUM", scheduledStartMillis = now + 2_400_000L),
+            item("upcoming_med", "p1", status = "TODO").copy(priority = "MEDIUM", deadlineMillis = now + 4 * dayMs)
+        )
+
+        val candidates = ProjectStatsCalculator.selectFocusCandidates(
+            workItems = items,
+            nowMillis = now,
+            maxCount = 6
+        )
+
+        assertEquals(6, candidates.size)
+        assertTrue(candidates.none { it.id == "done_today" })
+        // First 3 must be the Due/Scheduled Today items (HIGH -> MEDIUM -> LOW)
+        assertEquals(listOf("today_high", "today_med", "today_low"), candidates.take(3).map { it.id })
+        // Next must be non-overdue upcoming items, and overdue paused/open item sits last
+        assertTrue(candidates[3].id in setOf("upcoming_med", "upcoming_low"))
+        assertTrue(candidates.last().id.startsWith("overdue_"))
+    }
 }

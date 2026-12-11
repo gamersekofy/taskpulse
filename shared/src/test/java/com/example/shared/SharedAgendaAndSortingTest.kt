@@ -1,6 +1,7 @@
 package com.example.shared
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -145,5 +146,54 @@ class SharedAgendaAndSortingTest {
         assertEquals(listOf("beyond"), timeline.beyondHorizonItems.map { it.id })
         assertEquals(listOf("backlog"), timeline.unscheduledBacklog.map { it.id })
         assertEquals(4, timeline.totalPlannedItems)
+    }
+
+    @Test
+    fun isWorkItemOverdue_flagsMissedDeadlinesAndPastSchedulesOnlyWhileOpen() {
+        val now = calAt(2026, Calendar.DECEMBER, 10, 14, 0)
+        val yesterday = calAt(2026, Calendar.DECEMBER, 9, 12, 0)
+        val todayEarlier = calAt(2026, Calendar.DECEMBER, 10, 9, 0)
+        val tomorrow = calAt(2026, Calendar.DECEMBER, 11, 18, 0)
+
+        assertTrue(
+            SharedWorkspaceFilter.isWorkItemOverdue(
+                status = "TODO",
+                scheduledStartMillis = yesterday,
+                deadlineMillis = 0L,
+                nowMillis = now
+            )
+        )
+        assertTrue(
+            SharedWorkspaceFilter.isWorkItemOverdue(
+                status = "TODO",
+                scheduledStartMillis = 0L,
+                deadlineMillis = todayEarlier,
+                nowMillis = now
+            )
+        )
+        assertFalse(
+            SharedWorkspaceFilter.isWorkItemOverdue(
+                status = "DONE",
+                scheduledStartMillis = yesterday,
+                deadlineMillis = todayEarlier,
+                nowMillis = now
+            )
+        )
+        assertFalse(
+            SharedWorkspaceFilter.isWorkItemOverdue(
+                status = "TODO",
+                scheduledStartMillis = yesterday,
+                deadlineMillis = tomorrow,
+                nowMillis = now
+            )
+        )
+        assertFalse(
+            SharedWorkspaceFilter.isWorkItemOverdue(
+                status = "TODO",
+                scheduledStartMillis = todayEarlier,
+                deadlineMillis = 0L,
+                nowMillis = now
+            )
+        )
     }
 }

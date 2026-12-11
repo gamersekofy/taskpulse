@@ -1,8 +1,16 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,14 +21,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -29,20 +43,31 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.data.toShared
+import com.example.shared.ProjectStatsCalculator
+import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTimeFormatting
+import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LiveSessionHeroCard
@@ -54,6 +79,7 @@ import com.example.ui.isFocusHeightMediumOrLarger
 import com.example.ui.isFocusWidthExpandedOrLarger
 import com.example.ui.theme.CardGroupPosition
 import com.example.ui.theme.LocalConnectedListCards
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalPulseDensity
 
 @Composable
@@ -63,6 +89,8 @@ fun FocusScreen(
     hasNotificationPermission: Boolean,
     canPostPromotedLiveUpdates: Boolean,
     isAndroid16OrAbove: Boolean,
+    selectedFocusItemId: String? = null,
+    onSelectFocusItem: (String?) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onStartOrPauseItem: (WorkItem) -> Unit,
@@ -76,19 +104,36 @@ fun FocusScreen(
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val activeOrPaused = data.activeRunningItem ?: data.pausedItem
-
-    val nextQueueItem = remember(data.workItems, activeOrPaused?.id) {
-        data.workItems
-            .filter { it.id != activeOrPaused?.id && it.statusEnum != WorkStatus.DONE }
-            .sortedWith(
-                compareBy<WorkItem>(
-                    { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else Long.MAX_VALUE },
-                    { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
-                )
-            )
-            .firstOrNull()
+    val focusCandidates = remember(data.workItems, nowMillis) {
+        val itemsById = data.workItems.associateBy { it.id }
+        ProjectStatsCalculator.selectFocusCandidates(
+            workItems = data.workItems.map { it.toShared() },
+            nowMillis = nowMillis,
+            maxCount = 6
+        ).mapNotNull { itemsById[it.id] }
     }
+
+    val selectedOpenItem = remember(selectedFocusItemId, data.workItems) {
+        selectedFocusItemId?.let { id ->
+            data.workItems.firstOrNull { it.id == id && it.statusEnum != WorkStatus.DONE }
+        }
+    }
+
+    val activeOrPaused: WorkItem? = when {
+        data.activeRunningItem != null -> data.activeRunningItem
+        selectedOpenItem != null -> selectedOpenItem.takeIf { it.statusEnum == WorkStatus.PAUSED }
+        else -> data.pausedItem
+    }
+
+    val topQueueItem: WorkItem? = when {
+        data.activeRunningItem != null -> null
+        selectedOpenItem != null -> selectedOpenItem.takeIf { it.statusEnum == WorkStatus.TODO }
+        activeOrPaused == null -> focusCandidates.firstOrNull { it.statusEnum == WorkStatus.TODO }
+            ?: focusCandidates.firstOrNull()
+        else -> null
+    }
+
+    val currentHeroId = activeOrPaused?.id ?: topQueueItem?.id
 
     val recentlyCompleted = remember(data.workItems) {
         data.workItems
@@ -152,13 +197,17 @@ fun FocusScreen(
                     item {
                         FocusHeroSection(
                             activeOrPaused = activeOrPaused,
-                            topQueueItem = nextQueueItem,
+                            topQueueItem = topQueueItem,
+                            currentHeroId = currentHeroId,
+                            focusCandidates = focusCandidates,
+                            isRunning = data.activeRunningItem != null,
                             data = data,
                             nowMillis = nowMillis,
                             hasNotificationPermission = hasNotificationPermission,
                             canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
                             isAndroid16OrAbove = isAndroid16OrAbove,
                             compactMode = false,
+                            onSelectFocusItem = onSelectFocusItem,
                             onRequestNotificationPermission = onRequestNotificationPermission,
                             onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                             onStartOrPauseItem = onStartOrPauseItem,
@@ -226,13 +275,17 @@ fun FocusScreen(
                 item {
                     FocusHeroSection(
                         activeOrPaused = activeOrPaused,
-                        topQueueItem = nextQueueItem,
+                        topQueueItem = topQueueItem,
+                        currentHeroId = currentHeroId,
+                        focusCandidates = focusCandidates,
+                        isRunning = data.activeRunningItem != null,
                         data = data,
                         nowMillis = nowMillis,
                         hasNotificationPermission = hasNotificationPermission,
                         canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
                         isAndroid16OrAbove = isAndroid16OrAbove,
                         compactMode = isPhoneLandscape,
+                        onSelectFocusItem = onSelectFocusItem,
                         onRequestNotificationPermission = onRequestNotificationPermission,
                         onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                         onStartOrPauseItem = onStartOrPauseItem,
@@ -278,12 +331,16 @@ fun FocusScreen(
 private fun FocusHeroSection(
     activeOrPaused: WorkItem?,
     topQueueItem: WorkItem?,
+    currentHeroId: String?,
+    focusCandidates: List<WorkItem>,
+    isRunning: Boolean,
     data: DashboardData,
     nowMillis: Long,
     hasNotificationPermission: Boolean,
     canPostPromotedLiveUpdates: Boolean,
     isAndroid16OrAbove: Boolean,
     compactMode: Boolean,
+    onSelectFocusItem: (String?) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onStartOrPauseItem: (WorkItem) -> Unit,
@@ -293,103 +350,301 @@ private fun FocusHeroSection(
     onCreateWorkItem: () -> Unit
 ) {
     val haptics = rememberExpressiveHaptics()
+    var switchExpanded by remember { mutableStateOf(false) }
 
-    if (activeOrPaused != null) {
-        LiveSessionHeroCard(
-            item = activeOrPaused,
-            project = data.projectFor(activeOrPaused.projectId),
-            nowMillis = nowMillis,
-            hasNotificationPermission = hasNotificationPermission,
-            canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
-            isAndroid16OrAbove = isAndroid16OrAbove,
-            onTogglePauseResume = { onStartOrPauseItem(activeOrPaused) },
-            onAdvancePhase = { onAdvancePhase(activeOrPaused) },
-            onComplete = { onCompleteItem(activeOrPaused) },
-            onRequestNotificationPermission = onRequestNotificationPermission,
-            onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
-            onInspectItem = { onInspectItem(activeOrPaused) },
-            compactMode = compactMode
-        )
-    } else {
-        Card(
-            shape = RoundedCornerShape(30.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (activeOrPaused != null) {
+            LiveSessionHeroCard(
+                item = activeOrPaused,
+                project = data.projectFor(activeOrPaused.projectId),
+                nowMillis = nowMillis,
+                hasNotificationPermission = hasNotificationPermission,
+                canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+                isAndroid16OrAbove = isAndroid16OrAbove,
+                onTogglePauseResume = { onStartOrPauseItem(activeOrPaused) },
+                onAdvancePhase = { onAdvancePhase(activeOrPaused) },
+                onComplete = { onCompleteItem(activeOrPaused) },
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+                onInspectItem = { onInspectItem(activeOrPaused) },
+                compactMode = compactMode
+            )
+        } else {
+            Card(
+                shape = RoundedCornerShape(30.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(if (compactMode) 16.dp else 20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .testTag("idle_focus_hero_card")
             ) {
-                Text(
-                    text = if (topQueueItem != null) "Ready for a focus session?" else "Plan your next sprint",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Text(
-                    text = if (topQueueItem != null) {
-                        "Up next: \"${topQueueItem.title}\" (${topQueueItem.effectiveWorkPeriods}×${topQueueItem.effectiveWorkMinutes}m Pomodoro)"
-                    } else {
-                        "Schedule a work item with custom Pomodoro focus and break blocks to get started."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(if (compactMode) 16.dp else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val primaryInteraction = remember { MutableInteractionSource() }
-                    when {
-                        topQueueItem != null -> {
-                            Button(
-                                onClick = {
-                                    haptics.confirm()
-                                    onStartOrPauseItem(topQueueItem)
-                                },
-                                shapes = ButtonDefaults.shapes(),
-                                interactionSource = primaryInteraction,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .bouncyPressScale(primaryInteraction)
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Start Focus")
+                    Text(
+                        text = if (topQueueItem != null) "Ready for a focus session?" else "Plan your next sprint",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text(
+                        text = if (topQueueItem != null) {
+                            "Up next: \"${topQueueItem.title}\" (${topQueueItem.effectiveWorkPeriods}×${topQueueItem.effectiveWorkMinutes}m Pomodoro)"
+                        } else {
+                            "Schedule a work item with custom Pomodoro focus and break blocks to get started."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val primaryInteraction = remember { MutableInteractionSource() }
+                        when {
+                            topQueueItem != null -> {
+                                Button(
+                                    onClick = {
+                                        haptics.confirm()
+                                        onStartOrPauseItem(topQueueItem)
+                                    },
+                                    shapes = ButtonDefaults.shapes(),
+                                    interactionSource = primaryInteraction,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .bouncyPressScale(primaryInteraction)
+                                        .testTag("idle_start_focus_button")
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Start Focus")
+                                }
+                            }
+                            else -> {
+                                Button(
+                                    onClick = {
+                                        haptics.select()
+                                        onCreateWorkItem()
+                                    },
+                                    shapes = ButtonDefaults.shapes(),
+                                    interactionSource = primaryInteraction,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .bouncyPressScale(primaryInteraction)
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Schedule Work Item")
+                                }
                             }
                         }
-                        else -> {
-                            Button(
-                                onClick = {
-                                    haptics.select()
-                                    onCreateWorkItem()
-                                },
+
+                        if (!hasNotificationPermission) {
+                            FilledTonalButton(
+                                onClick = onRequestNotificationPermission,
                                 shapes = ButtonDefaults.shapes(),
-                                interactionSource = primaryInteraction,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .bouncyPressScale(primaryInteraction)
+                                modifier = Modifier.height(48.dp)
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Schedule Work Item")
+                                Text("Enable Alerts")
                             }
                         }
                     }
+                }
+            }
+        }
 
-                    if (!hasNotificationPermission) {
-                        FilledTonalButton(
-                            onClick = onRequestNotificationPermission,
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier.height(48.dp)
+        val showSwitcherTrigger = !isRunning &&
+            (focusCandidates.size > 1 || (currentHeroId != null && focusCandidates.none { it.id == currentHeroId }))
+        if (showSwitcherTrigger) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        switchExpanded = !switchExpanded
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("focus_switch_task_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Switch Task (${focusCandidates.size})")
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (switchExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = switchExpanded,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                FocusCandidateSwitcherCard(
+                    candidates = focusCandidates,
+                    selectedId = currentHeroId,
+                    data = data,
+                    nowMillis = nowMillis,
+                    onSelectCandidate = { picked ->
+                        haptics.select()
+                        onSelectFocusItem(picked.id)
+                        switchExpanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusCandidateSwitcherCard(
+    candidates: List<WorkItem>,
+    selectedId: String?,
+    data: DashboardData,
+    nowMillis: Long,
+    onSelectCandidate: (WorkItem) -> Unit
+) {
+    val darkTheme = LocalIsDarkTheme.current
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("focus_candidate_switcher_list")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Focus Queue",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = "Due Today first • Overdue last",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            candidates.forEach { candidate ->
+                val isSelected = candidate.id == selectedId
+                val project = data.projectFor(candidate.projectId)
+                val accentColor = project?.accent?.vibrantColor(darkTheme) ?: MaterialTheme.colorScheme.primary
+                val sharedCandidate = candidate.toShared()
+                val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(sharedCandidate, nowMillis)
+                val isDueToday = candidate.deadlineMillis > 0L &&
+                    SharedTimeFormatting.isSameDay(candidate.deadlineMillis, nowMillis) &&
+                    !isOverdue
+                val isScheduledToday = candidate.scheduledStartMillis > 0L &&
+                    SharedTimeFormatting.isSameDay(candidate.scheduledStartMillis, nowMillis)
+                val statusHint = when {
+                    candidate.statusEnum == WorkStatus.PAUSED -> "Paused"
+                    isOverdue -> "Overdue"
+                    isDueToday -> "Due Today"
+                    isScheduledToday -> "Today"
+                    else -> "${candidate.effectiveWorkPeriods}×${candidate.effectiveWorkMinutes}m"
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    border = if (isSelected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onSelectCandidate(candidate) }
+                        .testTag("focus_candidate_${candidate.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = candidate.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isOverdue) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            contentColor = if (isOverdue) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         ) {
-                            Text("Enable Alerts")
+                            Text(
+                                text = statusHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected focus task",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }

@@ -47,6 +47,20 @@ enum class AppFontSizePreset(val label: String, val scale: Float) {
     }
 }
 
+enum class AppThemeColorPreset(val label: String, val swatchHex: Long) {
+    DYNAMIC("Dynamic", 0xFF6750A4),
+    CORAL("Coral", 0xFFFF5E3A),
+    INDIGO("Indigo", 0xFF4B4DED),
+    EMERALD("Emerald", 0xFF0E9F6E),
+    TEAL("Ocean", 0xFF0284C7),
+    AMBER("Amber", 0xFFD97706);
+
+    companion object {
+        fun safeValueOf(raw: String?): AppThemeColorPreset =
+            entries.firstOrNull { it.name == raw } ?: DYNAMIC
+    }
+}
+
 private val Context.taskPulseDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "taskpulse_settings"
 )
@@ -60,6 +74,7 @@ data class UserPreferences(
     val smartCaptureAiEnabled: Boolean = true,
     val liveUpdateAlertsEnabled: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val themeColorPreset: AppThemeColorPreset = AppThemeColorPreset.DYNAMIC,
     val spacingDensity: UiDensityMode = UiDensityMode.RELAXED,
     val groupedListCards: Boolean = false,
     val fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM
@@ -75,6 +90,7 @@ class AppPreferencesStore(private val context: Context) {
         val SMART_CAPTURE_AI_ENABLED = booleanPreferencesKey("smart_capture_ai_enabled")
         val LIVE_UPDATE_ALERTS_ENABLED = booleanPreferencesKey("live_update_alerts_enabled")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_COLOR_PRESET = stringPreferencesKey("theme_color_preset")
         val SPACING_DENSITY = stringPreferencesKey("spacing_density")
         val GROUPED_LIST_CARDS = booleanPreferencesKey("grouped_list_cards")
         val FONT_SIZE_PRESET = stringPreferencesKey("font_size_preset")
@@ -121,6 +137,10 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
+    suspend fun setThemeColorPreset(preset: AppThemeColorPreset) {
+        context.taskPulseDataStore.edit { it[Keys.THEME_COLOR_PRESET] = preset.name }
+    }
+
     suspend fun setSpacingDensity(density: UiDensityMode) {
         context.taskPulseDataStore.edit { it[Keys.SPACING_DENSITY] = density.name }
     }
@@ -146,12 +166,15 @@ class AppPreferencesStore(private val context: Context) {
         internal fun mapPreferences(prefs: Preferences): UserPreferences {
             return UserPreferences(
                 defaultWorkMinutes = (prefs[Keys.DEFAULT_WORK_MINUTES] ?: 25).coerceIn(5, 90),
-                defaultBreakMinutes = (prefs[Keys.DEFAULT_BREAK_MINUTES] ?: 5).coerceIn(1, 30),
+                defaultBreakMinutes = (prefs[Keys.DEFAULT_WORK_MINUTES] ?: 5).let {
+                    (prefs[Keys.DEFAULT_BREAK_MINUTES] ?: 5).coerceIn(1, 30)
+                },
                 defaultWorkPeriods = (prefs[Keys.DEFAULT_WORK_PERIODS] ?: 2).coerceIn(1, 12),
                 hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
                 smartCaptureAiEnabled = prefs[Keys.SMART_CAPTURE_AI_ENABLED] ?: true,
                 liveUpdateAlertsEnabled = prefs[Keys.LIVE_UPDATE_ALERTS_ENABLED] ?: true,
                 themeMode = AppThemeMode.safeValueOf(prefs[Keys.THEME_MODE]),
+                themeColorPreset = AppThemeColorPreset.safeValueOf(prefs[Keys.THEME_COLOR_PRESET]),
                 spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY]),
                 groupedListCards = prefs[Keys.GROUPED_LIST_CARDS] ?: false,
                 fontSizePreset = AppFontSizePreset.safeValueOf(prefs[Keys.FONT_SIZE_PRESET])

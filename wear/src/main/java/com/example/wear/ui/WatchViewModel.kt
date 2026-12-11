@@ -13,6 +13,7 @@ import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchFontSizePreset
 import com.example.wear.data.WatchPreferencesStore
 import com.example.wear.data.WatchSyncCoordinator
+import com.example.wear.data.WatchThemeColorPreset
 import com.example.wear.data.WatchUserPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,6 +43,9 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pendingQuickAddDraft = MutableStateFlow<NlpParsedTask?>(null)
     val pendingQuickAddDraft: StateFlow<NlpParsedTask?> = _pendingQuickAddDraft.asStateFlow()
+
+    private val _selectedFocusCandidateId = MutableStateFlow<String?>(null)
+    val selectedFocusCandidateId: StateFlow<String?> = _selectedFocusCandidateId.asStateFlow()
 
     // NOTE: there is deliberately no app-wide 1 Hz ticker here. A ticker that emitted a `Long`
     // into the composition invalidated the whole Wear UI once per second. Timing is now read
@@ -86,22 +90,40 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         _pendingQuickAddDraft.value = draft
     }
 
+    fun selectFocusCandidate(itemId: String?) {
+        _selectedFocusCandidateId.value = itemId
+    }
+
     fun setFontSizePreset(preset: WatchFontSizePreset) = preferencesStore.setFontSizePreset(preset)
+    fun setThemeColorPreset(preset: WatchThemeColorPreset) = preferencesStore.setThemeColorPreset(preset)
 
     fun requestSyncFromPhone() = coordinator.requestSyncFromPhone()
     fun requestPhoneAuthSignIn() = coordinator.requestPhoneAuthSignIn()
 
-    fun startSession(item: SharedWorkItem) = coordinator.startSession(item)
+    fun startSession(item: SharedWorkItem) {
+        _selectedFocusCandidateId.value = item.id
+        coordinator.startSession(item)
+    }
     fun pauseSession(item: SharedWorkItem) = coordinator.pauseSession(item)
     fun advancePhase(item: SharedWorkItem) {
         coordinator.advancePhase(item)
     }
-    fun completeSession(item: SharedWorkItem) = coordinator.completeSession(item)
+    fun completeSession(item: SharedWorkItem) {
+        if (_selectedFocusCandidateId.value == item.id) {
+            _selectedFocusCandidateId.value = null
+        }
+        coordinator.completeSession(item)
+    }
     fun reopenWorkItem(item: SharedWorkItem) = coordinator.reopenWorkItem(item)
     fun postponeWorkItem(item: SharedWorkItem) = coordinator.postponeWorkItem(item)
     fun duplicateWorkItem(item: SharedWorkItem) = coordinator.duplicateWorkItem(item)
     fun updateProgress(item: SharedWorkItem, percent: Long) = coordinator.updateProgress(item, percent)
-    fun deleteWorkItem(item: SharedWorkItem) = coordinator.deleteWorkItem(item)
+    fun deleteWorkItem(item: SharedWorkItem) {
+        if (_selectedFocusCandidateId.value == item.id) {
+            _selectedFocusCandidateId.value = null
+        }
+        coordinator.deleteWorkItem(item)
+    }
 
     fun saveProject(
         existingProjectId: String?,

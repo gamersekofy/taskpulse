@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -90,6 +93,7 @@ import com.example.nlp.AiCoreDiagnosticInfo
 import com.example.nlp.AiCoreSupportStatus
 import com.example.nlp.AiCoreTaskEnhancer
 import com.example.settings.AppFontSizePreset
+import com.example.settings.AppThemeColorPreset
 import com.example.settings.AppThemeMode
 import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
@@ -132,6 +136,7 @@ fun SettingsScreen(
     onSetSmartCaptureAiEnabled: (Boolean) -> Unit,
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit = {},
+    onSetThemeColorPreset: (AppThemeColorPreset) -> Unit = {},
     onSetSpacingDensity: (UiDensityMode) -> Unit = {},
     onSetGroupedListCards: (Boolean) -> Unit = {},
     onSetFontSizePreset: (AppFontSizePreset) -> Unit = {},
@@ -253,6 +258,10 @@ fun SettingsScreen(
                             haptics.select()
                             onSetThemeMode(it)
                         },
+                        onSetThemeColorPreset = {
+                            haptics.select()
+                            onSetThemeColorPreset(it)
+                        },
                         onSetSpacingDensity = {
                             haptics.select()
                             onSetSpacingDensity(it)
@@ -310,6 +319,7 @@ private fun MainSettingsContent(
     onSetSmartCaptureAiEnabled: (Boolean) -> Unit,
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
+    onSetThemeColorPreset: (AppThemeColorPreset) -> Unit,
     onSetSpacingDensity: (UiDensityMode) -> Unit,
     onSetGroupedListCards: (Boolean) -> Unit,
     onSetFontSizePreset: (AppFontSizePreset) -> Unit,
@@ -367,6 +377,11 @@ private fun MainSettingsContent(
                         onSelect = onSetThemeMode,
                         position = SegmentPosition.TOP,
                         rowTagPrefix = "settings_theme"
+                    )
+                    SettingsColorPresetRow(
+                        selected = preferences.themeColorPreset,
+                        onSelect = onSetThemeColorPreset,
+                        position = SegmentPosition.MIDDLE
                     )
                     SettingsSegmentedChoiceRow(
                         title = "Font Size",
@@ -1136,6 +1151,128 @@ private fun <T> SettingsSegmentedChoiceRow(
                         modifier = Modifier.testTag("${rowTagPrefix}_${label.lowercase()}")
                     ) {
                         Text(label, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsColorPresetRow(
+    selected: AppThemeColorPreset,
+    onSelect: (AppThemeColorPreset) -> Unit,
+    position: SegmentPosition
+) {
+    val rows = remember { AppThemeColorPreset.entries.chunked(3) }
+    Surface(
+        shape = segmentShape(position),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                SettingsCircularIcon(
+                    icon = Icons.Rounded.Palette,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Color Palette",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Material You Dynamic or a fixed theme palette",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rows.forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val isSelected = preset == selected
+                            val swatchColor = if (preset == AppThemeColorPreset.DYNAMIC) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color(preset.swatchHex)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                contentColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(
+                                                width = 1.5.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable { onSelect(preset) }
+                                    .testTag("settings_color_preset_${preset.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

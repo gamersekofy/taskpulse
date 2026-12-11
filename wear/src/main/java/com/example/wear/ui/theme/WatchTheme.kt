@@ -22,6 +22,7 @@ import androidx.wear.compose.material3.Typography
 import androidx.wear.compose.material3.dynamicColorScheme
 import com.example.wear.R
 import com.example.wear.data.WatchFontSizePreset
+import com.example.wear.data.WatchThemeColorPreset
 
 val WatchAntonioFamily = FontFamily(
     Font(R.font.antonio, FontWeight.Medium),
@@ -70,7 +71,7 @@ val WatchBreakMintColor = Color(0xFF6EE7B7)
 val LocalWatchFontScale = staticCompositionLocalOf { WatchFontSizePreset.MEDIUM.scale }
 val LocalWatchStepperVisibilityReporter = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
-private val FallbackWatchColorScheme = ColorScheme(
+private val CoralWatchColorScheme = ColorScheme(
     primary = Color(0xFFFF896F),
     primaryDim = Color(0xFFE0694E),
     primaryContainer = Color(0xFF7B240E),
@@ -81,6 +82,37 @@ private val FallbackWatchColorScheme = ColorScheme(
     secondaryContainer = Color(0xFF282A8E),
     onSecondary = Color(0xFF15176E),
     onSecondaryContainer = Color(0xFFE0E0FF),
+    tertiary = Color(0xFF6EE7B7),
+    tertiaryDim = Color(0xFF34D399),
+    tertiaryContainer = Color(0xFF005235),
+    onTertiary = Color(0xFF003823),
+    onTertiaryContainer = Color(0xFFBFF5DF),
+    surfaceContainerLow = Color(0xFF161113),
+    surfaceContainer = Color(0xFF211A1D),
+    surfaceContainerHigh = Color(0xFF2D2327),
+    onSurface = Color(0xFFF7EEF0),
+    onSurfaceVariant = Color(0xFFC8B6BA),
+    outline = Color(0xFF6E5C61),
+    outlineVariant = Color(0xFF3D3135),
+    background = Color.Black,
+    onBackground = Color.White,
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6)
+)
+
+private val IndigoWatchColorScheme = ColorScheme(
+    primary = Color(0xFFBEC2FF),
+    primaryDim = Color(0xFF9399EE),
+    primaryContainer = Color(0xFF282A8E),
+    onPrimary = Color(0xFF15176E),
+    onPrimaryContainer = Color(0xFFE0E0FF),
+    secondary = Color(0xFFC5C0FF),
+    secondaryDim = Color(0xFF9D96EC),
+    secondaryContainer = Color(0xFF3B3675),
+    onSecondary = Color(0xFF1E1952),
+    onSecondaryContainer = Color(0xFFE6E2FF),
     tertiary = Color(0xFF6EE7B7),
     tertiaryDim = Color(0xFF34D399),
     tertiaryContainer = Color(0xFF005235),
@@ -100,6 +132,117 @@ private val FallbackWatchColorScheme = ColorScheme(
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6)
 )
+
+private val EmeraldWatchColorScheme = ColorScheme(
+    primary = Color(0xFF6EE7B7),
+    primaryDim = Color(0xFF34D399),
+    primaryContainer = Color(0xFF005235),
+    onPrimary = Color(0xFF003823),
+    onPrimaryContainer = Color(0xFFBFF5DF),
+    secondary = Color(0xFFA7F3D0),
+    secondaryDim = Color(0xFF6EE7B7),
+    secondaryContainer = Color(0xFF144233),
+    onSecondary = Color(0xFF003823),
+    onSecondaryContainer = Color(0xFFD1FAE5),
+    tertiary = Color(0xFF38BDF8),
+    tertiaryDim = Color(0xFF0EA5E9),
+    tertiaryContainer = Color(0xFF0B3B59),
+    onTertiary = Color(0xFF002D46),
+    onTertiaryContainer = Color(0xFFCAEAFF),
+    surfaceContainerLow = Color(0xFF0E1613),
+    surfaceContainer = Color(0xFF15211C),
+    surfaceContainerHigh = Color(0xFF1F2D27),
+    onSurface = Color(0xFFECF7F2),
+    onSurfaceVariant = Color(0xFFADC4B9),
+    outline = Color(0xFF536A60),
+    outlineVariant = Color(0xFF2D3E37),
+    background = Color.Black,
+    onBackground = Color.White,
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6)
+)
+
+private val OceanWatchColorScheme = ColorScheme(
+    primary = Color(0xFF38BDF8),
+    primaryDim = Color(0xFF0EA5E9),
+    primaryContainer = Color(0xFF0B3B59),
+    onPrimary = Color(0xFF002D46),
+    onPrimaryContainer = Color(0xFFCAEAFF),
+    secondary = Color(0xFF7DD3FC),
+    secondaryDim = Color(0xFF38BDF8),
+    secondaryContainer = Color(0xFF163C52),
+    onSecondary = Color(0xFF002A3E),
+    onSecondaryContainer = Color(0xFFE0F2FE),
+    tertiary = Color(0xFF6EE7B7),
+    tertiaryDim = Color(0xFF34D399),
+    tertiaryContainer = Color(0xFF005235),
+    onTertiary = Color(0xFF003823),
+    onTertiaryContainer = Color(0xFFBFF5DF),
+    surfaceContainerLow = Color(0xFF0E151B),
+    surfaceContainer = Color(0xFF151F28),
+    surfaceContainerHigh = Color(0xFF1E2B37),
+    onSurface = Color(0xFFEDF5FB),
+    onSurfaceVariant = Color(0xFFABC0CF),
+    outline = Color(0xFF526675),
+    outlineVariant = Color(0xFF2B3B47),
+    background = Color.Black,
+    onBackground = Color.White,
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6)
+)
+
+private val AmberWatchColorScheme = ColorScheme(
+    primary = Color(0xFFFBBF24),
+    primaryDim = Color(0xFFF59E0B),
+    primaryContainer = Color(0xFF5A3B00),
+    onPrimary = Color(0xFF3A2400),
+    onPrimaryContainer = Color(0xFFFFE59E),
+    secondary = Color(0xFFFDE68A),
+    secondaryDim = Color(0xFFFBBF24),
+    secondaryContainer = Color(0xFF473714),
+    onSecondary = Color(0xFF332300),
+    onSecondaryContainer = Color(0xFFFEF3C7),
+    tertiary = Color(0xFF6EE7B7),
+    tertiaryDim = Color(0xFF34D399),
+    tertiaryContainer = Color(0xFF005235),
+    onTertiary = Color(0xFF003823),
+    onTertiaryContainer = Color(0xFFBFF5DF),
+    surfaceContainerLow = Color(0xFF18140D),
+    surfaceContainer = Color(0xFF231D13),
+    surfaceContainerHigh = Color(0xFF30281B),
+    onSurface = Color(0xFFF8F2E7),
+    onSurfaceVariant = Color(0xFFC9BEAA),
+    outline = Color(0xFF6D624F),
+    outlineVariant = Color(0xFF3D3629),
+    background = Color.Black,
+    onBackground = Color.White,
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6)
+)
+
+internal fun watchColorSchemeForPreset(
+    preset: WatchThemeColorPreset,
+    dynamicScheme: ColorScheme?
+): ColorScheme {
+    val base = when (preset) {
+        WatchThemeColorPreset.DYNAMIC -> dynamicScheme ?: CoralWatchColorScheme
+        WatchThemeColorPreset.CORAL -> CoralWatchColorScheme
+        WatchThemeColorPreset.INDIGO -> IndigoWatchColorScheme
+        WatchThemeColorPreset.EMERALD -> EmeraldWatchColorScheme
+        WatchThemeColorPreset.TEAL -> OceanWatchColorScheme
+        WatchThemeColorPreset.AMBER -> AmberWatchColorScheme
+    }
+    return base.copy(
+        background = Color.Black,
+        onBackground = Color.White
+    )
+}
 
 internal val WatchTypography = Typography(
     defaultFontFamily = WatchJakartaFamily,
@@ -223,13 +366,14 @@ fun rememberWatchHaptics(): WatchHaptics {
 @Composable
 fun TaskPulseWearTheme(
     fontSizePreset: WatchFontSizePreset = WatchFontSizePreset.MEDIUM,
+    colorPreset: WatchThemeColorPreset = WatchThemeColorPreset.DYNAMIC,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val dynamicScheme = remember(context) { dynamicColorScheme(context) }
-    val colorScheme = (dynamicScheme ?: FallbackWatchColorScheme).copy(
-        background = Color.Black,
-        onBackground = Color.White
+    val colorScheme = watchColorSchemeForPreset(
+        preset = colorPreset,
+        dynamicScheme = dynamicScheme
     )
 
     CompositionLocalProvider(LocalWatchFontScale provides fontSizePreset.scale) {

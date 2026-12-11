@@ -87,11 +87,23 @@ object SharedTimeFormatting {
         return cachedFormat(pattern).format(Date(millis))
     }
 
+    fun isEndOfDayAnchor(millis: Long): Boolean {
+        if (millis <= 0L) return false
+        val cal = scratchCalA.get()!!.apply {
+            timeZone = TimeZone.getDefault()
+            timeInMillis = millis
+        }
+        return cal.get(Calendar.HOUR_OF_DAY) == 23 &&
+            cal.get(Calendar.MINUTE) == 59 &&
+            cal.get(Calendar.SECOND) >= 58
+    }
+
     fun formatDeadlineCountdown(
         deadlineMillis: Long,
         nowMillis: Long,
         isDone: Boolean,
-        is24Hour: Boolean = false
+        is24Hour: Boolean = false,
+        hasTime: Boolean = !isEndOfDayAnchor(deadlineMillis)
     ): SharedDeadlineDisplay {
         if (deadlineMillis <= 0L) {
             return SharedDeadlineDisplay("No deadline", SharedDeadlineUrgency.NONE)
@@ -112,6 +124,21 @@ object SharedTimeFormatting {
         }
 
         val sec = diffMillis / 1000L
+        if (!hasTime) {
+            val days = sec / 86400L
+            return when {
+                isSameDay(deadlineMillis, nowMillis) ->
+                    SharedDeadlineDisplay("Due Today", SharedDeadlineUrgency.SOON)
+                isSameDay(deadlineMillis, startOfDayOffsetMillis(1, nowMillis)) ->
+                    SharedDeadlineDisplay("Due Tomorrow", SharedDeadlineUrgency.UPCOMING)
+                else -> {
+                    val dateFmt = cachedFormat("MMM d")
+                    val urgency = if (days <= 2L) SharedDeadlineUrgency.UPCOMING else SharedDeadlineUrgency.COMFORTABLE
+                    SharedDeadlineDisplay("Due ${dateFmt.format(Date(deadlineMillis))}", urgency)
+                }
+            }
+        }
+
         return when {
             sec < 3600L -> {
                 val mins = (sec / 60L).coerceAtLeast(1L)

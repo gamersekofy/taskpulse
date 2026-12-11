@@ -8,10 +8,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,7 +29,9 @@ import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import android.text.format.DateFormat
@@ -36,14 +42,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.Icon
@@ -60,6 +75,7 @@ import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
+import com.example.shared.SharedWorkspaceFilter
 import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkStatus
@@ -69,6 +85,7 @@ import com.example.wear.data.statusEnum
 import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchUrgentCriticalColor
 import com.example.wear.ui.theme.WatchUrgentSoonColor
+import com.example.wear.ui.theme.rememberWatchHaptics
 import com.example.wear.ui.rememberNow
 
 private const val REMOTE_INPUT_KEY = "wear_text_input"
@@ -195,6 +212,53 @@ fun WatchDeadlineChip(
 }
 
 @Composable
+fun WatchOverdueChip(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(WatchUrgentCriticalColor.copy(alpha = 0.22f))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = "Overdue",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = WatchUrgentCriticalColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun WatchStepperDonePill(
+    onClick: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .padding(top = 2.dp)
+            .defaultMinSize(minWidth = 84.dp, minHeight = 30.dp)
+            .clip(CircleShape)
+            .background(containerColor)
+            .semantics { role = Role.Button }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "Done",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = contentColor,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
 fun WatchLinearProgressBar(
     fraction: Float,
     fillColor: Color,
@@ -287,6 +351,8 @@ fun WatchWorkItemCard(
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
     val isPaused = status == WatchWorkStatus.PAUSED
     val isDone = status == WatchWorkStatus.DONE
+    val nowForOverdue by rememberNow(periodMillis = 60_000L)
+    val isOverdue = !isDone && SharedWorkspaceFilter.isWorkItemOverdue(item, nowForOverdue)
 
     Card(
         onClick = onInspect,
@@ -299,7 +365,11 @@ fun WatchWorkItemCard(
                 MaterialTheme.colorScheme.surfaceContainer
             }
         ),
-        border = if (isRunning) BorderStroke(1.5.dp, accent.accent) else null,
+        border = when {
+            isRunning -> BorderStroke(1.5.dp, accent.accent)
+            isOverdue -> BorderStroke(1.25.dp, WatchUrgentCriticalColor.copy(alpha = 0.72f))
+            else -> null
+        },
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -401,8 +471,13 @@ fun WatchWorkItemCard(
                     )
                 }
 
-                if (item.deadlineMillis > 0L || isDone) {
-                    WatchDeadlineChip(item.deadlineMillis, isDone)
+                when {
+                    item.deadlineMillis > 0L || isDone -> {
+                        WatchDeadlineChip(item.deadlineMillis, isDone)
+                    }
+                    isOverdue -> {
+                        WatchOverdueChip()
+                    }
                 }
             }
 
@@ -491,4 +566,66 @@ fun WatchDeleteConfirmDialog(
             AlertDialogDefaults.DismissButton(onClick = onDismiss)
         }
     )
+}
+
+@Composable
+fun WatchFilterPillBar(
+    options: List<Pair<String, String>>,
+    selectedKey: String,
+    testTagPrefix: String,
+    activeContainerColor: Color = MaterialTheme.colorScheme.primary,
+    activeContentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    onSelect: (String) -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val baseStyle = MaterialTheme.typography.labelSmall
+    var fontShrinkSteps by remember(options, baseStyle.fontSize) { mutableIntStateOf(0) }
+    val resolvedFontSize = (baseStyle.fontSize.value - fontShrinkSteps).coerceAtLeast(8.5f).sp
+
+    ButtonGroup(modifier = Modifier.fillMaxWidth()) {
+        options.forEach { (key, label) ->
+            val interaction = remember(key) { MutableInteractionSource() }
+            val selected = selectedKey == key
+            val pillWeight = when {
+                label.equals("All", ignoreCase = true) -> 0.78f
+                label.equals("Active", ignoreCase = true) -> 1.32f
+                label.equals("Done", ignoreCase = true) -> 0.90f
+                else -> 1f
+            }
+            Button(
+                onClick = {
+                    haptics.select()
+                    onSelect(key)
+                },
+                interactionSource = interaction,
+                colors = if (selected) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = activeContainerColor,
+                        contentColor = activeContentColor
+                    )
+                } else {
+                    ButtonDefaults.filledTonalButtonColors()
+                },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .weight(pillWeight)
+                    .animateWidth(interaction)
+                    .testTag("${testTagPrefix}${key.lowercase()}")
+            ) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = label,
+                        style = baseStyle.copy(fontSize = resolvedFontSize),
+                        maxLines = 1,
+                        softWrap = false,
+                        onTextLayout = { result ->
+                            if (result.hasVisualOverflow && fontShrinkSteps < 3) {
+                                fontShrinkSteps++
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
 }

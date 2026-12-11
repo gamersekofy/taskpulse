@@ -82,6 +82,7 @@ import com.example.wear.ui.components.WatchPresetItem
 import com.example.wear.ui.components.WatchPresetOption
 import com.example.wear.ui.components.WatchPresetRow
 import com.example.wear.ui.components.WatchProjectBadge
+import com.example.wear.ui.components.WatchStepperDonePill
 import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
@@ -159,7 +160,7 @@ fun WatchProjectEditorScreen(
         // Wear has no combined date/time dialog, so WatchDateTimePicker steps through both.
         WatchDateTimePicker(
             state = deadlinePickerState,
-            allowDateOnly = false,
+            allowDateOnly = true,
             onPicked = { picked, _ ->
                 deadlineMillis = picked
                 showDeadlinePicker = false
@@ -417,10 +418,16 @@ fun WatchProjectEditorScreen(
 
             if (deadlineMillis > 0L) {
                 item(key = "pe_deadline_value") {
+                    val is24Hour = LocalIs24HourFormat.current ?: DateFormat.is24HourFormat(LocalContext.current)
+                    val deadlineHasTime = !SharedTimeFormatting.isEndOfDayAnchor(deadlineMillis)
                     Text(
                         // Include the year: a custom deadline set for next year was
                         // indistinguishable from one this year without it.
-                        text = SharedTimeFormatting.formatDateTime(deadlineMillis, hasTime = false),
+                        text = SharedTimeFormatting.formatDateTime(
+                            millis = deadlineMillis,
+                            hasTime = deadlineHasTime,
+                            is24Hour = is24Hour
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp)
@@ -1662,13 +1669,13 @@ private fun PomodoroStepperSubScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     text = field.title,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -1676,27 +1683,16 @@ private fun PomodoroStepperSubScreen(
                 )
                 Text(
                     text = "$currentVal ${field.unit}",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     textAlign = TextAlign.Center,
                     maxLines = 1
                 )
-                Button(
+                WatchStepperDonePill(
                     onClick = onDone,
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 88.dp, minHeight = 36.dp)
-                        .height(38.dp)
-                        .testTag("watch_stepper_done_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Done",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("watch_stepper_done_button")
+                )
             }
         }
 

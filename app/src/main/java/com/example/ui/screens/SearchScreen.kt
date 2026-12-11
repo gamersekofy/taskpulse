@@ -16,11 +16,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -99,7 +99,7 @@ fun SearchScreen(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
-    val gridState = rememberLazyGridState()
+    val gridState = rememberLazyStaggeredGridState()
     val isAtTop by remember {
         derivedStateOf {
             gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 120
@@ -212,20 +212,22 @@ fun SearchScreen(
         val groupSpacing = if (connectedCards && isSingleColumn) 2.dp else density.listSpacing
         val headerBottomGap = if (connectedCards && isSingleColumn) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
 
-        LazyVerticalGrid(
+        LazyVerticalStaggeredGrid(
             state = gridState,
-            columns = GridCells.Adaptive(minSize = 330.dp),
-            modifier = Modifier.fillMaxSize(),
+            columns = StaggeredGridCells.Adaptive(minSize = 330.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("search_results_grid"),
             contentPadding = PaddingValues(
                 start = density.screenHorizontalPadding,
                 end = density.screenHorizontalPadding,
                 top = density.screenTopPadding,
                 bottom = 96.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(groupSpacing),
+            verticalItemSpacing = groupSpacing,
             horizontalArrangement = Arrangement.spacedBy(density.listSpacing)
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(span = StaggeredGridItemSpan.FullLine) {
                 Column(
                     modifier = Modifier.padding(bottom = headerBottomGap),
                     verticalArrangement = Arrangement.spacedBy(density.listSpacing)
@@ -473,7 +475,7 @@ fun SearchScreen(
         }
 
         if (results.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(span = StaggeredGridItemSpan.FullLine) {
                 EmptyStateCard(
                     title = if (activeFilter.isDefault) "No work items yet" else "No matching tasks",
                     subtitle = if (activeFilter.isDefault) {

@@ -10,6 +10,7 @@ import com.example.shared.WearSyncSnapshot
 import com.example.wear.data.WatchFontSizePreset
 import com.example.wear.data.WatchLocalStore
 import com.example.wear.data.WatchPreferencesStore
+import com.example.wear.data.WatchThemeColorPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -102,5 +103,9 @@ class WearSyncCodecRobolectricTest {
 
         val reloaded = WatchPreferencesStore(context)
         assertEquals(WatchFontSizePreset.LARGE, reloaded.preferences.value.fontSizePreset)
+        assertEquals(WatchThemeColorPreset.DYNAMIC, reloaded.preferences.value.themeColorPreset)
+
+        reloaded.setThemeColorPreset(WatchThemeColorPreset.INDIGO)
+        assertEquals(WatchThemeColorPreset.INDIGO, WatchPreferencesStore(context).preferences.value.themeColorPreset)
     }
 }

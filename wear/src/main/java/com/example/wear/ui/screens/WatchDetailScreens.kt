@@ -2,6 +2,8 @@ package com.example.wear.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
+import com.example.wear.ui.icons.WatchCategoryIcons
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
@@ -41,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import android.text.format.DateFormat
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -82,6 +87,7 @@ import com.example.wear.data.WatchDashboardData
 import com.example.wear.data.WatchFontSizePreset
 import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
+import com.example.wear.data.WatchThemeColorPreset
 import com.example.wear.data.WatchWorkStatus
 import com.example.wear.data.accentColor
 import com.example.wear.data.priorityEnum
@@ -89,9 +95,12 @@ import com.example.wear.data.snapshot
 import com.example.wear.data.statusEnum
 import com.example.wear.ui.components.WatchDeadlineChip
 import com.example.wear.ui.components.WatchDeleteConfirmDialog
+import com.example.wear.ui.components.WatchFilterPillBar
 import com.example.wear.ui.components.WatchLinearProgressBar
+import com.example.wear.ui.components.WatchOverdueChip
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
+import com.example.wear.ui.components.WatchStepperDonePill
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.theme.LocalWatchStepperVisibilityReporter
@@ -422,34 +431,14 @@ fun WatchProjectDetailScreen(
             }
 
             item(key = "proj_filters") {
-                ButtonGroup(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    WatchProjectFilter.entries.forEach { option ->
-                        val interaction = remember(option) { MutableInteractionSource() }
-                        val selected = filter == option
-                        Button(
-                            onClick = {
-                                haptics.select()
-                                onFilterSelected(option.name)
-                            },
-                            interactionSource = interaction,
-                            colors = if (selected) {
-                                ButtonDefaults.buttonColors(containerColor = accent.accent, contentColor = Color.Black)
-                            } else {
-                                ButtonDefaults.filledTonalButtonColors()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .animateWidth(interaction)
-                                .testTag("watch_filter_${option.name.lowercase()}")
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(option.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            }
-                        }
-                    }
-                }
+                WatchFilterPillBar(
+                    options = WatchProjectFilter.entries.map { it.name to it.label },
+                    selectedKey = filter.name,
+                    testTagPrefix = "watch_filter_",
+                    activeContainerColor = accent.accent,
+                    activeContentColor = Color.Black,
+                    onSelect = onFilterSelected
+                )
             }
 
             item(key = "proj_sort_btn") {
@@ -618,7 +607,8 @@ fun WatchWorkItemDetailScreen(
     onDuplicateItem: (SharedWorkItem) -> Unit,
     onOpenProgressStepper: (SharedWorkItem) -> Unit,
     onEditItem: (SharedWorkItem) -> Unit,
-    onDeleteItem: (SharedWorkItem) -> Unit
+    onDeleteItem: (SharedWorkItem) -> Unit,
+    onOpenProject: ((String) -> Unit)? = null
 ) {
     val item = (data.workItems + data.archivedWorkItems).firstOrNull { it.id == itemId }
     val haptics = rememberWatchHaptics()
@@ -733,8 +723,12 @@ fun WatchWorkItemDetailScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val nowForOverdue by rememberNow(periodMillis = 60_000L)
+                            val isOverdue = !isDone && SharedWorkspaceFilter.isWorkItemOverdue(item, nowForOverdue)
                             if (item.deadlineMillis > 0L || isDone) {
                                 WatchDeadlineChip(item.deadlineMillis, isDone)
+                            } else if (isOverdue) {
+                                WatchOverdueChip()
                             }
                         }
                         if (item.scheduledStartMillis > 0L) {
@@ -839,6 +833,39 @@ fun WatchWorkItemDetailScreen(
                                 .padding(horizontal = 8.dp)
                         )
                     }
+                }
+            }
+
+            if (onOpenProject != null) {
+                item(key = "item_go_to_project") {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onOpenProject(item.projectId.ifBlank { SharedRecurrenceEngine.INBOX_ROUTE_ID })
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_item_go_to_project"),
+                        icon = {
+                            Icon(
+                                imageVector = if (project != null) WatchSyncAndEditorIcons.Folder else WatchSyncAndEditorIcons.Inbox,
+                                contentDescription = null,
+                                tint = accent.accent
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (project != null) "Go to Project" else "Go to Inbox",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        secondaryLabel = project?.let { proj ->
+                            { Text(proj.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    )
                 }
             }
 
@@ -1022,7 +1049,7 @@ fun WatchWorkItemDetailScreen(
                         when {
                             isDone -> " Reopen"
                             isRunning -> " Pause"
-                            else -> " Start Focus"
+                            else -> " Focus"
                         }
                     )
                 }
@@ -1158,13 +1185,13 @@ fun WatchItemProgressStepperScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     text = "Progress",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = accent.accent,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -1172,37 +1199,22 @@ fun WatchItemProgressStepperScreen(
                 )
                 Text(
                     text = "$stagedPct%",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     modifier = Modifier.testTag("watch_progress_stepper_value")
                 )
-                Button(
+                WatchStepperDonePill(
                     onClick = {
                         haptics.confirm()
                         onCommitProgress(item, stagedPct.toLong())
                         onDone()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent.accent,
-                        contentColor = Color.Black
-                    ),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 88.dp, minHeight = 36.dp)
-                        .height(38.dp)
-                        .testTag("watch_progress_done_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Done",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                    containerColor = accent.accent,
+                    contentColor = Color.Black,
+                    modifier = Modifier.testTag("watch_progress_done_button")
+                )
             }
         }
 
@@ -1264,7 +1276,9 @@ fun WatchAccountSyncScreen(
     data: WatchDashboardData,
     hasNotificationPermission: Boolean,
     fontSizePreset: WatchFontSizePreset = WatchFontSizePreset.MEDIUM,
+    themeColorPreset: WatchThemeColorPreset = WatchThemeColorPreset.DYNAMIC,
     onSelectFontSizePreset: (WatchFontSizePreset) -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
     onSignInWithGoogle: () -> Unit,
     onSignInViaPhone: () -> Unit,
     onSignOut: () -> Unit,
@@ -1301,67 +1315,37 @@ fun WatchAccountSyncScreen(
             }
 
             item(key = "acc_appearance") {
-                Card(
-                    onClick = {},
-                    enabled = false,
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        onOpenAppearance()
+                    },
                     transformation = rememberSurfaceTransformation(transformationSpec),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     modifier = Modifier
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
-                        .testTag("watch_appearance_card")
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                        .testTag("watch_open_appearance_button"),
+                    icon = {
+                        Icon(
+                            imageVector = WatchCategoryIcons.Palette,
+                            contentDescription = null
+                        )
+                    },
+                    label = {
                         Text(
                             text = "Appearance",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    },
+                    secondaryLabel = {
                         Text(
-                            text = "Font Size",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "${themeColorPreset.label} • ${fontSizePreset.label}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        ButtonGroup(
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            WatchFontSizePreset.entries.forEach { preset ->
-                                val interaction = remember(preset) { MutableInteractionSource() }
-                                val selected = fontSizePreset == preset
-                                Button(
-                                    onClick = {
-                                        haptics.select()
-                                        onSelectFontSizePreset(preset)
-                                    },
-                                    interactionSource = interaction,
-                                    colors = if (selected) {
-                                        ButtonDefaults.buttonColors()
-                                    } else {
-                                        ButtonDefaults.filledTonalButtonColors()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .animateWidth(interaction)
-                                        .testTag("watch_font_size_${preset.name.lowercase()}")
-                                ) {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = preset.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
-                }
+                )
             }
 
             item(key = "acc_status") {
@@ -1495,6 +1479,159 @@ fun WatchAccountSyncScreen(
                         icon = { Icon(WatchSyncAndEditorIcons.Logout, contentDescription = null) },
                         label = { Text("Sign Out") }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WatchAppearanceScreen(
+    themeColorPreset: WatchThemeColorPreset,
+    fontSizePreset: WatchFontSizePreset,
+    onSelectThemeColorPreset: (WatchThemeColorPreset) -> Unit,
+    onSelectFontSizePreset: (WatchFontSizePreset) -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+                .testTag("watch_appearance_screen")
+        ) {
+            item(key = "app_header") {
+                Text(
+                    text = "Appearance",
+                    style = watchHeroSerifStyle(),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp)
+                )
+            }
+
+            item(key = "app_color_label") {
+                Text(
+                    text = "THEME COLOR",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+
+            item(key = "app_color_presets") {
+                val presetRows = remember { WatchThemeColorPreset.entries.chunked(2) }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presetRows.forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowPresets.forEach { preset ->
+                                val selected = preset == themeColorPreset
+                                Button(
+                                    onClick = {
+                                        haptics.select()
+                                        onSelectThemeColorPreset(preset)
+                                    },
+                                    colors = if (selected) {
+                                        ButtonDefaults.buttonColors()
+                                    } else {
+                                        ButtonDefaults.filledTonalButtonColors()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("watch_theme_color_${preset.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(preset.swatchHex))
+                                                .then(
+                                                    if (selected) {
+                                                        Modifier.border(1.5.dp, Color.White, CircleShape)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                        )
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "app_font_label") {
+                Text(
+                    text = "FONT SIZE",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+
+            item(key = "app_font_presets") {
+                ButtonGroup(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    WatchFontSizePreset.entries.forEach { preset ->
+                        val interaction = remember(preset) { MutableInteractionSource() }
+                        val selected = fontSizePreset == preset
+                        Button(
+                            onClick = {
+                                haptics.select()
+                                onSelectFontSizePreset(preset)
+                            },
+                            interactionSource = interaction,
+                            colors = if (selected) {
+                                ButtonDefaults.buttonColors()
+                            } else {
+                                ButtonDefaults.filledTonalButtonColors()
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateWidth(interaction)
+                                .testTag("watch_font_size_${preset.name.lowercase()}")
+                        ) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

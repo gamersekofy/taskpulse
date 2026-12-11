@@ -112,6 +112,10 @@ class TaskPulseViewModel(
     private val _searchFilter = MutableStateFlow(SharedTaskSearchFilter())
     val searchFilter: StateFlow<SharedTaskSearchFilter> = _searchFilter.asStateFlow()
 
+    // Session-scoped user pick for Focus hero; survives tab navigation until app process exits.
+    private val _selectedFocusItemId = MutableStateFlow<String?>(null)
+    val selectedFocusItemId: StateFlow<String?> = _selectedFocusItemId.asStateFlow()
+
     val tickerMillis: StateFlow<Long> = flow {
         while (true) {
             emit(System.currentTimeMillis())
@@ -259,6 +263,10 @@ class TaskPulseViewModel(
 
     fun clearAllSearch() {
         _searchFilter.value = SharedTaskSearchFilter()
+    }
+
+    fun selectFocusCandidate(itemId: String?) {
+        _selectedFocusItemId.value = itemId
     }
 
     private fun emitMessage(message: String) {
@@ -498,6 +506,7 @@ class TaskPulseViewModel(
     private fun isAcademicKeywordMatch(text: String): Boolean = NlpProjectHeuristics.isAcademicKeywordMatch(text)
 
     fun startSession(targetItem: WorkItem, currentlyRunning: WorkItem?) {
+        _selectedFocusItemId.value = targetItem.id
         viewModelScope.launch {
             repository.startWorkSession(targetItem, currentlyRunning)
                 .onSuccess {
@@ -555,6 +564,9 @@ class TaskPulseViewModel(
             val snapshotBefore = item
             repository.completeWorkSession(item, nowMillis)
                 .onSuccess { rolledOver ->
+                    if (_selectedFocusItemId.value == item.id) {
+                        _selectedFocusItemId.value = null
+                    }
                     val msg = if (rolledOver) {
                         val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
                         val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
@@ -636,7 +648,12 @@ class TaskPulseViewModel(
     fun deleteWorkItem(item: WorkItem) {
         viewModelScope.launch {
             repository.deleteWorkItem(item.id)
-                .onSuccess { emitMessage("Removed \"${item.title}\"") }
+                .onSuccess {
+                    if (_selectedFocusItemId.value == item.id) {
+                        _selectedFocusItemId.value = null
+                    }
+                    emitMessage("Removed \"${item.title}\"")
+                }
                 .onFailure { e -> emitMessage(e.message ?: "Could not delete work item") }
         }
     }

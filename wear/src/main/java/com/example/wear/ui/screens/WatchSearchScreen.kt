@@ -54,6 +54,7 @@ import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.data.icon
 import com.example.wear.ui.WatchListDefaults
+import com.example.wear.ui.components.WatchFilterPillBar
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.rememberSurfaceTransformation
@@ -276,39 +277,16 @@ fun WatchSearchPage(
             }
 
             item(key = "search_status_group") {
-                ButtonGroup(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SearchStatusFilter.entries.forEach { option ->
-                        val interaction = remember(option) { MutableInteractionSource() }
-                        val selected = statusFilter == option
-                        Button(
-                            onClick = {
-                                haptics.select()
-                                updateFilter { it.copy(status = option) }
-                            },
-                            interactionSource = interaction,
-                            colors = if (selected) {
-                                ButtonDefaults.buttonColors()
-                            } else {
-                                ButtonDefaults.filledTonalButtonColors()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .animateWidth(interaction)
-                                .testTag("watch_search_status_${option.name.lowercase()}")
-                        ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = option.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                WatchFilterPillBar(
+                    options = SearchStatusFilter.entries.map { it.name to it.label },
+                    selectedKey = statusFilter.name,
+                    testTagPrefix = "watch_search_status_",
+                    onSelect = { key ->
+                        val option = SearchStatusFilter.entries.firstOrNull { it.name == key }
+                            ?: return@WatchFilterPillBar
+                        updateFilter { it.copy(status = option) }
                     }
-                }
+                )
             }
 
             item(key = "search_priority_group") {

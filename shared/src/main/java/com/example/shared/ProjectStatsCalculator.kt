@@ -56,17 +56,74 @@ object ProjectStatsCalculator {
     }
 
     /**
-     * Selects the running item, falling back to a paused one only when nothing is running.
-     * If several items claim `IN_PROGRESS` (possible after a cross-device race), the first
-     * wins deterministically by list order.
+     * Selects the running item, falling back to the most recently updated paused item only when
+     * nothing is running. That prevents an older overdue paused item from jumping back ahead of
+     * a task the user just paused.
      */
     fun selectFocus(workItems: List<SharedWorkItem>): SharedFocusSelection {
-        val active = workItems.firstOrNull { it.status == "IN_PROGRESS" }
+        val active = workItems
+            .filter { it.status == "IN_PROGRESS" }
+            .maxByOrNull { it.updatedAtMillis }
         val paused = if (active == null) {
-            workItems.firstOrNull { it.status == "PAUSED" }
+            workItems
+                .filter { it.status == "PAUSED" }
+                .maxByOrNull { it.updatedAtMillis }
         } else {
             null
         }
         return SharedFocusSelection(activeRunningItem = active, pausedItem = paused)
+    }
+
+    /**
+     * Curated focus candidate queue capped at [maxCount] open items:
+     * 1. Due or scheduled today (most urgent/recent first)
+     * 2. Upcoming / unscheduled open tasks
+     * 3. Overdue items last (so an old overdue backlog never buries today's work)
+     */
+    fun selectFocusCandidates(
+        workItems: List<SharedWorkItem>,
+        nowMillis: Long = System.currentTimeMillis(),
+        maxCount: Int = 6
+    ): List<SharedWorkItem> {
+        if (maxCount <= 0) return emptyList()
+        return workItems
+            .asSequence()
+            .filter { it.status != "DONE" }
+            .sortedWith(
+                compareBy<SharedWorkItem>(
+                    { item ->
+                        val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(item, nowMillis)
+                        val isToday = !isOverdue && (
+                            (item.deadlineMillis > 0L && SharedTimeFormatting.isSameDay(item.deadlineMillis, nowMillis)) ||
+                                (item.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(item.scheduledStartMillis, nowMillis))
+                            )
+                        when {
+                            isToday -> 0
+                            !isOverdue -> 1
+                            else -> 2
+                        }
+                    },
+                    { item ->
+                        when (item.status) {
+                            "IN_PROGRESS" -> 0
+                            "PAUSED" -> 1
+                            else -> 2
+                        }
+                    },
+                    { item ->
+                        when (item.priority) {
+                            "HIGH" -> 0
+                            "MEDIUM" -> 1
+                            else -> 2
+                        }
+                    },
+                    { item ->
+                        if (item.deadlineMillis > 0L) item.deadlineMillis else Long.MAX_VALUE
+                    },
+                    { item -> -item.updatedAtMillis }
+                )
+            )
+            .take(maxCount)
+            .toList()
     }
 }

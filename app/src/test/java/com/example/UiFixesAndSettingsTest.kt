@@ -47,9 +47,11 @@ import com.example.shared.NlpParsedTask
 import com.example.shared.SharedTimeFormatting
 import com.example.ui.DashboardData
 import com.example.ui.computeFocusAdaptiveMetrics
+import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.QuickCaptureCard
 import com.example.ui.screens.ScheduleScreen
+import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.stepScheduleMonthMillis
@@ -738,5 +740,402 @@ class UiFixesAndSettingsTest {
         assertEquals("HIGH", merged.priority)
         assertTrue(merged.scheduleHasTime)
         assertTrue(merged.scheduledStartMillis > 0L)
+    }
+
+    @Test
+    fun workItemEditorSheet_sequentialDigitTypingDoesNotReselectFirstDigit() {
+        composeRule.setContent {
+            TaskPulseTheme {
+                WorkItemEditorSheet(
+                    projects = emptyList(),
+                    existingItem = null,
+                    defaultProjectId = null,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("repeat_mode_interval_days").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("stepper_value_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val numericInput = composeRule.onNodeWithTag("stepper_numeric_input")
+        numericInput.assertIsDisplayed()
+        numericInput.assertIsFocused()
+
+        numericInput.performTextInput("2")
+        composeRule.waitForIdle()
+        numericInput.performTextInput("0")
+        composeRule.waitForIdle()
+
+        numericInput.assertTextContains("20")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun quickCaptureCard_physicalEnterKeySubmitsTaskWithoutManualButtonTap() {
+        val now = 1_796_000_000_000L
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = emptyList(),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+        var createdTitle: String? = null
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                QuickCaptureCard(
+                    data = data,
+                    nowMillis = now,
+                    autoFocus = false,
+                    onFocusConsumed = {},
+                    smartCaptureAiEnabled = false,
+                    onQuickCreate = { createdTitle = it.title },
+                    onRefine = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val input = composeRule.onNodeWithTag("quick_capture_input")
+        input.performClick()
+        input.performTextInput("Ship sprint demo")
+        composeRule.waitForIdle()
+
+        input.performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+
+        assertEquals("Ship sprint demo", createdTitle)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1000dp-h700dp-land")
+    fun searchScreen_tabletStaggeredGridStacksCardsCleanlyWithoutOverlap() {
+        val now = 1_796_000_000_000L
+        val tallItem = WorkItem(
+            id = "w1",
+            title = "Very long multi-line task title that wraps across two lines on tablet cards",
+            scheduledStartMillis = now + 3_600_000L,
+            deadlineMillis = now + 86_400_000L,
+            priority = "HIGH"
+        )
+        val shortItem = WorkItem(
+            id = "w2",
+            title = "Short task",
+            priority = "LOW"
+        )
+        val thirdItem = WorkItem(
+            id = "w3",
+            title = "Another task title that should sit cleanly below without overlap",
+            scheduledStartMillis = now + 7_200_000L
+        )
+        val fourthItem = WorkItem(
+            id = "w4",
+            title = "Fourth card below tall item",
+            deadlineMillis = now + 172_800_000L
+        )
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = listOf(tallItem, shortItem, thirdItem, fourthItem),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                SearchScreen(
+                    data = data,
+                    nowMillis = now,
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onCreateWorkItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bounds1 = composeRule.onNodeWithTag("work_item_card_w1").getBoundsInRoot()
+        val bounds2 = composeRule.onNodeWithTag("work_item_card_w2").getBoundsInRoot()
+        val bounds3 = composeRule.onNodeWithTag("work_item_card_w3").getBoundsInRoot()
+        val bounds4 = composeRule.onNodeWithTag("work_item_card_w4").getBoundsInRoot()
+
+        val cards = listOf(bounds1, bounds2, bounds3, bounds4)
+        // Verify two columns exist and cards in the same column never overlap vertically
+        val leftCol = cards.filter { kotlin.math.abs((it.left - bounds1.left).value) < 10f }.sortedBy { it.top }
+        val rightCol = cards.filter { kotlin.math.abs((it.left - bounds2.left).value) < 10f }.sortedBy { it.top }
+        assertTrue("Expected cards distributed across two columns", leftCol.isNotEmpty() && rightCol.isNotEmpty())
+        for (col in listOf(leftCol, rightCol)) {
+            for (i in 0 until col.lastIndex) {
+                assertTrue(
+                    "Card ${i + 1} top (${col[i + 1].top}) should be strictly below card $i bottom (${col[i].bottom})",
+                    col[i + 1].top > col[i].bottom
+                )
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1000dp-h700dp-land")
+    fun scheduleScreen_tabletShowsOverdueAndUnscheduledInsteadOfBacklogBeyondTwoYears() {
+        val now = 1_796_000_000_000L
+        val overdue = WorkItem(
+            id = "od1",
+            title = "Missed Day 3",
+            scheduledStartMillis = now - 3 * 86_400_000L,
+            deadlineMillis = 0L
+        )
+        val unscheduled = WorkItem(
+            id = "un1",
+            title = "Someday Idea"
+        )
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = listOf(overdue, unscheduled),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                ScheduleScreen(
+                    data = data,
+                    nowMillis = now,
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onAddWorkItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("schedule_tablet_split").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_attention_panel_header").assertIsDisplayed()
+        composeRule.onNodeWithText("Overdue & Unscheduled").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Overdue (1)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Unscheduled (1)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Backlog & Beyond 2 Years").assertDoesNotExist()
+    }
+
+    @Test
+    fun workItemExpressiveCard_showsExplicitOverdueBadgeWithoutDeadlineAndWhenPastDeadline() {
+        val now = 1_796_000_000_000L
+        val pastSchedNoDeadline = WorkItem(
+            id = "past_sched",
+            title = "Day 3 Past Schedule",
+            scheduledStartMillis = now - 3 * 86_400_000L,
+            deadlineMillis = 0L
+        )
+        val pastDeadline = WorkItem(
+            id = "past_due",
+            title = "Missed Deadline",
+            deadlineMillis = now - 2 * 3_600_000L
+        )
+        val futureItem = WorkItem(
+            id = "future_ok",
+            title = "Tomorrow Task",
+            scheduledStartMillis = now + 86_400_000L,
+            deadlineMillis = 0L
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                androidx.compose.foundation.layout.Column {
+                    listOf(pastSchedNoDeadline, pastDeadline, futureItem).forEach { item ->
+                        WorkItemExpressiveCard(
+                            item = item,
+                            project = null,
+                            nowMillis = now,
+                            onStartOrPause = {},
+                            onToggleComplete = {},
+                            onClick = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("overdue_badge_past_sched", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("overdue_badge_past_due", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("overdue_badge_future_ok", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun focusScreen_prefersRecentlyPausedAndSwitchesCandidates() {
+        val now = 1_796_000_000_000L
+        val finalsPaused = WorkItem(
+            id = "finals",
+            title = "Practice Math Final",
+            status = WorkStatus.PAUSED.name,
+            scheduledStartMillis = now,
+            updatedAt = com.google.firebase.Timestamp(now / 1000L, 0)
+        )
+        val aocOverdue = WorkItem(
+            id = "aoc2",
+            title = "AOC Day 2",
+            status = WorkStatus.TODO.name,
+            deadlineMillis = now - 3 * 86_400_000L
+        )
+        val todaySecond = WorkItem(
+            id = "cookies",
+            title = "Bake Cookies",
+            status = WorkStatus.TODO.name,
+            deadlineMillis = now + 7_200_000L
+        )
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = listOf(aocOverdue, finalsPaused, todaySecond),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = finalsPaused
+        )
+        var pickedFocusId: String? = null
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                com.example.ui.screens.FocusScreen(
+                    data = data,
+                    nowMillis = now,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    isAndroid16OrAbove = false,
+                    selectedFocusItemId = pickedFocusId,
+                    onSelectFocusItem = { pickedFocusId = it },
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onCreateWorkItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Practice Math Final").assertIsDisplayed()
+        composeRule.onNodeWithTag("focus_switch_task_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focus_candidate_switcher_list").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("focus_candidate_cookies").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("cookies", pickedFocusId)
+    }
+
+    @Test
+    fun workItemDetailSheet_projectBadgeNavigatesToProject() {
+        val now = 1_796_000_000_000L
+        val proj = Project(id = "p_math", name = "Math Class")
+        val item = WorkItem(id = "w1", projectId = "p_math", title = "Review Calc")
+        var openedProject = false
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                com.example.ui.sheets.WorkItemDetailSheet(
+                    item = item,
+                    project = proj,
+                    nowMillis = now,
+                    onDismiss = {},
+                    onStartOrPause = {},
+                    onAdvancePhase = {},
+                    onComplete = {},
+                    onReopen = {},
+                    onUpdateProgress = {},
+                    onEdit = {},
+                    onDelete = {},
+                    onOpenProject = { openedProject = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("detail_project_badge").performClick()
+        assertTrue(openedProject)
+    }
+
+    @Test
+    fun settingsScreen_selectsCuratedThemeColorPreset() {
+        var currentPrefs = UserPreferences()
+        assertEquals(com.example.settings.AppThemeColorPreset.DYNAMIC, currentPrefs.themeColorPreset)
+
+        composeRule.setContent {
+            TaskPulseTheme(colorPreset = currentPrefs.themeColorPreset) {
+                SettingsScreen(
+                    userDisplayName = "Uzair",
+                    userEmail = "uzair@example.com",
+                    preferences = currentPrefs,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    onClose = {},
+                    onSetDefaultWorkMinutes = {},
+                    onSetDefaultBreakMinutes = {},
+                    onSetDefaultWorkPeriods = {},
+                    onResetFocusDefaults = {},
+                    onSetHapticsEnabled = {},
+                    onSetSmartCaptureAiEnabled = {},
+                    onSetLiveUpdateAlertsEnabled = {},
+                    onSetThemeColorPreset = { currentPrefs = currentPrefs.copy(themeColorPreset = it) },
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onSignOut = {},
+                    checkAiCoreSupport = {
+                        AiCoreDiagnosticInfo(
+                            status = AiCoreSupportStatus.UNAVAILABLE,
+                            headline = "Unavailable",
+                            summary = "Test",
+                            deviceModel = "Test",
+                            androidVersionLabel = "Android 16"
+                        )
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_color_preset_teal").performScrollTo().performClick()
+        assertEquals(com.example.settings.AppThemeColorPreset.TEAL, currentPrefs.themeColorPreset)
+    }
+
+    @Test
+    fun projectEditorSheet_displaysDayOnlyDeadlineWithoutClockTime() {
+        val eod = SharedTimeFormatting.endOfDayOffsetMillis(2, 1_796_000_000_000L)
+        val proj = Project(id = "p_day", name = "Finals", deadlineMillis = eod)
+        composeRule.setContent {
+            TaskPulseTheme {
+                ProjectEditorSheet(
+                    existingProject = proj,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val expectedText = SharedTimeFormatting.formatDateTime(eod, hasTime = false)
+        composeRule.onNodeWithText(expectedText).performScrollTo().assertIsDisplayed()
     }
 }

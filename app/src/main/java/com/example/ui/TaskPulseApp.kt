@@ -290,6 +290,7 @@ private fun AuthenticatedTaskPulse(
     val projectSortOrders by viewModel.projectSortOrders.collectAsStateWithLifecycle()
     val hideOverdueInToday by viewModel.hideOverdueInToday.collectAsStateWithLifecycle()
     val searchFilter by viewModel.searchFilter.collectAsStateWithLifecycle()
+    val selectedFocusItemId by viewModel.selectedFocusItemId.collectAsStateWithLifecycle()
     val saveableStateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -323,6 +324,8 @@ private fun AuthenticatedTaskPulse(
     var autoFocusQuickCapture by remember { mutableStateOf(false) }
 
     var inspectingWorkItemId by remember { mutableStateOf<String?>(null) }
+    var projectJumpOriginDestName by rememberSaveable { mutableStateOf<String?>(null) }
+    var projectJumpOriginItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteWorkItem by remember { mutableStateOf<WorkItem?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
@@ -531,6 +534,8 @@ private fun AuthenticatedTaskPulse(
                             item(
                                 selected = selected,
                                 onClick = {
+                                    projectJumpOriginDestName = null
+                                    projectJumpOriginItemId = null
                                     if (currentDestination != dest) {
                                         haptics.select()
                                         currentDestination = dest
@@ -811,6 +816,8 @@ private fun AuthenticatedTaskPulse(
                                     hasNotificationPermission = hasNotificationPermission,
                                     canPostPromotedLiveUpdates = canPostPromoted,
                                     isAndroid16OrAbove = Build.VERSION.SDK_INT >= 36,
+                                    selectedFocusItemId = selectedFocusItemId,
+                                    onSelectFocusItem = viewModel::selectFocusCandidate,
                                     onRequestNotificationPermission = requestNotificationPermission,
                                     onOpenLiveUpdateSettings = {
                                         context.startActivity(
@@ -935,6 +942,22 @@ private fun AuthenticatedTaskPulse(
                                     onSetProjectItemFilter = viewModel::setProjectItemFilter,
                                     projectSortOrders = projectSortOrders,
                                     onSetProjectSortOrder = viewModel::setProjectSortOrder,
+                                    onNavigateBackFromJump = if (projectJumpOriginDestName != null) {
+                                        {
+                                            val originDest = PulseDestination.entries.firstOrNull {
+                                                it.name == projectJumpOriginDestName
+                                            }
+                                            val originItemId = projectJumpOriginItemId
+                                            projectJumpOriginDestName = null
+                                            projectJumpOriginItemId = null
+                                            if (originDest != null) {
+                                                currentDestination = originDest
+                                                inspectingWorkItemId = originItemId
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    },
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
@@ -1062,6 +1085,17 @@ private fun AuthenticatedTaskPulse(
             onDelete = {
                 pendingDeleteWorkItem = inspectedItem
             },
+            onOpenProject = {
+                projectJumpOriginDestName = currentDestination.name
+                projectJumpOriginItemId = inspectedItem.id
+                inspectingWorkItemId = null
+                viewModel.setViewingArchivedProjects(inspectedProject?.archived == true)
+                viewModel.selectProject(
+                    projectId = inspectedProject?.id ?: SharedRecurrenceEngine.INBOX_ROUTE_ID,
+                    openDetail = true
+                )
+                currentDestination = PulseDestination.PROJECTS
+            },
             readOnly = inspectedProject?.archived == true
         )
     }
@@ -1102,6 +1136,7 @@ private fun AuthenticatedTaskPulse(
             onSetSmartCaptureAiEnabled = { enabled -> scope.launch { prefsStore.setSmartCaptureAiEnabled(enabled) } },
             onSetLiveUpdateAlertsEnabled = { enabled -> scope.launch { prefsStore.setLiveUpdateAlertsEnabled(enabled) } },
             onSetThemeMode = { mode -> scope.launch { prefsStore.setThemeMode(mode) } },
+            onSetThemeColorPreset = { preset -> scope.launch { prefsStore.setThemeColorPreset(preset) } },
             onSetSpacingDensity = { densityMode -> scope.launch { prefsStore.setSpacingDensity(densityMode) } },
             onSetGroupedListCards = { enabled -> scope.launch { prefsStore.setGroupedListCards(enabled) } },
             onSetFontSizePreset = { preset -> scope.launch { prefsStore.setFontSizePreset(preset) } },

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -36,16 +37,23 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -66,14 +74,14 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SegmentedCircularProgressIndicator
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
+import com.example.shared.ProjectStatsCalculator
+import com.example.shared.SharedPomodoroSnapshot
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
@@ -88,17 +96,15 @@ import com.example.wear.data.WatchProjectStats
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.data.WatchWorkStatus
 import com.example.wear.data.accentColor
-import com.example.wear.data.priorityEnum
 import com.example.wear.data.snapshot
 import com.example.wear.data.statusEnum
-import com.example.wear.ui.components.WatchDateTimePicker
 import com.example.wear.ui.components.WatchDeadlineChip
-import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.rememberNow
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
 import com.example.wear.ui.components.WatchLinearProgressBar
+import com.example.wear.ui.components.WatchOverdueChip
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
@@ -110,7 +116,6 @@ import com.example.wear.ui.theme.watchCountdownLargeStyle
 import com.example.wear.ui.theme.watchHeroSerifStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 
@@ -119,13 +124,15 @@ fun WatchFocusPage(
     data: WatchDashboardData,
     isAmbient: Boolean,
     hasNotificationPermission: Boolean,
+    selectedFocusCandidateId: String? = null,
     onRequestNotificationPermission: () -> Unit,
     onStartSession: (SharedWorkItem) -> Unit,
     onPauseSession: (SharedWorkItem) -> Unit,
     onAdvancePhase: (SharedWorkItem) -> Unit,
     onCompleteSession: (SharedWorkItem) -> Unit,
     onInspectItem: (SharedWorkItem) -> Unit,
-    onOpenAccount: () -> Unit
+    onOpenAccount: () -> Unit,
+    onOpenFocusSwitcher: () -> Unit = {}
 ) {
     val activeItem = data.activeRunningItem
     if (isAmbient && activeItem != null) {
@@ -144,24 +151,29 @@ fun WatchFocusPage(
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
-    val openItems = remember(data.workItems) {
-        data.workItems.filter { it.statusEnum() != WatchWorkStatus.DONE }
+    val nowForFocus by rememberNow(periodMillis = 60_000L)
+    val focusCandidates = remember(data.workItems, nowForFocus / 60_000L) {
+        ProjectStatsCalculator.selectFocusCandidates(
+            workItems = data.workItems,
+            nowMillis = nowForFocus,
+            maxCount = 6
+        )
     }
     val completedItems = remember(data.workItems) {
         data.workItems.filter { it.statusEnum() == WatchWorkStatus.DONE }
             .sortedByDescending { it.updatedAtMillis }
             .take(5)
     }
-    val heroCandidate = remember(data.pausedItem, openItems) {
-        data.pausedItem ?: openItems.sortedWith(
-            compareBy<SharedWorkItem> {
-                when (it.priorityEnum()) {
-                    WatchWorkPriority.HIGH -> 0
-                    WatchWorkPriority.MEDIUM -> 1
-                    WatchWorkPriority.LOW -> 2
-                }
-            }.thenBy { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
-        ).firstOrNull()
+    val heroCandidate = remember(
+        selectedFocusCandidateId,
+        data.workItems,
+        data.pausedItem,
+        focusCandidates
+    ) {
+        val chosen = selectedFocusCandidateId?.let { id ->
+            data.workItems.firstOrNull { it.id == id && it.statusEnum() != WatchWorkStatus.DONE }
+        }
+        chosen ?: data.pausedItem ?: focusCandidates.firstOrNull()
     }
 
     ScreenScaffold(
@@ -285,6 +297,8 @@ fun WatchFocusPage(
                             project = data.projectFor(heroCandidate.projectId),
                             transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
+                            canSwitch = focusCandidates.size > 1,
+                            candidateCount = focusCandidates.size,
                             onStart = {
                                 haptics.confirm()
                                 onStartSession(heroCandidate)
@@ -292,6 +306,10 @@ fun WatchFocusPage(
                             onInspect = {
                                 haptics.select()
                                 onInspectItem(heroCandidate)
+                            },
+                            onSwitchTask = {
+                                haptics.select()
+                                onOpenFocusSwitcher()
                             }
                         )
                     }
@@ -488,6 +506,108 @@ private fun ActivePomodoroHeroRing(
     }
 }
 
+internal data class WatchPomodoroArcSegment(
+    val slotIndex: Int,
+    val isBreak: Boolean,
+    val startAngle: Float,
+    val sweepAngle: Float,
+    val fillFraction: Float
+)
+
+internal fun computeWatchPomodoroArcSegments(
+    snap: SharedPomodoroSnapshot,
+    startAngle: Float = -62f,
+    totalSweepDegrees: Float = 304f,
+    gapDegrees: Float = 5f
+): List<WatchPomodoroArcSegment> {
+    val slots = snap.slots
+    if (slots.isEmpty()) {
+        return listOf(
+            WatchPomodoroArcSegment(
+                slotIndex = 0,
+                isBreak = snap.currentPhase == "BREAK",
+                startAngle = startAngle,
+                sweepAngle = totalSweepDegrees,
+                fillFraction = snap.overallFraction.coerceIn(0f, 1f)
+            )
+        )
+    }
+    val count = slots.size
+    val effectiveGap = if (count > 1) gapDegrees.coerceAtMost((totalSweepDegrees * 0.4f) / (count - 1)) else 0f
+    val usableSweep = (totalSweepDegrees - effectiveGap * (count - 1)).coerceAtLeast(count * 4f)
+    val totalMinutes = slots.sumOf { it.durationMinutes.coerceAtLeast(1L) }.toFloat().coerceAtLeast(1f)
+    var cursor = startAngle
+    return slots.mapIndexed { idx, slot ->
+        val share = slot.durationMinutes.coerceAtLeast(1L).toFloat() / totalMinutes
+        val sweep = (usableSweep * share).coerceAtLeast(2f)
+        val fill = when {
+            slot.isCompleted -> 1f
+            slot.isActive -> snap.phaseFraction.coerceIn(0f, 1f)
+            else -> 0f
+        }
+        val segment = WatchPomodoroArcSegment(
+            slotIndex = idx,
+            isBreak = slot.isBreak,
+            startAngle = cursor,
+            sweepAngle = sweep,
+            fillFraction = fill
+        )
+        cursor += sweep + effectiveGap
+        segment
+    }
+}
+
+@Composable
+private fun WatchPomodoroCircularRing(
+    snap: SharedPomodoroSnapshot,
+    activeColor: Color,
+    breakColor: Color,
+    trackColor: Color,
+    strokeWidth: Dp,
+    modifier: Modifier = Modifier
+) {
+    val latestSnap by rememberUpdatedState(snap)
+    val latestActiveColor by rememberUpdatedState(activeColor)
+    val latestBreakColor by rememberUpdatedState(breakColor)
+    val latestTrackColor by rememberUpdatedState(trackColor)
+
+    Canvas(modifier = modifier) {
+        val strokePx = strokeWidth.toPx()
+        val inset = strokePx / 2f
+        val arcSize = Size(
+            width = (size.width - strokePx).coerceAtLeast(1f),
+            height = (size.height - strokePx).coerceAtLeast(1f)
+        )
+        val topLeft = Offset(inset, inset)
+        val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+        val segments = computeWatchPomodoroArcSegments(latestSnap)
+
+        segments.forEach { segment ->
+            val segColor = if (segment.isBreak) latestBreakColor else latestActiveColor
+            drawArc(
+                color = latestTrackColor,
+                startAngle = segment.startAngle,
+                sweepAngle = segment.sweepAngle,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = stroke
+            )
+            if (segment.fillFraction > 0.002f) {
+                drawArc(
+                    color = segColor,
+                    startAngle = segment.startAngle,
+                    sweepAngle = (segment.sweepAngle * segment.fillFraction).coerceAtLeast(1.5f),
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = stroke
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ActivePomodoroProgressRing(
     item: SharedWorkItem,
@@ -495,15 +615,12 @@ private fun ActivePomodoroProgressRing(
 ) {
     val now by rememberNow(periodMillis = 1_000L)
     val snap = item.snapshot(now)
-    val ringColor = if (snap.currentPhase == "BREAK") WatchBreakMintColor else activeAccent
-    SegmentedCircularProgressIndicator(
-        segmentCount = snap.slots.size.coerceAtLeast(1),
-        progress = { snap.overallFraction },
+    WatchPomodoroCircularRing(
+        snap = snap,
+        activeColor = activeAccent,
+        breakColor = WatchBreakMintColor,
+        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         strokeWidth = 7.dp,
-        colors = ProgressIndicatorDefaults.colors(
-            indicatorColor = ringColor,
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
         modifier = Modifier
             .fillMaxSize()
             .padding(CircularProgressIndicatorDefaults.FullScreenPadding)
@@ -569,14 +686,12 @@ fun WatchAmbientFocusOverlay(
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
-        SegmentedCircularProgressIndicator(
-            segmentCount = snap.slots.size.coerceAtLeast(1),
-            progress = { snap.overallFraction },
+        WatchPomodoroCircularRing(
+            snap = snap,
+            activeColor = ringColor,
+            breakColor = ringColor.copy(alpha = 0.7f),
+            trackColor = Color.DarkGray.copy(alpha = 0.35f),
             strokeWidth = 2.5.dp,
-            colors = ProgressIndicatorDefaults.colors(
-                indicatorColor = ringColor,
-                trackColor = Color.DarkGray.copy(alpha = 0.35f)
-            ),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(CircularProgressIndicatorDefaults.FullScreenPadding)
@@ -624,8 +739,11 @@ private fun IdleHeroFocusCard(
     project: SharedProject?,
     transformation: SurfaceTransformation,
     modifier: Modifier = Modifier,
+    canSwitch: Boolean = false,
+    candidateCount: Int = 0,
     onStart: () -> Unit,
-    onInspect: () -> Unit
+    onInspect: () -> Unit,
+    onSwitchTask: () -> Unit = {}
 ) {
     val accent = item.accentColor(project)
     val snap = remember(item) { item.snapshot(0L) }
@@ -701,6 +819,194 @@ private fun IdleHeroFocusCard(
                     Text(if (isPaused) "Resume Focus" else "Start Focus")
                 }
             )
+
+            if (canSwitch) {
+                FilledTonalButton(
+                    onClick = onSwitchTask,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("watch_hero_switch_button"),
+                    icon = {
+                        Icon(
+                            imageVector = WatchSyncAndEditorIcons.SwapHoriz,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (candidateCount > 0) "Switch Task ($candidateCount)" else "Switch Task",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WatchFocusSwitcherScreen(
+    data: WatchDashboardData,
+    selectedCandidateId: String?,
+    onSelectCandidate: (SharedWorkItem) -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+    val now by rememberNow(periodMillis = 60_000L)
+    val candidates = remember(data.workItems, now / 60_000L) {
+        ProjectStatsCalculator.selectFocusCandidates(
+            workItems = data.workItems,
+            nowMillis = now,
+            maxCount = 6
+        )
+    }
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+                .testTag("watch_focus_switcher_screen")
+        ) {
+            item(key = "fs_header") {
+                Text(
+                    text = "Switch Focus",
+                    style = watchHeroSerifStyle(),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
+            item(key = "fs_subtitle") {
+                Text(
+                    text = "Due Today first • Overdue last",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (candidates.isEmpty()) {
+                item(key = "fs_empty") {
+                    Card(
+                        onClick = {},
+                        enabled = false,
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "No open tasks to focus on.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            } else {
+                items(candidates, key = { "fs_cand_${it.id}" }) { item ->
+                    val project = data.projectFor(item.projectId)
+                    val accent = item.accentColor(project)
+                    val selected = item.id == selectedCandidateId
+                    val isPaused = item.statusEnum() == WatchWorkStatus.PAUSED
+                    val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(item, now)
+                    val isToday = !isOverdue && (
+                        (item.deadlineMillis > 0L && SharedTimeFormatting.isSameDay(item.deadlineMillis, now)) ||
+                            (item.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(item.scheduledStartMillis, now))
+                        )
+                    Card(
+                        onClick = {
+                            haptics.confirm()
+                            onSelectCandidate(item)
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        border = if (selected) BorderStroke(1.5.dp, accent.accent) else null,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_focus_candidate_${item.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.accent)
+                                )
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = accent.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append(project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME)
+                                        append(" • ")
+                                        append("${item.effectiveWorkPeriods}×${item.effectiveWorkMinutes}m")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                when {
+                                    isPaused -> Text(
+                                        text = "Paused",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = accent.accent
+                                    )
+                                    isOverdue -> WatchOverdueChip()
+                                    isToday -> Text(
+                                        text = "Due Today",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = WatchBreakMintColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1338,6 +1644,9 @@ private fun WatchProjectCard(
 @Composable
 fun WatchSchedulePage(
     data: WatchDashboardData,
+    pickedDateMillis: Long? = null,
+    onConsumePickedDate: () -> Unit = {},
+    onPickDateRequested: (Long) -> Unit = {},
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit
 ) {
@@ -1366,37 +1675,19 @@ fun WatchSchedulePage(
         }
     }
 
-    var showDatePicker by remember { mutableStateOf(false) }
-    var selectedDateMillis by remember { mutableLongStateOf(0L) }
-    var pendingScrollTargetIndex by remember { mutableStateOf<Int?>(null) }
+    var selectedDateMillis by rememberSaveable { mutableLongStateOf(0L) }
 
-    LaunchedEffect(pendingScrollTargetIndex, showDatePicker) {
-        val target = pendingScrollTargetIndex ?: return@LaunchedEffect
-        if (!showDatePicker) {
+    LaunchedEffect(pickedDateMillis, timeline, dayStartIndices) {
+        val picked = pickedDateMillis ?: return@LaunchedEffect
+        if (picked > 0L) {
+            selectedDateMillis = picked
+            val dayIdx = timeline.days.indexOfFirst { day ->
+                SharedTimeFormatting.isSameDay(day.dayStartMillis, picked)
+            }.let { if (it < 0) 0 else it }
+            val target = dayStartIndices.getOrElse(dayIdx) { 0 }
             listState.scrollToItem(target)
-            pendingScrollTargetIndex = null
         }
-    }
-
-    if (showDatePicker) {
-        BackHandler { showDatePicker = false }
-        val pickerState = rememberWatchDateTimePickerState(
-            selectedDateMillis.takeIf { it > 0L } ?: now
-        )
-        WatchDateTimePicker(
-            state = pickerState,
-            dateOnly = true,
-            maxValidDate = remember(todayBucket) { LocalDate.now().plusDays(59) },
-            onPicked = { pickedMillis, _ ->
-                selectedDateMillis = pickedMillis
-                val dayIdx = timeline.days.indexOfFirst { day ->
-                    SharedTimeFormatting.isSameDay(day.dayStartMillis, pickedMillis)
-                }.let { if (it < 0) 0 else it }
-                pendingScrollTargetIndex = dayStartIndices.getOrElse(dayIdx) { 0 }
-                showDatePicker = false
-            }
-        )
-        return
+        onConsumePickedDate()
     }
 
     val showBackToToday by remember {
@@ -1437,7 +1728,7 @@ fun WatchSchedulePage(
                     FilledTonalButton(
                         onClick = {
                             haptics.select()
-                            showDatePicker = true
+                            onPickDateRequested(selectedDateMillis.takeIf { it > 0L } ?: now)
                         },
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier

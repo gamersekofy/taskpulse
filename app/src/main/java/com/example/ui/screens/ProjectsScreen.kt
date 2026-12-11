@@ -147,6 +147,7 @@ fun ProjectsScreen(
     onSetProjectItemFilter: ((String, String) -> Unit)? = null,
     projectSortOrders: Map<String, ProjectItemSortOrder> = emptyMap(),
     onSetProjectSortOrder: ((String, ProjectItemSortOrder) -> Unit)? = null,
+    onNavigateBackFromJump: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -252,8 +253,12 @@ fun ProjectsScreen(
         ).isTabletSplit
 
         if (isTwoPane) {
-            BackHandler(enabled = activeViewingArchived) {
-                updateViewingArchived(false)
+            BackHandler(enabled = onNavigateBackFromJump != null || activeViewingArchived) {
+                if (onNavigateBackFromJump != null) {
+                    onNavigateBackFromJump()
+                } else {
+                    updateViewingArchived(false)
+                }
             }
             Row(
                 modifier = Modifier
@@ -299,7 +304,7 @@ fun ProjectsScreen(
                     ProjectDetailPane(
                         stats = selectedStats,
                         nowMillis = nowMillis,
-                        canNavigateBack = false,
+                        canNavigateBack = onNavigateBackFromJump != null,
                         viewingArchived = activeViewingArchived,
                         filterForProject = { key ->
                             ProjectItemFilter.entries.firstOrNull { it.name == activeFilters[key] } ?: ProjectItemFilter.ALL
@@ -311,7 +316,7 @@ fun ProjectsScreen(
                         },
                         onSetFilter = { key, next -> updateProjectFilter(key, next) },
                         onSetSortOrder = { key, next -> updateProjectSort(key, next) },
-                        onBack = {},
+                        onBack = { onNavigateBackFromJump?.invoke() },
                         onEditProject = onEditProject,
                         onArchiveProject = onArchiveProject,
                         onUnarchiveProject = onUnarchiveProject,
@@ -333,8 +338,10 @@ fun ProjectsScreen(
         } else {
             val showingDetail = activeDetailOpen
 
-            BackHandler(enabled = showingDetail || activeViewingArchived) {
-                if (showingDetail) {
+            BackHandler(enabled = showingDetail || activeViewingArchived || onNavigateBackFromJump != null) {
+                if (onNavigateBackFromJump != null) {
+                    onNavigateBackFromJump()
+                } else if (showingDetail) {
                     updateSelectedProject(activeSelectedId, false)
                 } else if (activeViewingArchived) {
                     updateViewingArchived(false)
@@ -382,7 +389,11 @@ fun ProjectsScreen(
                             onSetFilter = { key, next -> updateProjectFilter(key, next) },
                             onSetSortOrder = { key, next -> updateProjectSort(key, next) },
                             onBack = {
-                                updateSelectedProject(activeSelectedId, false)
+                                if (onNavigateBackFromJump != null) {
+                                    onNavigateBackFromJump()
+                                } else {
+                                    updateSelectedProject(activeSelectedId, false)
+                                }
                             },
                             onEditProject = onEditProject,
                             onArchiveProject = onArchiveProject,

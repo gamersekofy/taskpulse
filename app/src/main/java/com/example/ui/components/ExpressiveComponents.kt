@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Coffee
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -72,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -80,6 +83,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +98,8 @@ import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.shared.SharedDeadlineUrgency
 import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTimeFormatting
+import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.TimeFormatting
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CardGroupPosition
@@ -582,6 +588,16 @@ fun WorkItemExpressiveCard(
     )
     val isDone = item.statusEnum == WorkStatus.DONE
     val isRunning = item.statusEnum == WorkStatus.IN_PROGRESS
+    val isOverdue = !isDone && SharedWorkspaceFilter.isWorkItemOverdue(
+        status = item.status,
+        scheduledStartMillis = item.scheduledStartMillis,
+        deadlineMillis = item.deadlineMillis,
+        nowMillis = nowMillis
+    )
+    val isDeadlineOverdue = !isDone && item.deadlineMillis in 1L until nowMillis
+    val startOfTodayMillis = remember(nowMillis) {
+        SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
+    }
     val snap = item.computePomodoroSnapshot(nowMillis)
     val isBreak = snap.currentPhase == PomodoroPhase.BREAK
     val mintTone = if (darkTheme) DarkMintTertiary else MintTertiary
@@ -596,10 +612,16 @@ fun WorkItemExpressiveCard(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "item_progress"
     )
+    val overdueContainerTint = lerp(
+        MaterialTheme.colorScheme.surfaceContainerLow,
+        MaterialTheme.colorScheme.errorContainer,
+        0.18f
+    )
     val cardColor by animateColorAsState(
         targetValue = when {
             isRunning -> MaterialTheme.colorScheme.surfaceContainer
             isDone -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f)
+            isOverdue -> overdueContainerTint
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
         label = "card_bg"
@@ -613,11 +635,13 @@ fun WorkItemExpressiveCard(
         border = BorderStroke(
             width = when {
                 isRunning -> 1.5.dp
+                isOverdue -> 1.25.dp
                 connectedCards -> 0.75.dp
                 else -> 1.dp
             },
             color = when {
                 isRunning -> accent.copy(alpha = 0.8f)
+                isOverdue -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
                 connectedCards -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
@@ -867,8 +891,34 @@ fun WorkItemExpressiveCard(
                     horizontalArrangement = Arrangement.spacedBy(density.chipHorizontalSpacing),
                     verticalArrangement = Arrangement.spacedBy(density.chipVerticalSpacing)
                 ) {
+                    if (isOverdue && !isDeadlineOverdue) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.testTag("overdue_badge_${item.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Overdue",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                    }
+
                     if (item.scheduledStartMillis > 0L) {
                         val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
+                        val scheduleMissed = isOverdue && item.scheduledStartMillis < startOfTodayMillis
                         MetaPill(
                             icon = Icons.Rounded.Schedule,
                             text = TimeFormatting.formatScheduleWindow(
@@ -877,7 +927,17 @@ fun WorkItemExpressiveCard(
                                 nowMillis = nowMillis,
                                 scheduleHasTime = item.scheduleHasTime,
                                 is24Hour = is24Hour
-                            )
+                            ),
+                            containerColor = if (scheduleMissed) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (scheduleMissed) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
 
@@ -904,7 +964,8 @@ fun WorkItemExpressiveCard(
                     DeadlineBadge(
                         deadlineMillis = item.deadlineMillis,
                         nowMillis = nowMillis,
-                        isDone = isDone
+                        isDone = isDone,
+                        modifier = if (isDeadlineOverdue) Modifier.testTag("overdue_badge_${item.id}") else Modifier
                     )
 
                     if (item.priorityEnum == WorkPriority.HIGH && !isDone) {
@@ -936,15 +997,33 @@ fun WorkItemExpressiveCard(
 }
 
 @Composable
-fun ProjectAccentBadge(project: Project) {
+fun ProjectAccentBadge(
+    project: Project,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
     val darkTheme = LocalIsDarkTheme.current
     Surface(
         shape = RoundedCornerShape(50),
         color = project.accent.badgeContainerColor(darkTheme),
-        contentColor = project.accent.badgeContentColor(darkTheme)
+        contentColor = project.accent.badgeContentColor(darkTheme),
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(
+                start = 10.dp,
+                end = if (onClick != null) 7.dp else 10.dp,
+                top = if (onClick != null) 6.dp else 4.dp,
+                bottom = if (onClick != null) 6.dp else 4.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -959,19 +1038,43 @@ fun ProjectAccentBadge(project: Project) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Open ${project.name}",
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
 }
 
 @Composable
-fun InboxAccentBadge() {
+fun InboxAccentBadge(
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(
+                start = 10.dp,
+                end = if (onClick != null) 7.dp else 10.dp,
+                top = if (onClick != null) 6.dp else 4.dp,
+                bottom = if (onClick != null) 6.dp else 4.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -986,6 +1089,13 @@ fun InboxAccentBadge() {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Open Inbox",
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
 }
@@ -994,7 +1104,8 @@ fun InboxAccentBadge() {
 fun DeadlineBadge(
     deadlineMillis: Long,
     nowMillis: Long,
-    isDone: Boolean
+    isDone: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
     val display = TimeFormatting.formatDeadlineCountdown(deadlineMillis, nowMillis, isDone, is24Hour = is24Hour)
@@ -1016,7 +1127,8 @@ fun DeadlineBadge(
     Surface(
         shape = RoundedCornerShape(50),
         color = bg,
-        contentColor = fg
+        contentColor = fg,
+        modifier = modifier
     ) {
         Text(
             text = display.label,
@@ -1027,11 +1139,16 @@ fun DeadlineBadge(
 }
 
 @Composable
-private fun MetaPill(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+private fun MetaPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
+) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        color = containerColor,
+        contentColor = contentColor
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

@@ -132,6 +132,7 @@ import androidx.compose.foundation.lazy.items
 import com.example.data.toShared
 import com.example.shared.SchedulingValidators
 import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTimeFormatting
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
 import com.example.ui.components.InboxAccentBadge
@@ -244,6 +245,13 @@ fun ProjectEditorSheet(
     var selectedColor by remember(existingProject) { mutableStateOf(existingProject?.accent ?: ProjectColor.CORAL) }
     var selectedIcon by remember(existingProject) { mutableStateOf(existingProject?.icon ?: ProjectIcon.ROCKET) }
     var deadlineMillis by remember(existingProject) { mutableLongStateOf(existingProject?.deadlineMillis ?: 0L) }
+    var deadlineHasTime by remember(existingProject) {
+        mutableStateOf(
+            existingProject != null &&
+                existingProject.deadlineMillis > 0L &&
+                !SharedTimeFormatting.isEndOfDayAnchor(existingProject.deadlineMillis)
+        )
+    }
     var deadlinePreset by remember(existingProject) {
         mutableStateOf(
             if ((existingProject?.deadlineMillis ?: 0L) <= 0L) ProjectDeadlinePreset.NONE
@@ -483,7 +491,11 @@ fun ProjectEditorSheet(
             Text("Target Project Deadline", style = MaterialTheme.typography.titleSmall)
             if (deadlineMillis > 0L) {
                 Text(
-                    text = TimeFormatting.formatDateTime(deadlineMillis, is24Hour = is24Hour),
+                    text = TimeFormatting.formatDateTime(
+                        deadlineMillis,
+                        hasTime = deadlineHasTime,
+                        is24Hour = is24Hour
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -507,14 +519,17 @@ fun ProjectEditorSheet(
                                 ProjectDeadlinePreset.NONE -> {
                                     deadlinePreset = preset
                                     deadlineMillis = 0L
+                                    deadlineHasTime = false
                                 }
                                 ProjectDeadlinePreset.THREE_DAYS -> {
                                     deadlinePreset = preset
                                     deadlineMillis = endOfDayPlusDays(3)
+                                    deadlineHasTime = false
                                 }
                                 ProjectDeadlinePreset.NEXT_WEEK -> {
                                     deadlinePreset = preset
                                     deadlineMillis = endOfDayPlusDays(7)
+                                    deadlineHasTime = false
                                 }
                                 ProjectDeadlinePreset.CUSTOM -> {
                                     showDateTimePicker = true
@@ -568,11 +583,12 @@ fun ProjectEditorSheet(
     if (showDateTimePicker) {
         DateTimePickerModal(
             initialMillis = if (deadlineMillis > 0L) deadlineMillis else endOfDayPlusDays(2),
-            allowDateOnly = false,
+            allowDateOnly = true,
             onDismiss = { showDateTimePicker = false },
-            onConfirm = { picked, _ ->
+            onConfirm = { picked, pickedHasTime ->
                 haptics.confirm()
                 deadlineMillis = picked
+                deadlineHasTime = pickedHasTime
                 deadlinePreset = ProjectDeadlinePreset.CUSTOM
                 showDateTimePicker = false
             }
@@ -1792,7 +1808,7 @@ private fun PomodoroCountStepper(
 ) {
     var isEditingNumber by remember { mutableStateOf(false) }
     var hasReceivedFocus by remember { mutableStateOf(false) }
-    var textFieldValue by remember(value) {
+    var textFieldValue by remember {
         val text = value.toString()
         mutableStateOf(TextFieldValue(text = text, selection = TextRange(0, text.length)))
     }
@@ -1808,6 +1824,13 @@ private fun PomodoroCountStepper(
         hasReceivedFocus = false
         isEditingNumber = false
         keyboardController?.hide()
+    }
+
+    LaunchedEffect(value, isEditingNumber) {
+        if (!isEditingNumber) {
+            val text = value.toString()
+            textFieldValue = TextFieldValue(text = text, selection = TextRange(text.length))
+        }
     }
 
     LaunchedEffect(isEditingNumber) {
@@ -1864,10 +1887,14 @@ private fun PomodoroCountStepper(
                             value = textFieldValue,
                             onValueChange = { incoming ->
                                 val digits = incoming.text.filter { it.isDigit() }.take(3)
-                                val nextSelection = TextRange(
-                                    incoming.selection.start.coerceIn(0, digits.length),
-                                    incoming.selection.end.coerceIn(0, digits.length)
-                                )
+                                val nextSelection = if (digits == incoming.text) {
+                                    TextRange(
+                                        incoming.selection.start.coerceIn(0, digits.length),
+                                        incoming.selection.end.coerceIn(0, digits.length)
+                                    )
+                                } else {
+                                    TextRange(digits.length)
+                                }
                                 textFieldValue = TextFieldValue(text = digits, selection = nextSelection)
                                 digits.toIntOrNull()?.let { n ->
                                     if (n in min..max) onChange(n)
@@ -1967,6 +1994,7 @@ fun WorkItemDetailSheet(
     onUpdateProgress: (Long) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onOpenProject: (() -> Unit)? = null,
     readOnly: Boolean = false
 ) {
     val haptics = rememberExpressiveHaptics()
@@ -2008,9 +2036,26 @@ fun WorkItemDetailSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (project != null) {
-                    ProjectAccentBadge(project = project)
+                    ProjectAccentBadge(
+                        project = project,
+                        onClick = onOpenProject?.let { open ->
+                            {
+                                haptics.select()
+                                open()
+                            }
+                        },
+                        modifier = Modifier.testTag("detail_project_badge")
+                    )
                 } else {
-                    InboxAccentBadge()
+                    InboxAccentBadge(
+                        onClick = onOpenProject?.let { open ->
+                            {
+                                haptics.select()
+                                open()
+                            }
+                        },
+                        modifier = Modifier.testTag("detail_project_badge")
+                    )
                 }
                 if (readOnly) {
                     Surface(

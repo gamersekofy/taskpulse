@@ -59,4 +59,34 @@ class SharedTimeFormattingTest {
     fun formatDateTimeReturnsNotSetForZero() {
         assertEquals("Not set", SharedTimeFormatting.formatDateTime(0L, hasTime = false))
     }
+
+    @Test
+    fun dateOnlyDeadlineCountdownFormatsWithoutClockTime() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 10, 9, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val todayEnd = SharedTimeFormatting.endOfDayOffsetMillis(0, now)
+        val tomorrowEnd = SharedTimeFormatting.endOfDayOffsetMillis(1, now)
+        val threeDaysEnd = SharedTimeFormatting.endOfDayOffsetMillis(3, now)
+        val timedTomorrow = Calendar.getInstance().apply {
+            timeInMillis = tomorrowEnd
+            set(Calendar.HOUR_OF_DAY, 14)
+            set(Calendar.MINUTE, 30)
+            set(Calendar.SECOND, 0)
+        }.timeInMillis
+
+        assertTrue(SharedTimeFormatting.isEndOfDayAnchor(todayEnd))
+        assertFalse(SharedTimeFormatting.isEndOfDayAnchor(timedTomorrow))
+
+        val todayDisplay = SharedTimeFormatting.formatDeadlineCountdown(todayEnd, now, isDone = false, is24Hour = true)
+        val tomorrowDisplay = SharedTimeFormatting.formatDeadlineCountdown(tomorrowEnd, now, isDone = false, is24Hour = true)
+        val futureDisplay = SharedTimeFormatting.formatDeadlineCountdown(threeDaysEnd, now, isDone = false, is24Hour = true)
+        val timedDisplay = SharedTimeFormatting.formatDeadlineCountdown(timedTomorrow, now, isDone = false, is24Hour = true)
+
+        assertEquals("Due Today", todayDisplay.label)
+        assertEquals("Due Tomorrow", tomorrowDisplay.label)
+        assertFalse(futureDisplay.label.contains("23:59"))
+        assertTrue(timedDisplay.label.contains("14:30"))
+    }
 }

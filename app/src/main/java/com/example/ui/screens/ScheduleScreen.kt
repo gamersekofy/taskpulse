@@ -203,13 +203,36 @@ fun ScheduleScreen(
         rows to idxMap
     }
 
+    val sharedWorkItems = remember(data.workItems) { data.workItems.map { it.toShared() } }
+    val todayAgenda = remember(sharedWorkItems, nowMillis) {
+        SharedWorkspaceFilter.buildTodayAgenda(
+            activeWorkItems = sharedWorkItems,
+            nowMillis = nowMillis
+        )
+    }
+    val overdueItems = remember(todayAgenda, itemById) {
+        todayAgenda.overdueItems.mapNotNull { itemById[it.id] }
+    }
     val unscheduledItems = remember(timeline.unscheduledBacklog, itemById) {
         timeline.unscheduledBacklog.mapNotNull { itemById[it.id] }
     }
     val beyondHorizonItems = remember(timeline.beyondHorizonItems, itemById) {
         timeline.beyondHorizonItems.mapNotNull { itemById[it.id] }
     }
-    val unscheduledCount = unscheduledItems.size + beyondHorizonItems.size
+    val unscheduledAndLaterItems = remember(unscheduledItems, beyondHorizonItems) {
+        unscheduledItems + beyondHorizonItems
+    }
+    val attentionCount = overdueItems.size + unscheduledAndLaterItems.size
+    val attentionSubtitle = remember(overdueItems.size, unscheduledAndLaterItems.size) {
+        when {
+            overdueItems.isEmpty() && unscheduledAndLaterItems.isEmpty() ->
+                "Everything on your schedule is on track"
+            else -> buildList {
+                if (overdueItems.isNotEmpty()) add("${overdueItems.size} overdue")
+                if (unscheduledAndLaterItems.isNotEmpty()) add("${unscheduledAndLaterItems.size} unscheduled")
+            }.joinToString(" • ")
+        }
+    }
 
     var selectedDayMillis by rememberSaveable { mutableStateOf(startOfTodayMillis) }
     var displayedMonthStartMillis by rememberSaveable {
@@ -334,7 +357,7 @@ fun ScheduleScreen(
                             horizonEndMillis = horizonEndMillis,
                             dottedDayStarts = timeline.dottedDayStarts,
                             isExpanded = isCalendarExpanded,
-                            unscheduledCount = unscheduledCount,
+                            unscheduledCount = attentionCount,
                             showDivider = false,
                             showBacklogBadge = false,
                             onToggleExpanded = {
@@ -361,21 +384,27 @@ fun ScheduleScreen(
                         )
                     }
 
-                    // Tablet Backlog & Beyond-2-Years inline panel
+                    // Tablet Overdue & Unscheduled attention panel
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("schedule_attention_panel_header"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Backlog & Beyond 2 Years",
+                                text = "Overdue & Unscheduled",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "$unscheduledCount open items outside timeline",
+                                text = attentionSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (overdueItems.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         TextButton(
@@ -391,14 +420,14 @@ fun ScheduleScreen(
                         }
                     }
 
-                    if (beyondHorizonItems.isNotEmpty()) {
+                    if (overdueItems.isNotEmpty()) {
                         Text(
-                            text = "Beyond 2 Years (${beyondHorizonItems.size})",
+                            text = "Overdue (${overdueItems.size})",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.error
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(if (connectedCards) 2.dp else 8.dp)) {
-                            beyondHorizonItems.forEachIndexed { idx, item ->
+                            overdueItems.forEachIndexed { idx, item ->
                                 WorkItemExpressiveCard(
                                     item = item,
                                     project = data.projectFor(item.projectId),
@@ -411,20 +440,20 @@ fun ScheduleScreen(
                                     onPostpone = { onPostponeItem(item) },
                                     onDuplicate = { onDuplicateItem(item) },
                                     onDelete = { onDeleteItem(item) },
-                                    cardPosition = CardGroupPosition.forIndex(idx, beyondHorizonItems.size)
+                                    cardPosition = CardGroupPosition.forIndex(idx, overdueItems.size)
                                 )
                             }
                         }
                     }
 
-                    if (unscheduledItems.isNotEmpty()) {
+                    if (unscheduledAndLaterItems.isNotEmpty()) {
                         Text(
-                            text = "Unscheduled (${unscheduledItems.size})",
+                            text = "Unscheduled (${unscheduledAndLaterItems.size})",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(if (connectedCards) 2.dp else 8.dp)) {
-                            unscheduledItems.forEachIndexed { idx, item ->
+                            unscheduledAndLaterItems.forEachIndexed { idx, item ->
                                 WorkItemExpressiveCard(
                                     item = item,
                                     project = data.projectFor(item.projectId),
@@ -437,16 +466,16 @@ fun ScheduleScreen(
                                     onPostpone = { onPostponeItem(item) },
                                     onDuplicate = { onDuplicateItem(item) },
                                     onDelete = { onDeleteItem(item) },
-                                    cardPosition = CardGroupPosition.forIndex(idx, unscheduledItems.size)
+                                    cardPosition = CardGroupPosition.forIndex(idx, unscheduledAndLaterItems.size)
                                 )
                             }
                         }
                     }
 
-                    if (unscheduledCount == 0) {
+                    if (attentionCount == 0) {
                         EmptyStateCard(
-                            title = "Everything is scheduled",
-                            subtitle = "All open work items have dates inside the 2-year timeline."
+                            title = "All caught up",
+                            subtitle = "No overdue or unscheduled work items right now."
                         )
                     }
                 }
@@ -517,7 +546,7 @@ fun ScheduleScreen(
                         horizonEndMillis = horizonEndMillis,
                         dottedDayStarts = timeline.dottedDayStarts,
                         isExpanded = isCalendarExpanded,
-                        unscheduledCount = unscheduledCount,
+                        unscheduledCount = attentionCount,
                         onToggleExpanded = {
                             haptics.select()
                             isCalendarExpanded = !isCalendarExpanded
@@ -623,11 +652,15 @@ fun ScheduleScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Backlog & Beyond 2 Years", style = MaterialTheme.typography.headlineSmall)
+                        Text("Overdue & Unscheduled", style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            text = "$unscheduledCount open items outside the 2-year calendar",
+                            text = attentionSubtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (overdueItems.isNotEmpty()) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                     TextButton(
@@ -649,15 +682,15 @@ fun ScheduleScreen(
                         .heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (beyondHorizonItems.isNotEmpty()) {
+                    if (overdueItems.isNotEmpty()) {
                         item {
                             Text(
-                                text = "Beyond 2 Years (${beyondHorizonItems.size})",
+                                text = "Overdue (${overdueItems.size})",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
-                        items(beyondHorizonItems, key = { "beyond_${it.id}" }) { item ->
+                        items(overdueItems, key = { "sheet_overdue_${it.id}" }) { item ->
                             WorkItemExpressiveCard(
                                 item = item,
                                 project = data.projectFor(item.projectId),
@@ -683,15 +716,15 @@ fun ScheduleScreen(
                         }
                     }
 
-                    if (unscheduledItems.isNotEmpty()) {
+                    if (unscheduledAndLaterItems.isNotEmpty()) {
                         item {
                             Text(
-                                text = "Unscheduled (${unscheduledItems.size})",
+                                text = "Unscheduled (${unscheduledAndLaterItems.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        items(unscheduledItems, key = { "backlog_${it.id}" }) { item ->
+                        items(unscheduledAndLaterItems, key = { "backlog_${it.id}" }) { item ->
                             WorkItemExpressiveCard(
                                 item = item,
                                 project = data.projectFor(item.projectId),
@@ -717,11 +750,11 @@ fun ScheduleScreen(
                         }
                     }
 
-                    if (unscheduledCount == 0) {
+                    if (attentionCount == 0) {
                         item {
                             EmptyStateCard(
-                                title = "Everything is scheduled",
-                                subtitle = "All open work items have dates inside the 2-year timeline."
+                                title = "All caught up",
+                                subtitle = "No overdue or unscheduled work items right now."
                             )
                         }
                     }

@@ -22,7 +22,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.compose.ui.graphics.Color
 import com.example.settings.AppFontSizePreset
+import com.example.settings.AppThemeColorPreset
 import com.example.settings.UiDensityMode
 
 enum class CardGroupPosition {
@@ -169,23 +171,263 @@ val CompactTaskPulseShapes = Shapes(
     extraLarge = RoundedCornerShape(24.dp)
 )
 
+internal fun colorSchemeForPreset(
+    preset: AppThemeColorPreset,
+    darkTheme: Boolean
+) = when (preset) {
+    AppThemeColorPreset.DYNAMIC, AppThemeColorPreset.CORAL ->
+        if (darkTheme) ExpressiveDarkColorScheme else ExpressiveLightColorScheme
+
+    AppThemeColorPreset.INDIGO -> if (darkTheme) {
+        darkColorScheme(
+            primary = DarkIndigoSecondary,
+            onPrimary = DarkOnIndigoSecondary,
+            primaryContainer = DarkIndigoContainer,
+            onPrimaryContainer = DarkOnIndigoContainer,
+            secondary = DarkSkyAccent,
+            onSecondary = Color(0xFF003351),
+            secondaryContainer = DarkSkyContainer,
+            onSecondaryContainer = DarkOnSkyContainer,
+            tertiary = DarkMintTertiary,
+            onTertiary = DarkOnMintTertiary,
+            tertiaryContainer = DarkMintContainer,
+            onTertiaryContainer = DarkOnMintContainer,
+            background = Color(0xFF10121E),
+            onBackground = Color(0xFFECEEFE),
+            surface = Color(0xFF10121E),
+            onSurface = Color(0xFFECEEFE),
+            surfaceVariant = Color(0xFF202337),
+            onSurfaceVariant = Color(0xFFAAB0CB),
+            surfaceContainerLowest = Color(0xFF0B0D16),
+            surfaceContainerLow = Color(0xFF171A2A),
+            surfaceContainer = Color(0xFF202337),
+            surfaceContainerHigh = Color(0xFF2A2E47),
+            outline = Color(0xFF454B6B),
+            error = DarkErrorRed
+        )
+    } else {
+        lightColorScheme(
+            primary = IndigoSecondary,
+            onPrimary = OnIndigoSecondary,
+            primaryContainer = IndigoContainer,
+            onPrimaryContainer = OnIndigoContainer,
+            secondary = SkyAccent,
+            onSecondary = Color.White,
+            secondaryContainer = SkyContainer,
+            onSecondaryContainer = OnSkyContainer,
+            tertiary = MintTertiary,
+            onTertiary = OnMintTertiary,
+            tertiaryContainer = MintContainer,
+            onTertiaryContainer = OnMintContainer,
+            background = Color(0xFFF8F9FF),
+            onBackground = Color(0xFF181A28),
+            surface = Color(0xFFF8F9FF),
+            onSurface = Color(0xFF181A28),
+            surfaceVariant = Color(0xFFEBEEFC),
+            onSurfaceVariant = Color(0xFF535872),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFF2F4FF),
+            surfaceContainer = Color(0xFFEBEEFC),
+            surfaceContainerHigh = Color(0xFFE1E5F8),
+            outline = Color(0xFFC5CAE3),
+            error = ErrorRed,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+
+    AppThemeColorPreset.EMERALD -> if (darkTheme) {
+        darkColorScheme(
+            primary = DarkMintTertiary,
+            onPrimary = DarkOnMintTertiary,
+            primaryContainer = DarkMintContainer,
+            onPrimaryContainer = DarkOnMintContainer,
+            secondary = DarkSkyAccent,
+            onSecondary = Color(0xFF003351),
+            secondaryContainer = DarkSkyContainer,
+            onSecondaryContainer = DarkOnSkyContainer,
+            tertiary = DarkAmberUrgent,
+            onTertiary = Color(0xFF451A03),
+            tertiaryContainer = DarkAmberContainer,
+            onTertiaryContainer = DarkOnAmberContainer,
+            background = Color(0xFF0D1714),
+            onBackground = Color(0xFFE7F5EF),
+            surface = Color(0xFF0D1714),
+            onSurface = Color(0xFFE7F5EF),
+            surfaceVariant = Color(0xFF1A2924),
+            onSurfaceVariant = Color(0xFFA0BFB4),
+            surfaceContainerLowest = Color(0xFF08100D),
+            surfaceContainerLow = Color(0xFF13201C),
+            surfaceContainer = Color(0xFF1A2924),
+            surfaceContainerHigh = Color(0xFF23352F),
+            outline = Color(0xFF3E5950),
+            error = DarkErrorRed
+        )
+    } else {
+        lightColorScheme(
+            primary = MintTertiary,
+            onPrimary = OnMintTertiary,
+            primaryContainer = MintContainer,
+            onPrimaryContainer = OnMintContainer,
+            secondary = SkyAccent,
+            onSecondary = Color.White,
+            secondaryContainer = SkyContainer,
+            onSecondaryContainer = OnSkyContainer,
+            tertiary = AmberUrgent,
+            onTertiary = Color.White,
+            tertiaryContainer = AmberContainer,
+            onTertiaryContainer = OnAmberContainer,
+            background = Color(0xFFF6FCF9),
+            onBackground = Color(0xFF13221D),
+            surface = Color(0xFFF6FCF9),
+            onSurface = Color(0xFF13221D),
+            surfaceVariant = Color(0xFFE4F4ED),
+            onSurfaceVariant = Color(0xFF49645A),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFEEF9F4),
+            surfaceContainer = Color(0xFFE4F4ED),
+            surfaceContainerHigh = Color(0xFFD7EDE3),
+            outline = Color(0xFFB5D6C8),
+            error = ErrorRed,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+
+    AppThemeColorPreset.TEAL -> if (darkTheme) {
+        darkColorScheme(
+            primary = DarkSkyAccent,
+            onPrimary = Color(0xFF003351),
+            primaryContainer = DarkSkyContainer,
+            onPrimaryContainer = DarkOnSkyContainer,
+            secondary = DarkCoralPrimary,
+            onSecondary = DarkOnCoralPrimary,
+            secondaryContainer = DarkCoralContainer,
+            onSecondaryContainer = DarkOnCoralContainer,
+            tertiary = DarkMintTertiary,
+            onTertiary = DarkOnMintTertiary,
+            tertiaryContainer = DarkMintContainer,
+            onTertiaryContainer = DarkOnMintContainer,
+            background = Color(0xFF0C151D),
+            onBackground = Color(0xFFEAF3FA),
+            surface = Color(0xFF0C151D),
+            onSurface = Color(0xFFEAF3FA),
+            surfaceVariant = Color(0xFF192633),
+            onSurfaceVariant = Color(0xFF9FB4C7),
+            surfaceContainerLowest = Color(0xFF070E14),
+            surfaceContainerLow = Color(0xFF131E29),
+            surfaceContainer = Color(0xFF192633),
+            surfaceContainerHigh = Color(0xFF223344),
+            outline = Color(0xFF3E5368),
+            error = DarkErrorRed
+        )
+    } else {
+        lightColorScheme(
+            primary = SkyAccent,
+            onPrimary = Color.White,
+            primaryContainer = SkyContainer,
+            onPrimaryContainer = OnSkyContainer,
+            secondary = CoralPrimary,
+            onSecondary = OnCoralPrimary,
+            secondaryContainer = CoralContainer,
+            onSecondaryContainer = OnCoralContainer,
+            tertiary = MintTertiary,
+            onTertiary = OnMintTertiary,
+            tertiaryContainer = MintContainer,
+            onTertiaryContainer = OnMintContainer,
+            background = Color(0xFFF6FAFE),
+            onBackground = Color(0xFF121F2B),
+            surface = Color(0xFFF6FAFE),
+            onSurface = Color(0xFF121F2B),
+            surfaceVariant = Color(0xFFE5F0FA),
+            onSurfaceVariant = Color(0xFF4A6073),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFEEF5FC),
+            surfaceContainer = Color(0xFFE5F0FA),
+            surfaceContainerHigh = Color(0xFFD9E9F7),
+            outline = Color(0xFFB7CDE0),
+            error = ErrorRed,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+
+    AppThemeColorPreset.AMBER -> if (darkTheme) {
+        darkColorScheme(
+            primary = DarkAmberUrgent,
+            onPrimary = Color(0xFF451A03),
+            primaryContainer = DarkAmberContainer,
+            onPrimaryContainer = DarkOnAmberContainer,
+            secondary = DarkIndigoSecondary,
+            onSecondary = DarkOnIndigoSecondary,
+            secondaryContainer = DarkIndigoContainer,
+            onSecondaryContainer = DarkOnIndigoContainer,
+            tertiary = DarkMintTertiary,
+            onTertiary = DarkOnMintTertiary,
+            tertiaryContainer = DarkMintContainer,
+            onTertiaryContainer = DarkOnMintContainer,
+            background = Color(0xFF19140E),
+            onBackground = Color(0xFFF9F1E4),
+            surface = Color(0xFF19140E),
+            onSurface = Color(0xFFF9F1E4),
+            surfaceVariant = Color(0xFF2A2218),
+            onSurfaceVariant = Color(0xFFC8BA9F),
+            surfaceContainerLowest = Color(0xFF110D08),
+            surfaceContainerLow = Color(0xFF221B12),
+            surfaceContainer = Color(0xFF2A2218),
+            surfaceContainerHigh = Color(0xFF362C1F),
+            outline = Color(0xFF594B37),
+            error = DarkErrorRed
+        )
+    } else {
+        lightColorScheme(
+            primary = AmberUrgent,
+            onPrimary = Color.White,
+            primaryContainer = AmberContainer,
+            onPrimaryContainer = OnAmberContainer,
+            secondary = IndigoSecondary,
+            onSecondary = OnIndigoSecondary,
+            secondaryContainer = IndigoContainer,
+            onSecondaryContainer = OnIndigoContainer,
+            tertiary = MintTertiary,
+            onTertiary = OnMintTertiary,
+            tertiaryContainer = MintContainer,
+            onTertiaryContainer = OnMintContainer,
+            background = Color(0xFFFFFCF6),
+            onBackground = Color(0xFF241B0F),
+            surface = Color(0xFFFFFCF6),
+            onSurface = Color(0xFF241B0F),
+            surfaceVariant = Color(0xFFFBF0DA),
+            onSurfaceVariant = Color(0xFF6A583E),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFFFF7E8),
+            surfaceContainer = Color(0xFFFBF0DA),
+            surfaceContainerHigh = Color(0xFFF5E6C9),
+            outline = Color(0xFFDECBA8),
+            error = ErrorRed,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TaskPulseTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    colorPreset: AppThemeColorPreset = AppThemeColorPreset.DYNAMIC,
     densityMode: UiDensityMode = UiDensityMode.RELAXED,
     fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM,
     connectedListCards: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        colorPreset == AppThemeColorPreset.DYNAMIC && dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> ExpressiveDarkColorScheme
-        else -> ExpressiveLightColorScheme
+        else -> colorSchemeForPreset(colorPreset, darkTheme)
     }
     val densityTokens = if (densityMode == UiDensityMode.COMPACT) {
         PulseDensityTokens.Compact

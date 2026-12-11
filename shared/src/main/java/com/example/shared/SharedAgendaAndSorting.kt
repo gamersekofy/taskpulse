@@ -139,22 +139,41 @@ object SharedWorkspaceFilter {
         return items.sortedWith(comparator)
     }
 
+    fun isWorkItemOverdue(
+        item: SharedWorkItem,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean = isWorkItemOverdue(
+        status = item.status,
+        scheduledStartMillis = item.scheduledStartMillis,
+        deadlineMillis = item.deadlineMillis,
+        nowMillis = nowMillis
+    )
+
+    fun isWorkItemOverdue(
+        status: String,
+        scheduledStartMillis: Long,
+        deadlineMillis: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (status == "DONE") return false
+        val startOfToday = SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
+        val isDeadlineOverdue = deadlineMillis in 1L until nowMillis
+        val isPastScheduledWithoutFutureDeadline =
+            deadlineMillis == 0L && scheduledStartMillis in 1L until startOfToday
+        return isDeadlineOverdue || isPastScheduledWithoutFutureDeadline
+    }
+
     fun buildTodayAgenda(
         activeWorkItems: List<SharedWorkItem>,
         nowMillis: Long = System.currentTimeMillis()
     ): TodayAgendaBreakdown {
-        val startOfToday = SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
         val openItems = activeWorkItems.filter { it.status != "DONE" }
 
         val overdue = ArrayList<SharedWorkItem>()
         val today = ArrayList<SharedWorkItem>()
 
         for (item in openItems) {
-            val isDeadlineOverdue = item.deadlineMillis in 1L until nowMillis
-            val isPastScheduledWithoutFutureDeadline =
-                item.deadlineMillis == 0L && item.scheduledStartMillis in 1L until startOfToday
-
-            if (isDeadlineOverdue || isPastScheduledWithoutFutureDeadline) {
+            if (isWorkItemOverdue(item, nowMillis)) {
                 overdue += item
             } else {
                 val scheduledToday = item.scheduledStartMillis > 0L &&

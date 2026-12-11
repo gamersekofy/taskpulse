@@ -83,6 +83,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -842,15 +845,27 @@ internal fun QuickCaptureCard(
                     .focusRequester(focusRequester)
                     .onFocusChanged { focusState -> isFocused = focusState.isFocused }
                     .onPreviewKeyEvent { keyEvent ->
+                        val nativeKeyCode = keyEvent.nativeKeyEvent.keyCode
                         val isEscape = keyEvent.key == Key.Escape ||
-                            keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE
-                        if (isEscape) {
-                            if (keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp) {
-                                blurQuickCapture()
+                            nativeKeyCode == android.view.KeyEvent.KEYCODE_ESCAPE
+                        val isEnter = keyEvent.key == Key.Enter ||
+                            keyEvent.key == Key.NumPadEnter ||
+                            nativeKeyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                            nativeKeyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                        when {
+                            isEscape -> {
+                                if (keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp) {
+                                    blurQuickCapture()
+                                }
+                                true
                             }
-                            true
-                        } else {
-                            false
+                            isEnter && !keyEvent.isShiftPressed && !keyEvent.isCtrlPressed && !keyEvent.isAltPressed -> {
+                                if (keyEvent.type == KeyEventType.KeyDown) {
+                                    submitQuickCapture()
+                                }
+                                true
+                            }
+                            else -> false
                         }
                     }
                     .testTag("quick_capture_input")
