@@ -207,7 +207,7 @@ object AiCoreTaskEnhancer {
 
         var changed = false
 
-        val aiTitle = obj.optString("title", "").trim().take(100)
+        val aiTitle = obj.optString("title", "").trim()
         val resolvedTitle = if (
             aiTitle.isNotBlank() &&
             !aiTitle.equals("null", ignoreCase = true) &&

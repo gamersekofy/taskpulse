@@ -534,6 +534,14 @@ private fun AuthenticatedTaskPulse(
                                     if (currentDestination != dest) {
                                         haptics.select()
                                         currentDestination = dest
+                                    } else if (dest == PulseDestination.PROJECTS) {
+                                        if (isProjectDetailOpen) {
+                                            haptics.select()
+                                            viewModel.selectProject(selectedProjectId, openDetail = false)
+                                        } else if (viewingArchivedProjects) {
+                                            haptics.select()
+                                            viewModel.setViewingArchivedProjects(false)
+                                        }
                                     }
                                 },
                                 icon = {
@@ -1095,6 +1103,8 @@ private fun AuthenticatedTaskPulse(
             onSetLiveUpdateAlertsEnabled = { enabled -> scope.launch { prefsStore.setLiveUpdateAlertsEnabled(enabled) } },
             onSetThemeMode = { mode -> scope.launch { prefsStore.setThemeMode(mode) } },
             onSetSpacingDensity = { densityMode -> scope.launch { prefsStore.setSpacingDensity(densityMode) } },
+            onSetGroupedListCards = { enabled -> scope.launch { prefsStore.setGroupedListCards(enabled) } },
+            onSetFontSizePreset = { preset -> scope.launch { prefsStore.setFontSizePreset(preset) } },
             onRequestNotificationPermission = requestNotificationPermission,
             onOpenLiveUpdateSettings = {
                 context.startActivity(

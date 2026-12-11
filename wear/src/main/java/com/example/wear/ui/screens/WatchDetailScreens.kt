@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberOverscrollEffect
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,7 +60,6 @@ import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
-import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -77,6 +79,7 @@ import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.shared.SharedWorkspaceFilter
 import com.example.wear.data.WatchDashboardData
+import com.example.wear.data.WatchFontSizePreset
 import com.example.wear.data.WatchProjectColor
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkStatus
@@ -91,9 +94,10 @@ import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.rememberSurfaceTransformation
+import com.example.wear.ui.theme.LocalWatchStepperVisibilityReporter
 import com.example.wear.ui.theme.WatchBreakMintColor
-import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.rememberWatchHaptics
+import com.example.wear.ui.theme.watchHeroSerifStyle
 import com.example.wear.ui.rememberNow
 import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchListDefaults
@@ -229,7 +233,7 @@ fun WatchProjectDetailScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (isInbox) SharedRecurrenceEngine.INBOX_DISPLAY_NAME else (project?.name ?: "Project"),
-                                    style = WatchHeroSerifStyle,
+                                    style = watchHeroSerifStyle(),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -556,7 +560,7 @@ private fun WatchSortPickerSubScreen(
             item(key = "sort_header") {
                 Text(
                     text = "Sort Items",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -699,7 +703,7 @@ fun WatchWorkItemDetailScreen(
                             } else {
                                 project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
                             },
-                            style = WatchHeroSerifStyle.copy(fontSize = MaterialTheme.typography.labelLarge.fontSize),
+                            style = watchHeroSerifStyle().copy(fontSize = MaterialTheme.typography.labelLarge.fontSize),
                             color = accent.accent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1063,6 +1067,14 @@ fun WatchItemProgressStepperScreen(
         return
     }
 
+    val reportStepperVisible = LocalWatchStepperVisibilityReporter.current
+    DisposableEffect(Unit) {
+        reportStepperVisible(true)
+        onDispose {
+            reportStepperVisible(false)
+        }
+    }
+
     val haptics = rememberWatchHaptics()
     val project = data.projectFor(item.projectId)
     val accent = item.accentColor(project)
@@ -1166,7 +1178,7 @@ fun WatchItemProgressStepperScreen(
                     maxLines = 1,
                     modifier = Modifier.testTag("watch_progress_stepper_value")
                 )
-                CompactButton(
+                Button(
                     onClick = {
                         haptics.confirm()
                         onCommitProgress(item, stagedPct.toLong())
@@ -1176,14 +1188,20 @@ fun WatchItemProgressStepperScreen(
                         containerColor = accent.accent,
                         contentColor = Color.Black
                     ),
-                    modifier = Modifier.testTag("watch_progress_done_button")
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 88.dp, minHeight = 36.dp)
+                        .height(38.dp)
+                        .testTag("watch_progress_done_button")
                 ) {
-                    Text(
-                        text = "Done",
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -1245,6 +1263,8 @@ private fun LiveItemProgressLabel(
 fun WatchAccountSyncScreen(
     data: WatchDashboardData,
     hasNotificationPermission: Boolean,
+    fontSizePreset: WatchFontSizePreset = WatchFontSizePreset.MEDIUM,
+    onSelectFontSizePreset: (WatchFontSizePreset) -> Unit = {},
     onSignInWithGoogle: () -> Unit,
     onSignInViaPhone: () -> Unit,
     onSignOut: () -> Unit,
@@ -1271,13 +1291,77 @@ fun WatchAccountSyncScreen(
             item(key = "acc_header") {
                 Text(
                     text = "Settings",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp)
                 )
+            }
+
+            item(key = "acc_appearance") {
+                Card(
+                    onClick = {},
+                    enabled = false,
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_appearance_card")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Appearance",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Font Size",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ButtonGroup(
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            WatchFontSizePreset.entries.forEach { preset ->
+                                val interaction = remember(preset) { MutableInteractionSource() }
+                                val selected = fontSizePreset == preset
+                                Button(
+                                    onClick = {
+                                        haptics.select()
+                                        onSelectFontSizePreset(preset)
+                                    },
+                                    interactionSource = interaction,
+                                    colors = if (selected) {
+                                        ButtonDefaults.buttonColors()
+                                    } else {
+                                        ButtonDefaults.filledTonalButtonColors()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .animateWidth(interaction)
+                                        .testTag("watch_font_size_${preset.name.lowercase()}")
+                                ) {
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             item(key = "acc_status") {

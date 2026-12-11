@@ -7,7 +7,9 @@ import com.example.shared.WearCommand
 import com.example.shared.WearCommandType
 import com.example.shared.WearSyncCodec
 import com.example.shared.WearSyncSnapshot
+import com.example.wear.data.WatchFontSizePreset
 import com.example.wear.data.WatchLocalStore
+import com.example.wear.data.WatchPreferencesStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -87,5 +89,18 @@ class WearSyncCodecRobolectricTest {
         val remaining = store.readPendingCommands()
         assertEquals(1, remaining.size)
         assertEquals("c2", remaining[0].commandId)
+    }
+
+    @Test
+    fun watchPreferencesStore_defaultsToMediumAndPersistsPreset() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = WatchPreferencesStore(context)
+        assertEquals(WatchFontSizePreset.MEDIUM, store.preferences.value.fontSizePreset)
+
+        store.setFontSizePreset(WatchFontSizePreset.LARGE)
+        assertEquals(WatchFontSizePreset.LARGE, store.preferences.value.fontSizePreset)
+
+        val reloaded = WatchPreferencesStore(context)
+        assertEquals(WatchFontSizePreset.LARGE, reloaded.preferences.value.fontSizePreset)
     }
 }

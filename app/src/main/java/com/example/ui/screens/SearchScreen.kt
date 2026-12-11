@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,7 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +68,8 @@ import com.example.ui.DashboardData
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.theme.CardGroupPosition
+import com.example.ui.theme.LocalConnectedListCards
 import com.example.ui.theme.LocalPulseDensity
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -202,21 +205,31 @@ fun SearchScreen(
     }
 
     val density = LocalPulseDensity.current
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Adaptive(minSize = 330.dp),
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = density.screenHorizontalPadding,
-            end = density.screenHorizontalPadding,
-            top = density.screenTopPadding,
-            bottom = 96.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(density.listSpacing),
-        horizontalArrangement = Arrangement.spacedBy(density.listSpacing)
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(density.listSpacing)) {
+    val connectedCards = LocalConnectedListCards.current
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val contentWidthDp = (maxWidth - density.screenHorizontalPadding * 2).coerceAtLeast(0.dp)
+        val isSingleColumn = contentWidthDp < (660.dp + density.listSpacing)
+        val groupSpacing = if (connectedCards && isSingleColumn) 2.dp else density.listSpacing
+        val headerBottomGap = if (connectedCards && isSingleColumn) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
+
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = 330.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = density.screenHorizontalPadding,
+                end = density.screenHorizontalPadding,
+                top = density.screenTopPadding,
+                bottom = 96.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(groupSpacing),
+            horizontalArrangement = Arrangement.spacedBy(density.listSpacing)
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(
+                    modifier = Modifier.padding(bottom = headerBottomGap),
+                    verticalArrangement = Arrangement.spacedBy(density.listSpacing)
+                ) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { raw ->
@@ -473,8 +486,8 @@ fun SearchScreen(
                 )
             }
         } else {
-            items(results, key = { it.item.id }) { res ->
-                val workItem = itemsById[res.item.id] ?: return@items
+            itemsIndexed(results, key = { _, res -> res.item.id }) { idx, res ->
+                val workItem = itemsById[res.item.id] ?: return@itemsIndexed
                 val project = data.projectFor(workItem.projectId)
                 WorkItemExpressiveCard(
                     item = workItem,
@@ -493,9 +506,15 @@ fun SearchScreen(
                     onAdvancePhase = { onAdvancePhase(workItem) },
                     onPostpone = { onPostponeItem(workItem) },
                     onDuplicate = { onDuplicateItem(workItem) },
-                    onDelete = { onDeleteItem(workItem) }
+                    onDelete = { onDeleteItem(workItem) },
+                    cardPosition = if (isSingleColumn) {
+                        CardGroupPosition.forIndex(idx, results.size)
+                    } else {
+                        CardGroupPosition.SINGLE
+                    }
                 )
             }
         }
+    }
     }
 }

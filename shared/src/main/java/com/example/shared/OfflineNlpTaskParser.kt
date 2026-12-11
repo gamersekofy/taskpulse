@@ -356,11 +356,11 @@ object OfflineNlpTaskParser {
         }
 
         // Clean up punctuation, double spaces, and dangling connectors
-        val cleanedTitle = cleanTitle(working).ifBlank { raw.take(100) }
+        val cleanedTitle = cleanTitle(working).ifBlank { raw }
 
         return NlpParsedTask(
             rawInput = raw,
-            title = cleanedTitle.take(100),
+            title = cleanedTitle,
             matchedProjectId = matchedProjectId,
             suggestedProjectName = suggestedProjectName,
             priority = priority,

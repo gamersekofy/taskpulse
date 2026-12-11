@@ -104,10 +104,10 @@ import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.theme.WatchBreakMintColor
-import com.example.wear.ui.theme.WatchCountdownLargeStyle
-import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.WatchUrgentCriticalColor
 import com.example.wear.ui.theme.rememberWatchHaptics
+import com.example.wear.ui.theme.watchCountdownLargeStyle
+import com.example.wear.ui.theme.watchHeroSerifStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.time.LocalDate
@@ -313,7 +313,7 @@ fun WatchFocusPage(
                             ) {
                                 Text(
                                     text = "Ready to Focus",
-                                    style = WatchHeroSerifStyle,
+                                    style = watchHeroSerifStyle(),
                                     color = MaterialTheme.colorScheme.primary,
                                     textAlign = TextAlign.Center
                                 )
@@ -394,7 +394,7 @@ private fun ActivePomodoroHeroRing(
             ) {
                 Text(
                     text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
-                    style = WatchHeroSerifStyle.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
+                    style = watchHeroSerifStyle().copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
                     color = accent.badgeInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -539,7 +539,7 @@ private fun ActivePomodoroReadout(
 
     Text(
         text = clockText,
-        style = WatchCountdownLargeStyle,
+        style = watchCountdownLargeStyle(),
         color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
         maxLines = 1
     )
@@ -603,7 +603,7 @@ fun WatchAmbientFocusOverlay(
             )
             Text(
                 text = phaseReadout,
-                style = WatchCountdownLargeStyle,
+                style = watchCountdownLargeStyle(),
                 color = Color.White,
                 maxLines = 1
             )
@@ -739,15 +739,6 @@ fun WatchTodayPage(
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now))
     }
 
-    var previousHideOverdue by remember { mutableStateOf(hideOverdue) }
-    LaunchedEffect(hideOverdue, agenda.overdueItems.size) {
-        if (previousHideOverdue && !hideOverdue && agenda.overdueItems.isNotEmpty()) {
-            // Keep "OVERDUE (N)" + Hide button anchored instead of jumping below the expanded rows.
-            listState.animateScrollToItem(3)
-        }
-        previousHideOverdue = hideOverdue
-    }
-
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
@@ -760,7 +751,7 @@ fun WatchTodayPage(
             item(key = "today_title") {
                 Text(
                     text = "Today",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -849,6 +840,20 @@ fun WatchTodayPage(
                         CompactButton(
                             onClick = {
                                 haptics.select()
+                                val layoutInfo = listState.layoutInfo
+                                val viewportHeight = layoutInfo.viewportSize.height
+                                val overdueHeaderInfo = layoutInfo.visibleItems.firstOrNull {
+                                    it.key == "today_overdue_header"
+                                }
+                                if (overdueHeaderInfo != null && viewportHeight > 0) {
+                                    val headerScrollOffset =
+                                        (overdueHeaderInfo.offset + overdueHeaderInfo.transformedHeight / 2) -
+                                            (viewportHeight / 2)
+                                    listState.requestScrollToItem(
+                                        index = overdueHeaderInfo.index,
+                                        scrollOffset = headerScrollOffset
+                                    )
+                                }
                                 onToggleHideOverdue()
                             },
                             colors = ButtonDefaults.filledTonalButtonColors(),
@@ -974,7 +979,7 @@ fun WatchProjectsPage(
             item(key = "projects_title") {
                 Text(
                     text = "Projects",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -1185,7 +1190,7 @@ fun WatchArchivedProjectsScreen(
             item(key = "archived_header") {
                 Text(
                     text = "Archived",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -1414,7 +1419,7 @@ fun WatchSchedulePage(
                 item(key = "schedule_title") {
                     Text(
                         text = "Schedule",
-                        style = WatchHeroSerifStyle,
+                        style = watchHeroSerifStyle(),
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center,
                         modifier = Modifier

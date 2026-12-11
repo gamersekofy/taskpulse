@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -87,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import com.example.nlp.AiCoreDiagnosticInfo
 import com.example.nlp.AiCoreSupportStatus
 import com.example.nlp.AiCoreTaskEnhancer
+import com.example.settings.AppFontSizePreset
 import com.example.settings.AppThemeMode
 import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
@@ -130,6 +133,8 @@ fun SettingsScreen(
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit = {},
     onSetSpacingDensity: (UiDensityMode) -> Unit = {},
+    onSetGroupedListCards: (Boolean) -> Unit = {},
+    onSetFontSizePreset: (AppFontSizePreset) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onSignOut: () -> Unit,
@@ -252,6 +257,14 @@ fun SettingsScreen(
                             haptics.select()
                             onSetSpacingDensity(it)
                         },
+                        onSetGroupedListCards = {
+                            haptics.select()
+                            onSetGroupedListCards(it)
+                        },
+                        onSetFontSizePreset = {
+                            haptics.select()
+                            onSetFontSizePreset(it)
+                        },
                         onRequestNotificationPermission = onRequestNotificationPermission,
                         onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                         onSignOut = {
@@ -298,6 +311,8 @@ private fun MainSettingsContent(
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetSpacingDensity: (UiDensityMode) -> Unit,
+    onSetGroupedListCards: (Boolean) -> Unit,
+    onSetFontSizePreset: (AppFontSizePreset) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onSignOut: () -> Unit
@@ -336,7 +351,7 @@ private fun MainSettingsContent(
             )
         }
 
-        // Appearance (Theme & Layout Density)
+        // Appearance (Theme, Font Size, Layout Density & Connected List Boxes)
         item {
             SettingsGroupSection(title = "Appearance") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -354,6 +369,19 @@ private fun MainSettingsContent(
                         rowTagPrefix = "settings_theme"
                     )
                     SettingsSegmentedChoiceRow(
+                        title = "Font Size",
+                        subtitle = "Scale typography across lists, titles, and pills",
+                        icon = Icons.Rounded.FormatSize,
+                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        options = AppFontSizePreset.entries,
+                        selected = preferences.fontSizePreset,
+                        labelFor = { it.label },
+                        onSelect = onSetFontSizePreset,
+                        position = SegmentPosition.MIDDLE,
+                        rowTagPrefix = "settings_font_size"
+                    )
+                    SettingsSegmentedChoiceRow(
                         title = "Layout Density",
                         subtitle = if (preferences.spacingDensity == UiDensityMode.COMPACT) {
                             "Compact spacing for denser lists & cards"
@@ -367,8 +395,19 @@ private fun MainSettingsContent(
                         selected = preferences.spacingDensity,
                         labelFor = { it.label },
                         onSelect = onSetSpacingDensity,
-                        position = SegmentPosition.BOTTOM,
+                        position = SegmentPosition.MIDDLE,
                         rowTagPrefix = "settings_density"
+                    )
+                    SettingsToggleRow(
+                        title = "Connected List Boxes",
+                        subtitle = "Join adjacent task cards tightly with rounded outer corners",
+                        icon = Icons.Rounded.ViewStream,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        checked = preferences.groupedListCards,
+                        onCheckedChange = onSetGroupedListCards,
+                        position = SegmentPosition.BOTTOM,
+                        switchTag = "settings_connected_cards_switch"
                     )
                 }
             }

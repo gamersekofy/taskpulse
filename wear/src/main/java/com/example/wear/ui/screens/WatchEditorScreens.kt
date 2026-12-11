@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Edit
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -100,9 +101,10 @@ import com.example.wear.data.icon
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
-import com.example.wear.ui.theme.WatchHeroSerifStyle
+import com.example.wear.ui.theme.LocalWatchStepperVisibilityReporter
 import com.example.wear.ui.theme.WatchUrgentSoonColor
 import com.example.wear.ui.theme.rememberWatchHaptics
+import com.example.wear.ui.theme.watchHeroSerifStyle
 import androidx.wear.compose.foundation.lazy.items
 import kotlinx.coroutines.delay
 
@@ -203,7 +205,7 @@ fun WatchProjectEditorScreen(
             item(key = "pe_header") {
                 Text(
                     text = if (existingProject == null) "New Project" else "Edit Project",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     modifier = Modifier.padding(horizontal = 6.dp)
                 )
             }
@@ -744,7 +746,7 @@ fun WatchWorkItemEditorScreen(
             item(key = "wi_header") {
                 Text(
                     text = if (existingItem == null) "New Work Item" else "Edit Work Item",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     modifier = Modifier.padding(horizontal = 6.dp)
                 )
             }
@@ -1204,7 +1206,7 @@ fun WatchProjectPickerSubScreen(
             item(key = "pp_header") {
                 Text(
                     text = "Workspace",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1584,6 +1586,14 @@ private fun PomodoroStepperSubScreen(
     onChange: (Int) -> Unit,
     onDone: () -> Unit
 ) {
+    val reportStepperVisible = LocalWatchStepperVisibilityReporter.current
+    DisposableEffect(Unit) {
+        reportStepperVisible(true)
+        onDispose {
+            reportStepperVisible(false)
+        }
+    }
+
     val (currentVal, progression) = when (field) {
         PomodoroTunerField.WORK_PERIODS -> workPeriods to (1..12)
         PomodoroTunerField.WORK_MINUTES -> workMinutes to (5..120 step 5)
@@ -1670,24 +1680,22 @@ private fun PomodoroStepperSubScreen(
                     textAlign = TextAlign.Center,
                     maxLines = 1
                 )
-                Box(
+                Button(
+                    onClick = onDone,
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 64.dp, minHeight = 28.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .clickable(onClick = onDone)
-                        .semantics { role = Role.Button }
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .testTag("watch_stepper_done_button"),
-                    contentAlignment = Alignment.Center
+                        .defaultMinSize(minWidth = 88.dp, minHeight = 36.dp)
+                        .height(38.dp)
+                        .testTag("watch_stepper_done_button")
                 ) {
-                    Text(
-                        text = "Done",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }

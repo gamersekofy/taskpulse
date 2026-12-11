@@ -22,7 +22,43 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.example.settings.AppFontSizePreset
 import com.example.settings.UiDensityMode
+
+enum class CardGroupPosition {
+    SINGLE,
+    TOP,
+    MIDDLE,
+    BOTTOM;
+
+    companion object {
+        fun forIndex(index: Int, totalCount: Int): CardGroupPosition = when {
+            totalCount <= 1 -> SINGLE
+            index <= 0 -> TOP
+            index >= totalCount - 1 -> BOTTOM
+            else -> MIDDLE
+        }
+    }
+}
+
+fun cardShapeForGroup(
+    position: CardGroupPosition,
+    connected: Boolean,
+    standardCornerRadius: Dp
+): RoundedCornerShape {
+    if (!connected || position == CardGroupPosition.SINGLE) {
+        val outer = if (connected) standardCornerRadius.coerceAtMost(18.dp) else standardCornerRadius
+        return RoundedCornerShape(outer)
+    }
+    val outer = standardCornerRadius.coerceAtMost(18.dp)
+    val inner = 4.dp
+    return when (position) {
+        CardGroupPosition.SINGLE -> RoundedCornerShape(outer)
+        CardGroupPosition.TOP -> RoundedCornerShape(topStart = outer, topEnd = outer, bottomStart = inner, bottomEnd = inner)
+        CardGroupPosition.MIDDLE -> RoundedCornerShape(inner)
+        CardGroupPosition.BOTTOM -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
+    }
+}
 
 @Immutable
 data class PulseDensityTokens(
@@ -58,6 +94,8 @@ data class PulseDensityTokens(
 
 val LocalPulseDensity = staticCompositionLocalOf { PulseDensityTokens.Relaxed }
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
+val LocalConnectedListCards = staticCompositionLocalOf { false }
+val LocalPulseFontScale = staticCompositionLocalOf { AppFontSizePreset.MEDIUM.scale }
 
 internal val ExpressiveDarkColorScheme = darkColorScheme(
     primary = DarkCoralPrimary,
@@ -137,6 +175,8 @@ fun TaskPulseTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
     densityMode: UiDensityMode = UiDensityMode.RELAXED,
+    fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM,
+    connectedListCards: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -175,13 +215,15 @@ fun TaskPulseTheme(
 
     CompositionLocalProvider(
         LocalPulseDensity provides densityTokens,
-        LocalIsDarkTheme provides darkTheme
+        LocalIsDarkTheme provides darkTheme,
+        LocalConnectedListCards provides connectedListCards,
+        LocalPulseFontScale provides fontSizePreset.scale
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = MotionScheme.expressive(),
             shapes = shapes,
-            typography = TaskPulseTypography,
+            typography = scaledTaskPulseTypography(fontSizePreset.scale),
             content = content
         )
     }

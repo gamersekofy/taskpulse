@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,7 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -108,15 +114,21 @@ import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.isFocusHeightMediumOrLarger
 import com.example.ui.isFocusWidthExpandedOrLarger
 import com.example.ui.sheets.WorkItemDraft
+import com.example.ui.theme.CardGroupPosition
 import com.example.ui.theme.CondensedStatStyle
 import com.example.ui.theme.DarkMintTertiary
+import com.example.ui.theme.LocalConnectedListCards
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalPulseDensity
+import com.example.ui.theme.LocalPulseFontScale
 import com.example.ui.theme.MintTertiary
+import com.example.ui.theme.scaledBy
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private const val MAX_QUICK_CAPTURE_TITLE_LENGTH = 100
 
 @Composable
 fun TodayScreen(
@@ -192,6 +204,9 @@ fun TodayScreen(
         }
 
         val density = LocalPulseDensity.current
+        val connectedCards = LocalConnectedListCards.current
+        val itemSpacing = if (connectedCards) 2.dp else density.listSpacing
+        val sectionGapExtra = if (connectedCards) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
         if (isTabletSplit) {
             Row(
                 modifier = Modifier
@@ -232,57 +247,81 @@ fun TodayScreen(
                         .weight(1.25f)
                         .fillMaxHeight(),
                     contentPadding = PaddingValues(top = density.screenTopPadding, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(density.listSpacing)
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing)
                 ) {
                     if (overdueItems.isNotEmpty()) {
-                        item {
+                        item(key = "tablet_overdue_header") {
                             OverdueHeaderRow(
                                 count = overdueItems.size,
                                 hidden = hideOverdue,
                                 onToggleHide = {
                                     haptics.select()
                                     onSetHideOverdue(!hideOverdue)
-                                }
+                                },
+                                modifier = Modifier.padding(bottom = if (connectedCards && !hideOverdue) 6.dp else 0.dp)
                             )
                         }
-                        if (!hideOverdue) {
-                            items(overdueItems, key = { "overdue_${it.id}" }) { item ->
-                                WorkItemExpressiveCard(
-                                    item = item,
-                                    project = data.projectFor(item.projectId),
-                                    nowMillis = nowMillis,
-                                    onStartOrPause = { onStartOrPauseItem(item) },
-                                    onToggleComplete = { onCompleteItem(item) },
-                                    onClick = { onInspectItem(item) },
-                                    onEdit = { onEditItem(item) },
-                                    onAdvancePhase = { onAdvancePhase(item) },
-                                    onPostpone = { onPostponeItem(item) },
-                                    onDuplicate = { onDuplicateItem(item) },
-                                    onDelete = { onDeleteItem(item) }
-                                )
+                        item(key = "tablet_overdue_reveal_container") {
+                            AnimatedVisibility(
+                                visible = !hideOverdue,
+                                enter = expandVertically(
+                                    animationSpec = tween(240),
+                                    expandFrom = Alignment.Top
+                                ) + fadeIn(animationSpec = tween(200)),
+                                exit = shrinkVertically(
+                                    animationSpec = tween(200),
+                                    shrinkTowards = Alignment.Top
+                                ) + fadeOut(animationSpec = tween(150)),
+                                modifier = Modifier.testTag("today_overdue_reveal_container")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(bottom = sectionGapExtra),
+                                    verticalArrangement = Arrangement.spacedBy(itemSpacing)
+                                ) {
+                                    overdueItems.forEachIndexed { idx, item ->
+                                        WorkItemExpressiveCard(
+                                            item = item,
+                                            project = data.projectFor(item.projectId),
+                                            nowMillis = nowMillis,
+                                            onStartOrPause = { onStartOrPauseItem(item) },
+                                            onToggleComplete = { onCompleteItem(item) },
+                                            onClick = { onInspectItem(item) },
+                                            onEdit = { onEditItem(item) },
+                                            onAdvancePhase = { onAdvancePhase(item) },
+                                            onPostpone = { onPostponeItem(item) },
+                                            onDuplicate = { onDuplicateItem(item) },
+                                            onDelete = { onDeleteItem(item) },
+                                            cardPosition = CardGroupPosition.forIndex(idx, overdueItems.size)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    item {
+                    item(key = "tablet_today_header") {
                         TodayDateHeaderRow(
                             dateLabel = todayDateLabel,
                             count = todayItems.size,
-                            onAddClick = onCreateWorkItem
+                            onAddClick = onCreateWorkItem,
+                            modifier = Modifier
+                                .animateItem()
+                                .padding(bottom = if (connectedCards) 6.dp else 0.dp)
                         )
                     }
 
                     if (todayItems.isEmpty()) {
-                        item {
+                        item(key = "tablet_today_empty") {
                             EmptyStateCard(
                                 title = "Nothing left for Today",
                                 subtitle = "Use Quick Capture or add a work item to plan something for $todayDateLabel.",
                                 actionLabel = "Add Work Item",
-                                onAction = onCreateWorkItem
+                                onAction = onCreateWorkItem,
+                                modifier = Modifier.animateItem()
                             )
                         }
                     } else {
-                        items(todayItems, key = { "today_${it.id}" }) { item ->
+                        itemsIndexed(todayItems, key = { _, it -> "today_${it.id}" }) { idx, item ->
                             WorkItemExpressiveCard(
                                 item = item,
                                 project = data.projectFor(item.projectId),
@@ -294,7 +333,9 @@ fun TodayScreen(
                                 onAdvancePhase = { onAdvancePhase(item) },
                                 onPostpone = { onPostponeItem(item) },
                                 onDuplicate = { onDuplicateItem(item) },
-                                onDelete = { onDeleteItem(item) }
+                                onDelete = { onDeleteItem(item) },
+                                cardPosition = CardGroupPosition.forIndex(idx, todayItems.size),
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }
@@ -312,13 +353,17 @@ fun TodayScreen(
                     top = density.screenTopPadding,
                     bottom = 96.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(density.listSpacing)
+                verticalArrangement = Arrangement.spacedBy(itemSpacing)
             ) {
-                item {
-                    TodayProgressCard(data = data, nowMillis = nowMillis)
+                item(key = "phone_today_progress") {
+                    TodayProgressCard(
+                        data = data,
+                        nowMillis = nowMillis,
+                        modifier = Modifier.padding(bottom = sectionGapExtra)
+                    )
                 }
 
-                item {
+                item(key = "phone_quick_capture") {
                     QuickCaptureCard(
                         data = data,
                         nowMillis = nowMillis,
@@ -329,59 +374,84 @@ fun TodayScreen(
                         defaultBreakMinutes = defaultBreakMinutes,
                         defaultWorkPeriods = defaultWorkPeriods,
                         onQuickCreate = onQuickCreateParsed,
-                        onRefine = onRefineParsedDraft
+                        onRefine = onRefineParsedDraft,
+                        modifier = Modifier.padding(bottom = sectionGapExtra)
                     )
                 }
 
                 if (overdueItems.isNotEmpty()) {
-                    item {
+                    item(key = "phone_overdue_header") {
                         OverdueHeaderRow(
                             count = overdueItems.size,
                             hidden = hideOverdue,
                             onToggleHide = {
                                 haptics.select()
                                 onSetHideOverdue(!hideOverdue)
-                            }
+                            },
+                            modifier = Modifier.padding(bottom = if (connectedCards && !hideOverdue) 6.dp else 0.dp)
                         )
                     }
-                    if (!hideOverdue) {
-                        items(overdueItems, key = { "overdue_${it.id}" }) { item ->
-                            WorkItemExpressiveCard(
-                                item = item,
-                                project = data.projectFor(item.projectId),
-                                nowMillis = nowMillis,
-                                onStartOrPause = { onStartOrPauseItem(item) },
-                                onToggleComplete = { onCompleteItem(item) },
-                                onClick = { onInspectItem(item) },
-                                onEdit = { onEditItem(item) },
-                                onAdvancePhase = { onAdvancePhase(item) },
-                                onPostpone = { onPostponeItem(item) },
-                                onDuplicate = { onDuplicateItem(item) },
-                                onDelete = { onDeleteItem(item) }
-                            )
+                    item(key = "phone_overdue_reveal_container") {
+                        AnimatedVisibility(
+                            visible = !hideOverdue,
+                            enter = expandVertically(
+                                animationSpec = tween(240),
+                                expandFrom = Alignment.Top
+                            ) + fadeIn(animationSpec = tween(200)),
+                            exit = shrinkVertically(
+                                animationSpec = tween(200),
+                                shrinkTowards = Alignment.Top
+                            ) + fadeOut(animationSpec = tween(150)),
+                            modifier = Modifier.testTag("today_overdue_reveal_container")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(bottom = sectionGapExtra),
+                                verticalArrangement = Arrangement.spacedBy(itemSpacing)
+                            ) {
+                                overdueItems.forEachIndexed { idx, item ->
+                                    WorkItemExpressiveCard(
+                                        item = item,
+                                        project = data.projectFor(item.projectId),
+                                        nowMillis = nowMillis,
+                                        onStartOrPause = { onStartOrPauseItem(item) },
+                                        onToggleComplete = { onCompleteItem(item) },
+                                        onClick = { onInspectItem(item) },
+                                        onEdit = { onEditItem(item) },
+                                        onAdvancePhase = { onAdvancePhase(item) },
+                                        onPostpone = { onPostponeItem(item) },
+                                        onDuplicate = { onDuplicateItem(item) },
+                                        onDelete = { onDeleteItem(item) },
+                                        cardPosition = CardGroupPosition.forIndex(idx, overdueItems.size)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                item {
+                item(key = "phone_today_header") {
                     TodayDateHeaderRow(
                         dateLabel = todayDateLabel,
                         count = todayItems.size,
-                        onAddClick = onCreateWorkItem
+                        onAddClick = onCreateWorkItem,
+                        modifier = Modifier
+                            .animateItem()
+                            .padding(bottom = if (connectedCards) 6.dp else 0.dp)
                     )
                 }
 
                 if (todayItems.isEmpty()) {
-                    item {
+                    item(key = "phone_today_empty") {
                         EmptyStateCard(
                             title = "Nothing left for Today",
                             subtitle = "Use Quick Capture above or tap + Work Item to schedule work for $todayDateLabel.",
                             actionLabel = "Add Work Item",
-                            onAction = onCreateWorkItem
+                            onAction = onCreateWorkItem,
+                            modifier = Modifier.animateItem()
                         )
                     }
                 } else {
-                    items(todayItems, key = { "today_${it.id}" }) { item ->
+                    itemsIndexed(todayItems, key = { _, it -> "today_${it.id}" }) { idx, item ->
                         WorkItemExpressiveCard(
                             item = item,
                             project = data.projectFor(item.projectId),
@@ -393,7 +463,9 @@ fun TodayScreen(
                             onAdvancePhase = { onAdvancePhase(item) },
                             onPostpone = { onPostponeItem(item) },
                             onDuplicate = { onDuplicateItem(item) },
-                            onDelete = { onDeleteItem(item) }
+                            onDelete = { onDeleteItem(item) },
+                            cardPosition = CardGroupPosition.forIndex(idx, todayItems.size),
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }
@@ -406,10 +478,11 @@ fun TodayScreen(
 private fun OverdueHeaderRow(
     count: Int,
     hidden: Boolean,
-    onToggleHide: () -> Unit
+    onToggleHide: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -451,12 +524,13 @@ private fun OverdueHeaderRow(
 private fun TodayDateHeaderRow(
     dateLabel: String,
     count: Int,
-    onAddClick: () -> Unit
+    onAddClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
     val addInteraction = remember { MutableInteractionSource() }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -632,8 +706,12 @@ internal fun QuickCaptureCard(
         )
     }
 
+    val titleLength = activeParsed.title.length
+    val isTitleOverLimit = titleLength > MAX_QUICK_CAPTURE_TITLE_LENGTH
+    val canSubmitQuickCapture = activeParsed.title.isNotBlank() && !isTitleOverLimit
+
     val submitQuickCapture: () -> Unit = {
-        if (activeParsed.title.isNotBlank()) {
+        if (canSubmitQuickCapture) {
             haptics.confirm()
             onQuickCreate(activeParsed)
             rawInput = ""
@@ -716,6 +794,36 @@ internal fun QuickCaptureCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                },
+                isError = isTitleOverLimit,
+                supportingText = if (rawInput.isNotEmpty() || isFocused) {
+                    {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quick_capture_char_counter"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isTitleOverLimit) {
+                                    "Title exceeds $MAX_QUICK_CAPTURE_TITLE_LENGTH characters"
+                                } else {
+                                    "Dates, times & #projects parsed automatically"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "$titleLength / $MAX_QUICK_CAPTURE_TITLE_LENGTH",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                } else {
+                    null
                 },
                 minLines = 1,
                 maxLines = 3,
@@ -869,7 +977,7 @@ internal fun QuickCaptureCard(
                 ) {
                     Button(
                         onClick = submitQuickCapture,
-                        enabled = activeParsed.title.isNotBlank(),
+                        enabled = canSubmitQuickCapture,
                         shapes = ButtonDefaults.shapes(),
                         modifier = Modifier
                             .weight(1f)
@@ -957,7 +1065,7 @@ internal fun TodayProgressCard(
                 )
                 Text(
                     text = "${(summary.completionRatio * 100).toInt()}%",
-                    style = CondensedStatStyle
+                    style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current)
                 )
             }
 

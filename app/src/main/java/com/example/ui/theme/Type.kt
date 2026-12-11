@@ -183,3 +183,32 @@ val TaskPulseTypography = Typography(
         letterSpacing = 0.4.sp
     )
 )
+
+fun TextStyle.scaledBy(scale: Float): TextStyle {
+    if (scale == 1f) return this
+    return copy(
+        fontSize = (fontSize.value * scale).sp,
+        lineHeight = if (lineHeight.isSp) (lineHeight.value * scale).sp else lineHeight
+    )
+}
+
+fun scaledTaskPulseTypography(scale: Float): Typography {
+    if (scale == 1f) return TaskPulseTypography
+    return Typography(
+        displayLarge = TaskPulseTypography.displayLarge.scaledBy(scale),
+        displayMedium = TaskPulseTypography.displayMedium.scaledBy(scale),
+        displaySmall = TaskPulseTypography.displaySmall.scaledBy(scale),
+        headlineLarge = TaskPulseTypography.headlineLarge.scaledBy(scale),
+        headlineMedium = TaskPulseTypography.headlineMedium.scaledBy(scale),
+        headlineSmall = TaskPulseTypography.headlineSmall.scaledBy(scale),
+        titleLarge = TaskPulseTypography.titleLarge.scaledBy(scale),
+        titleMedium = TaskPulseTypography.titleMedium.scaledBy(scale),
+        titleSmall = TaskPulseTypography.titleSmall.scaledBy(scale),
+        bodyLarge = TaskPulseTypography.bodyLarge.scaledBy(scale),
+        bodyMedium = TaskPulseTypography.bodyMedium.scaledBy(scale),
+        bodySmall = TaskPulseTypography.bodySmall.scaledBy(scale),
+        labelLarge = TaskPulseTypography.labelLarge.scaledBy(scale),
+        labelMedium = TaskPulseTypography.labelMedium.scaledBy(scale),
+        labelSmall = TaskPulseTypography.labelSmall.scaledBy(scale)
+    )
+}

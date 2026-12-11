@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -108,8 +109,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -1788,22 +1791,31 @@ private fun PomodoroCountStepper(
     allowDirectNumericInput: Boolean = false
 ) {
     var isEditingNumber by remember { mutableStateOf(false) }
-    var textValue by remember(value) { mutableStateOf(value.toString()) }
+    var hasReceivedFocus by remember { mutableStateOf(false) }
+    var textFieldValue by remember(value) {
+        val text = value.toString()
+        mutableStateOf(TextFieldValue(text = text, selection = TextRange(0, text.length)))
+    }
     val numberFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     fun commitText() {
-        val parsed = textValue.filter { it.isDigit() }.toIntOrNull()
+        val parsed = textFieldValue.text.filter { it.isDigit() }.toIntOrNull()
         val resolved = (parsed ?: value).coerceIn(min, max)
         onChange(resolved)
-        textValue = resolved.toString()
+        val resolvedStr = resolved.toString()
+        textFieldValue = TextFieldValue(text = resolvedStr, selection = TextRange(resolvedStr.length))
+        hasReceivedFocus = false
         isEditingNumber = false
         keyboardController?.hide()
     }
 
     LaunchedEffect(isEditingNumber) {
         if (isEditingNumber) {
-            textValue = value.toString()
+            hasReceivedFocus = false
+            val text = value.toString()
+            textFieldValue = TextFieldValue(text = text, selection = TextRange(0, text.length))
+            kotlinx.coroutines.yield()
             runCatching {
                 numberFocusRequester.requestFocus()
                 keyboardController?.show()
@@ -1839,51 +1851,73 @@ private fun PomodoroCountStepper(
                 }
 
                 if (allowDirectNumericInput && isEditingNumber) {
-                    BasicTextField(
-                        value = textValue,
-                        onValueChange = { raw ->
-                            val digits = raw.filter { it.isDigit() }.take(3)
-                            textValue = digits
-                            digits.toIntOrNull()?.let { n ->
-                                if (n in min..max) onChange(n)
-                            }
-                        },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.titleLarge.copy(
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = { commitText() }
-                        ),
+                    Box(
                         modifier = Modifier
-                            .widthIn(min = 52.dp, max = 72.dp)
+                            .defaultMinSize(minWidth = 56.dp, minHeight = 36.dp)
+                            .widthIn(min = 56.dp, max = 72.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .focusRequester(numberFocusRequester)
-                            .onFocusChanged { state ->
-                                if (!state.isFocused && isEditingNumber) {
-                                    commitText()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        BasicTextField(
+                            value = textFieldValue,
+                            onValueChange = { incoming ->
+                                val digits = incoming.text.filter { it.isDigit() }.take(3)
+                                val nextSelection = TextRange(
+                                    incoming.selection.start.coerceIn(0, digits.length),
+                                    incoming.selection.end.coerceIn(0, digits.length)
+                                )
+                                textFieldValue = TextFieldValue(text = digits, selection = nextSelection)
+                                digits.toIntOrNull()?.let { n ->
+                                    if (n in min..max) onChange(n)
                                 }
-                            }
-                            .testTag("stepper_numeric_input")
-                    )
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.titleLarge.copy(
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { commitText() }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(numberFocusRequester)
+                                .onFocusChanged { state ->
+                                    if (state.isFocused) {
+                                        hasReceivedFocus = true
+                                    } else if (isEditingNumber && hasReceivedFocus) {
+                                        commitText()
+                                    }
+                                }
+                                .testTag("stepper_numeric_input")
+                        )
+                    }
                 } else {
                     Box(
                         modifier = Modifier
-                            .widthIn(min = 44.dp)
+                            .defaultMinSize(minWidth = 56.dp, minHeight = 36.dp)
+                            .widthIn(min = 56.dp, max = 72.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .then(
                                 if (allowDirectNumericInput) {
                                     Modifier
                                         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
-                                        .clickable { isEditingNumber = true }
+                                        .clickable {
+                                            val text = value.toString()
+                                            textFieldValue = TextFieldValue(
+                                                text = text,
+                                                selection = TextRange(0, text.length)
+                                            )
+                                            hasReceivedFocus = false
+                                            isEditingNumber = true
+                                        }
                                         .testTag("stepper_value_button")
                                 } else Modifier
                             )

@@ -96,6 +96,7 @@ import com.example.shared.SharedDeadlineUrgency
 import com.example.shared.SharedRecurrenceEngine
 import com.example.ui.TimeFormatting
 import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.CardGroupPosition
 import com.example.ui.theme.CountdownCondensedLargeStyle
 import com.example.ui.theme.CountdownCondensedMediumStyle
 import com.example.ui.theme.DarkAmberContainer
@@ -103,13 +104,17 @@ import com.example.ui.theme.DarkMintContainer
 import com.example.ui.theme.DarkMintTertiary
 import com.example.ui.theme.DarkOnAmberContainer
 import com.example.ui.theme.DarkOnMintContainer
+import com.example.ui.theme.LocalConnectedListCards
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalPulseDensity
+import com.example.ui.theme.LocalPulseFontScale
 import com.example.ui.theme.MintContainer
 import com.example.ui.theme.MintTertiary
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.OnAmberContainer
 import com.example.ui.theme.OnMintContainer
+import com.example.ui.theme.cardShapeForGroup
+import com.example.ui.theme.scaledBy
 
 /**
  * Intercepts secondary (right-click) pointer events on [PointerEventPass.Initial] across Press, Move,
@@ -163,6 +168,7 @@ fun LiveSessionHeroCard(
     val haptics = rememberExpressiveHaptics()
     val density = LocalPulseDensity.current
     val darkTheme = LocalIsDarkTheme.current
+    val fontScale = LocalPulseFontScale.current
     val isRunning = item.statusEnum == WorkStatus.IN_PROGRESS
     val snap = item.computePomodoroSnapshot(nowMillis)
     val isBreak = snap.currentPhase == PomodoroPhase.BREAK
@@ -279,7 +285,7 @@ fun LiveSessionHeroCard(
                         } else {
                             TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
                         },
-                        style = CountdownCondensedMediumStyle,
+                        style = CountdownCondensedMediumStyle.scaledBy(fontScale),
                         color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -328,7 +334,7 @@ fun LiveSessionHeroCard(
                             } else {
                                 TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
                             },
-                            style = CountdownCondensedLargeStyle,
+                            style = CountdownCondensedLargeStyle.scaledBy(fontScale),
                             color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -336,7 +342,7 @@ fun LiveSessionHeroCard(
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
                             text = "${TimeFormatting.formatDurationClock(elapsedWork)} focused",
-                            style = MonoBadgeStyle,
+                            style = MonoBadgeStyle.scaledBy(fontScale),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
@@ -562,11 +568,18 @@ fun WorkItemExpressiveCard(
     onDuplicate: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     readOnly: Boolean = false,
+    cardPosition: CardGroupPosition = CardGroupPosition.SINGLE,
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
     val density = LocalPulseDensity.current
     val darkTheme = LocalIsDarkTheme.current
+    val connectedCards = LocalConnectedListCards.current
+    val cardShape = cardShapeForGroup(
+        position = cardPosition,
+        connected = connectedCards,
+        standardCornerRadius = density.cardCornerRadius
+    )
     val isDone = item.statusEnum == WorkStatus.DONE
     val isRunning = item.statusEnum == WorkStatus.IN_PROGRESS
     val snap = item.computePomodoroSnapshot(nowMillis)
@@ -595,15 +608,23 @@ fun WorkItemExpressiveCard(
     var showContextMenu by remember { mutableStateOf(false) }
 
     Card(
-        shape = RoundedCornerShape(density.cardCornerRadius),
+        shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = cardColor),
         border = BorderStroke(
-            width = if (isRunning) 1.5.dp else 1.dp,
-            color = if (isRunning) accent.copy(alpha = 0.8f) else MaterialTheme.colorScheme.outlineVariant
+            width = when {
+                isRunning -> 1.5.dp
+                connectedCards -> 0.75.dp
+                else -> 1.dp
+            },
+            color = when {
+                isRunning -> accent.copy(alpha = 0.8f)
+                connectedCards -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         ),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(density.cardCornerRadius))
+            .clip(cardShape)
             .consumeSecondaryClickForContextMenu {
                 haptics.thud()
                 showContextMenu = true

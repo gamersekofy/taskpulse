@@ -36,6 +36,17 @@ enum class UiDensityMode(val label: String) {
     }
 }
 
+enum class AppFontSizePreset(val label: String, val scale: Float) {
+    SMALL("Small", 0.85f),
+    MEDIUM("Medium", 0.94f),
+    LARGE("Large", 1.08f);
+
+    companion object {
+        fun safeValueOf(raw: String?): AppFontSizePreset =
+            entries.firstOrNull { it.name == raw } ?: MEDIUM
+    }
+}
+
 private val Context.taskPulseDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "taskpulse_settings"
 )
@@ -49,7 +60,9 @@ data class UserPreferences(
     val smartCaptureAiEnabled: Boolean = true,
     val liveUpdateAlertsEnabled: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val spacingDensity: UiDensityMode = UiDensityMode.RELAXED
+    val spacingDensity: UiDensityMode = UiDensityMode.RELAXED,
+    val groupedListCards: Boolean = false,
+    val fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -63,6 +76,8 @@ class AppPreferencesStore(private val context: Context) {
         val LIVE_UPDATE_ALERTS_ENABLED = booleanPreferencesKey("live_update_alerts_enabled")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val SPACING_DENSITY = stringPreferencesKey("spacing_density")
+        val GROUPED_LIST_CARDS = booleanPreferencesKey("grouped_list_cards")
+        val FONT_SIZE_PRESET = stringPreferencesKey("font_size_preset")
     }
 
     val preferences: Flow<UserPreferences> = context.taskPulseDataStore.data
@@ -110,6 +125,14 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.SPACING_DENSITY] = density.name }
     }
 
+    suspend fun setGroupedListCards(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.GROUPED_LIST_CARDS] = enabled }
+    }
+
+    suspend fun setFontSizePreset(preset: AppFontSizePreset) {
+        context.taskPulseDataStore.edit { it[Keys.FONT_SIZE_PRESET] = preset.name }
+    }
+
     suspend fun resetFocusDefaults() {
         context.taskPulseDataStore.edit {
             it[Keys.DEFAULT_WORK_MINUTES] = 25
@@ -129,7 +152,9 @@ class AppPreferencesStore(private val context: Context) {
                 smartCaptureAiEnabled = prefs[Keys.SMART_CAPTURE_AI_ENABLED] ?: true,
                 liveUpdateAlertsEnabled = prefs[Keys.LIVE_UPDATE_ALERTS_ENABLED] ?: true,
                 themeMode = AppThemeMode.safeValueOf(prefs[Keys.THEME_MODE]),
-                spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY])
+                spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY]),
+                groupedListCards = prefs[Keys.GROUPED_LIST_CARDS] ?: false,
+                fontSizePreset = AppFontSizePreset.safeValueOf(prefs[Keys.FONT_SIZE_PRESET])
             )
         }
     }

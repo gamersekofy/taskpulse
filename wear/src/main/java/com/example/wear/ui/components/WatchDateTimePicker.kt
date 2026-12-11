@@ -37,7 +37,7 @@ import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
-import com.example.wear.ui.theme.WatchHeroSerifStyle
+import com.example.wear.ui.theme.watchHeroSerifStyle
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -158,7 +158,7 @@ fun WatchDateTimePicker(
                     item(key = "picker_mode_header") {
                         Text(
                             text = dateLabel,
-                            style = WatchHeroSerifStyle,
+                            style = watchHeroSerifStyle(),
                             color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center,
                             modifier = Modifier

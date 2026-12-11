@@ -49,7 +49,9 @@ class MainActivity : ComponentActivity() {
             }
             TaskPulseTheme(
                 darkTheme = darkTheme,
-                densityMode = userPrefs.spacingDensity
+                densityMode = userPrefs.spacingDensity,
+                fontSizePreset = userPrefs.fontSizePreset,
+                connectedListCards = userPrefs.groupedListCards
             ) {
                 TaskPulseRootApp(
                     launchAction = pendingLaunchAction,

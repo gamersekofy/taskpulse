@@ -62,8 +62,8 @@ import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.rememberNow
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
-import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.rememberWatchHaptics
+import com.example.wear.ui.theme.watchHeroSerifStyle
 
 @Composable
 fun WatchSearchPage(
@@ -221,7 +221,7 @@ fun WatchSearchPage(
             item(key = "search_header") {
                 Text(
                     text = "Search",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -468,7 +468,7 @@ private fun WatchSearchFilterSubScreen(
             item(key = "sf_header") {
                 Text(
                     text = "Filters",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()

@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,9 +102,14 @@ import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.isFocusHeightMediumOrLarger
 import com.example.ui.isFocusWidthExpandedOrLarger
+import com.example.ui.theme.CardGroupPosition
 import com.example.ui.theme.CondensedStatStyle
+import com.example.ui.theme.LocalConnectedListCards
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalPulseDensity
+import com.example.ui.theme.LocalPulseFontScale
+import com.example.ui.theme.cardShapeForGroup
+import com.example.ui.theme.scaledBy
 
 private enum class ProjectItemFilter(val label: String) {
     ALL("All"),
@@ -449,6 +454,9 @@ private fun ProjectsListPane(
     val haptics = rememberExpressiveHaptics()
     val density = LocalPulseDensity.current
     val darkTheme = LocalIsDarkTheme.current
+    val connectedCards = LocalConnectedListCards.current
+    val itemSpacing = if (connectedCards) 2.dp else density.listSpacing
+    val sectionGapExtra = if (connectedCards) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
     val listState = rememberLazyListState()
     var pendingDeleteStats by remember { mutableStateOf<ProjectWithStats?>(null) }
 
@@ -472,12 +480,14 @@ private fun ProjectsListPane(
             top = density.screenTopPadding,
             bottom = 96.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(density.listSpacing)
+        verticalArrangement = Arrangement.spacedBy(itemSpacing)
     ) {
         if (viewingArchived) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = sectionGapExtra),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -520,7 +530,7 @@ private fun ProjectsListPane(
                     )
                 }
             } else {
-                items(archivedProjectsWithStats, key = { it.project.id }) { stats ->
+                itemsIndexed(archivedProjectsWithStats, key = { _, it -> it.project.id }) { idx, stats ->
                     WorkspaceSummaryCard(
                         stats = stats,
                         isInbox = false,
@@ -532,14 +542,17 @@ private fun ProjectsListPane(
                         onEditProject = {},
                         onArchiveProject = {},
                         onUnarchiveProject = { onUnarchiveProject(stats.project) },
-                        onRequestDeleteProject = { pendingDeleteStats = stats }
+                        onRequestDeleteProject = { pendingDeleteStats = stats },
+                        cardPosition = CardGroupPosition.forIndex(idx, archivedProjectsWithStats.size)
                     )
                 }
             }
         } else {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = sectionGapExtra),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -578,7 +591,8 @@ private fun ProjectsListPane(
                     onClick = {
                         haptics.select()
                         onOpenArchivedList()
-                    }
+                    },
+                    modifier = Modifier.padding(bottom = sectionGapExtra)
                 )
             }
 
@@ -594,7 +608,8 @@ private fun ProjectsListPane(
                     onEditProject = {},
                     onArchiveProject = {},
                     onUnarchiveProject = {},
-                    onRequestDeleteProject = {}
+                    onRequestDeleteProject = {},
+                    modifier = Modifier.padding(bottom = sectionGapExtra)
                 )
             }
 
@@ -608,7 +623,7 @@ private fun ProjectsListPane(
                     )
                 }
             } else {
-                items(projectsWithStats, key = { it.project.id }) { stats ->
+                itemsIndexed(projectsWithStats, key = { _, it -> it.project.id }) { idx, stats ->
                     WorkspaceSummaryCard(
                         stats = stats,
                         isInbox = false,
@@ -620,7 +635,8 @@ private fun ProjectsListPane(
                         onEditProject = { onEditProject(stats.project) },
                         onArchiveProject = { onArchiveProject(stats.project) },
                         onUnarchiveProject = {},
-                        onRequestDeleteProject = { pendingDeleteStats = stats }
+                        onRequestDeleteProject = { pendingDeleteStats = stats },
+                        cardPosition = CardGroupPosition.forIndex(idx, projectsWithStats.size)
                     )
                 }
             }
@@ -642,13 +658,14 @@ private fun ProjectsListPane(
 @Composable
 private fun ArchivedEntryRow(
     archivedCount: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
@@ -800,6 +817,10 @@ private fun ProjectDetailPane(
         ).mapNotNull { itemsById[it.id] }
     }
 
+    val connectedCards = LocalConnectedListCards.current
+    val itemSpacing = if (connectedCards) 2.dp else density.listSpacing
+    val sectionGapExtra = if (connectedCards) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
+
     LazyColumn(
         state = detailListState,
         modifier = Modifier.fillMaxSize(),
@@ -809,7 +830,7 @@ private fun ProjectDetailPane(
             top = density.screenTopPadding,
             bottom = 96.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(density.listSpacing)
+        verticalArrangement = Arrangement.spacedBy(itemSpacing)
     ) {
         item {
             Card(
@@ -818,7 +839,9 @@ private fun ProjectDetailPane(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = sectionGapExtra)
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -944,7 +967,7 @@ private fun ProjectDetailPane(
                         )
                         Text(
                             text = "${(stats.completionFraction * 100).toInt()}%",
-                            style = CondensedStatStyle,
+                            style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current),
                             color = accentVibrant
                         )
                     }
@@ -1033,7 +1056,10 @@ private fun ProjectDetailPane(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                modifier = Modifier.padding(bottom = sectionGapExtra),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1135,7 +1161,7 @@ private fun ProjectDetailPane(
                 }
             }
         } else {
-            items(filteredItems, key = { it.id }) { item ->
+            itemsIndexed(filteredItems, key = { _, it -> it.id }) { idx, item ->
                 WorkItemExpressiveCard(
                     item = item,
                     project = if (isInbox) null else project,
@@ -1153,7 +1179,8 @@ private fun ProjectDetailPane(
                     onPostpone = if (isReadOnly) null else ({ onPostponeItem(item) }),
                     onDuplicate = if (isReadOnly) null else ({ onDuplicateItem(item) }),
                     onDelete = if (isReadOnly) null else ({ onDeleteItem(item) }),
-                    readOnly = isReadOnly
+                    readOnly = isReadOnly,
+                    cardPosition = CardGroupPosition.forIndex(idx, filteredItems.size)
                 )
             }
         }
@@ -1184,9 +1211,17 @@ private fun WorkspaceSummaryCard(
     onEditProject: () -> Unit,
     onArchiveProject: () -> Unit,
     onUnarchiveProject: () -> Unit,
-    onRequestDeleteProject: () -> Unit
+    onRequestDeleteProject: () -> Unit,
+    cardPosition: CardGroupPosition = CardGroupPosition.SINGLE,
+    modifier: Modifier = Modifier
 ) {
     val density = LocalPulseDensity.current
+    val connectedCards = LocalConnectedListCards.current
+    val cardShape = cardShapeForGroup(
+        position = cardPosition,
+        connected = connectedCards,
+        standardCornerRadius = density.cardCornerRadius
+    )
     val haptics = rememberExpressiveHaptics()
     val project = stats.project
     val isArchived = project.archived
@@ -1196,7 +1231,7 @@ private fun WorkspaceSummaryCard(
     var showProjectMenu by remember { mutableStateOf(false) }
 
     Card(
-        shape = RoundedCornerShape(density.cardCornerRadius),
+        shape = cardShape,
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
                 MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1205,12 +1240,20 @@ private fun WorkspaceSummaryCard(
             }
         ),
         border = BorderStroke(
-            width = if (isSelected) 2.dp else 1.dp,
-            color = if (isSelected) accentVibrant else MaterialTheme.colorScheme.outlineVariant
+            width = when {
+                isSelected -> 2.dp
+                connectedCards -> 0.75.dp
+                else -> 1.dp
+            },
+            color = when {
+                isSelected -> accentVibrant
+                connectedCards -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(density.cardCornerRadius))
+            .clip(cardShape)
             .consumeSecondaryClickForContextMenu {
                 haptics.thud()
                 showProjectMenu = true
@@ -1276,7 +1319,7 @@ private fun WorkspaceSummaryCard(
                 ) {
                     Text(
                         text = "${(stats.completionFraction * 100).toInt()}%",
-                        style = CondensedStatStyle,
+                        style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current),
                         color = accentVibrant
                     )
 

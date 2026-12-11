@@ -10,7 +10,10 @@ import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTaskSearchFilter
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchDashboardData
+import com.example.wear.data.WatchFontSizePreset
+import com.example.wear.data.WatchPreferencesStore
 import com.example.wear.data.WatchSyncCoordinator
+import com.example.wear.data.WatchUserPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,9 +22,11 @@ import kotlinx.coroutines.flow.asStateFlow
 class WatchViewModel(application: Application) : AndroidViewModel(application) {
 
     private val coordinator = WatchSyncCoordinator.getInstance(application)
+    private val preferencesStore = WatchPreferencesStore.getInstance(application)
 
     val dashboardData: StateFlow<WatchDashboardData> = coordinator.dashboardData
     val events: SharedFlow<String> = coordinator.events
+    val userPreferences: StateFlow<WatchUserPreferences> = preferencesStore.preferences
 
     private val _projectFilters = MutableStateFlow<Map<String, String>>(emptyMap())
     val projectFilters: StateFlow<Map<String, String>> = _projectFilters.asStateFlow()
@@ -80,6 +85,8 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     fun setPendingQuickAddDraft(draft: NlpParsedTask?) {
         _pendingQuickAddDraft.value = draft
     }
+
+    fun setFontSizePreset(preset: WatchFontSizePreset) = preferencesStore.setFontSizePreset(preset)
 
     fun requestSyncFromPhone() = coordinator.requestSyncFromPhone()
     fun requestPhoneAuthSignIn() = coordinator.requestPhoneAuthSignIn()

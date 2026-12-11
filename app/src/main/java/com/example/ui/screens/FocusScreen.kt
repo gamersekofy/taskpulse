@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +52,8 @@ import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.isFocusHeightMediumOrLarger
 import com.example.ui.isFocusWidthExpandedOrLarger
+import com.example.ui.theme.CardGroupPosition
+import com.example.ui.theme.LocalConnectedListCards
 import com.example.ui.theme.LocalPulseDensity
 
 @Composable
@@ -129,6 +131,9 @@ fun FocusScreen(
         }
 
         val density = LocalPulseDensity.current
+        val connectedCards = LocalConnectedListCards.current
+        val itemSpacing = if (connectedCards) 2.dp else density.listSpacing
+        val sectionGapExtra = if (connectedCards) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
         if (isTabletSplit) {
             Row(
                 modifier = Modifier
@@ -171,12 +176,13 @@ fun FocusScreen(
                         .weight(0.95f)
                         .fillMaxHeight(),
                     contentPadding = PaddingValues(top = density.screenTopPadding, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(density.listSpacing)
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing)
                 ) {
                     item {
                         Text(
                             text = "Recently Completed",
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(bottom = if (connectedCards && recentlyCompleted.isNotEmpty()) 6.dp else sectionGapExtra)
                         )
                     }
                     if (recentlyCompleted.isEmpty()) {
@@ -189,7 +195,7 @@ fun FocusScreen(
                             )
                         }
                     } else {
-                        items(recentlyCompleted, key = { "done_${it.id}" }) { item ->
+                        itemsIndexed(recentlyCompleted, key = { _, it -> "done_${it.id}" }) { idx, item ->
                             WorkItemExpressiveCard(
                                 item = item,
                                 project = data.projectFor(item.projectId),
@@ -198,7 +204,8 @@ fun FocusScreen(
                                 onToggleComplete = { onReopenItem(item) },
                                 onClick = { onInspectItem(item) },
                                 onDuplicate = { onDuplicateItem(item) },
-                                onDelete = { onDeleteItem(item) }
+                                onDelete = { onDeleteItem(item) },
+                                cardPosition = CardGroupPosition.forIndex(idx, recentlyCompleted.size)
                             )
                         }
                     }
@@ -214,7 +221,7 @@ fun FocusScreen(
                     top = density.screenTopPadding,
                     bottom = 96.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(density.listSpacing)
+                verticalArrangement = Arrangement.spacedBy(itemSpacing)
             ) {
                 item {
                     FocusHeroSection(
@@ -241,10 +248,13 @@ fun FocusScreen(
                         Text(
                             text = "Recently Completed",
                             style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.padding(top = 6.dp)
+                            modifier = Modifier.padding(
+                                top = 6.dp + sectionGapExtra,
+                                bottom = if (connectedCards) 6.dp else 0.dp
+                            )
                         )
                     }
-                    items(recentlyCompleted, key = { "done_${it.id}" }) { item ->
+                    itemsIndexed(recentlyCompleted, key = { _, it -> "done_${it.id}" }) { idx, item ->
                         WorkItemExpressiveCard(
                             item = item,
                             project = data.projectFor(item.projectId),
@@ -253,7 +263,8 @@ fun FocusScreen(
                             onToggleComplete = { onReopenItem(item) },
                             onClick = { onInspectItem(item) },
                             onDuplicate = { onDuplicateItem(item) },
-                            onDelete = { onDeleteItem(item) }
+                            onDelete = { onDeleteItem(item) },
+                            cardPosition = CardGroupPosition.forIndex(idx, recentlyCompleted.size)
                         )
                     }
                 }

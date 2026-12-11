@@ -22,6 +22,10 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.unit.dp
 import com.example.data.PomodoroSlot
 import com.example.data.PomodoroSlotState
 import com.example.data.Project
@@ -34,20 +38,28 @@ import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.nlp.AiCoreDiagnosticInfo
 import com.example.nlp.AiCoreSupportStatus
 import com.example.nlp.AiCoreTaskEnhancer
+import com.example.settings.AppFontSizePreset
 import com.example.settings.AppThemeMode
 import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
 import com.example.shared.NlpParseSource
 import com.example.shared.NlpParsedTask
+import com.example.shared.SharedTimeFormatting
 import com.example.ui.DashboardData
 import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.QuickCaptureCard
+import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
+import com.example.ui.screens.stepScheduleMonthMillis
+import com.example.ui.screens.stepScheduleWeekMillis
 import com.example.ui.sheets.ProjectEditorSheet
+import com.example.ui.sheets.WorkItemEditorSheet
+import com.example.ui.theme.CardGroupPosition
 import com.example.ui.theme.ExpressiveDarkColorScheme
 import com.example.ui.theme.TaskPulseTheme
+import com.example.ui.theme.cardShapeForGroup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -534,13 +546,19 @@ class UiFixesAndSettingsTest {
     }
 
     @Test
-    fun appearanceSettings_defaultsToSystemAndRelaxedAndUpdatesModeAndDensity() {
+    fun appearanceSettings_defaultsToSystemRelaxedMediumAndDisconnectedAndUpdatesAllControls() {
         var currentPrefs = UserPreferences()
         assertEquals(AppThemeMode.SYSTEM, currentPrefs.themeMode)
         assertEquals(UiDensityMode.RELAXED, currentPrefs.spacingDensity)
+        assertEquals(AppFontSizePreset.MEDIUM, currentPrefs.fontSizePreset)
+        assertFalse(currentPrefs.groupedListCards)
 
         composeRule.setContent {
-            TaskPulseTheme {
+            TaskPulseTheme(
+                densityMode = currentPrefs.spacingDensity,
+                fontSizePreset = currentPrefs.fontSizePreset,
+                connectedListCards = currentPrefs.groupedListCards
+            ) {
                 SettingsScreen(
                     userDisplayName = "Uzair",
                     userEmail = "uzair@example.com",
@@ -557,6 +575,8 @@ class UiFixesAndSettingsTest {
                     onSetLiveUpdateAlertsEnabled = {},
                     onSetThemeMode = { currentPrefs = currentPrefs.copy(themeMode = it) },
                     onSetSpacingDensity = { currentPrefs = currentPrefs.copy(spacingDensity = it) },
+                    onSetGroupedListCards = { currentPrefs = currentPrefs.copy(groupedListCards = it) },
+                    onSetFontSizePreset = { currentPrefs = currentPrefs.copy(fontSizePreset = it) },
                     onRequestNotificationPermission = {},
                     onOpenLiveUpdateSettings = {},
                     onSignOut = {},
@@ -574,11 +594,131 @@ class UiFixesAndSettingsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_theme_light").performClick()
+        composeRule.onNodeWithTag("settings_theme_light").performScrollTo().performClick()
         assertEquals(AppThemeMode.LIGHT, currentPrefs.themeMode)
 
-        composeRule.onNodeWithTag("settings_density_compact").performClick()
+        composeRule.onNodeWithTag("settings_font_size_small").performScrollTo().performClick()
+        assertEquals(AppFontSizePreset.SMALL, currentPrefs.fontSizePreset)
+
+        composeRule.onNodeWithTag("settings_font_size_large").performScrollTo().performClick()
+        assertEquals(AppFontSizePreset.LARGE, currentPrefs.fontSizePreset)
+
+        composeRule.onNodeWithTag("settings_density_compact").performScrollTo().performClick()
         assertEquals(UiDensityMode.COMPACT, currentPrefs.spacingDensity)
+
+        composeRule.onNodeWithTag("settings_connected_cards_switch").performScrollTo().performClick()
+        assertTrue(currentPrefs.groupedListCards)
+    }
+
+    @Test
+    fun cardShapeForGroup_producesSemiConnectedCornersWhenEnabled() {
+        assertEquals(CardGroupPosition.SINGLE, CardGroupPosition.forIndex(0, 1))
+        assertEquals(CardGroupPosition.TOP, CardGroupPosition.forIndex(0, 3))
+        assertEquals(CardGroupPosition.MIDDLE, CardGroupPosition.forIndex(1, 3))
+        assertEquals(CardGroupPosition.BOTTOM, CardGroupPosition.forIndex(2, 3))
+
+        val topConnected = cardShapeForGroup(CardGroupPosition.TOP, connected = true, standardCornerRadius = 26.dp)
+        val midConnected = cardShapeForGroup(CardGroupPosition.MIDDLE, connected = true, standardCornerRadius = 26.dp)
+        val botConnected = cardShapeForGroup(CardGroupPosition.BOTTOM, connected = true, standardCornerRadius = 26.dp)
+        val disconnected = cardShapeForGroup(CardGroupPosition.TOP, connected = false, standardCornerRadius = 26.dp)
+
+        assertNotEquals(topConnected, midConnected)
+        assertNotEquals(midConnected, botConnected)
+        assertNotEquals(topConnected, disconnected)
+    }
+
+    @Test
+    fun quickCaptureCard_showsLiveCharCounterAndBlocksSubmitOver100Chars() {
+        val now = 1_796_000_000_000L
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = emptyList(),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+        var createdTitle: String? = null
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                QuickCaptureCard(
+                    data = data,
+                    nowMillis = now,
+                    autoFocus = false,
+                    onFocusConsumed = {},
+                    smartCaptureAiEnabled = false,
+                    onQuickCreate = { createdTitle = it.title },
+                    onRefine = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val input = composeRule.onNodeWithTag("quick_capture_input")
+        input.performClick()
+        input.performTextInput("Hello")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("quick_capture_char_counter", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("5 / 100", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_capture_add_button").assertIsEnabled()
+
+        val extra100 = "x".repeat(100)
+        input.performTextInput(extra100)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("105 / 100", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_capture_add_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_capture_add_button").performClick()
+        assertEquals(null, createdTitle)
+    }
+
+    @Test
+    fun scheduleDateStepping_movesByWeekAndMonthAndClampsWithinHorizon() {
+        val startOfToday = SharedTimeFormatting.startOfDayOffsetMillis(0, 1_796_000_000_000L)
+        val horizonEnd = SharedTimeFormatting.startOfDayOffsetMillis(729, startOfToday)
+
+        val nextWeek = stepScheduleWeekMillis(startOfToday, +1, startOfToday, horizonEnd)
+        assertEquals(SharedTimeFormatting.startOfDayOffsetMillis(7, startOfToday), nextWeek)
+
+        val clampedPastWeek = stepScheduleWeekMillis(startOfToday, -1, startOfToday, horizonEnd)
+        assertEquals(startOfToday, clampedPastWeek)
+
+        val month0 = com.example.ui.screens.monthStartMillisFor(startOfToday)
+        val month1 = stepScheduleMonthMillis(month0, +1, startOfToday, horizonEnd)
+        assertTrue(month1 > month0)
+        val monthBack = stepScheduleMonthMillis(month1, -1, startOfToday, horizonEnd)
+        assertEquals(month0, monthBack)
+    }
+
+    @Test
+    fun workItemEditorSheet_tapToTypeRecurrenceIntervalStaysFocusedAndUpdatesCount() {
+        val now = 1_796_000_000_000L
+        composeRule.setContent {
+            TaskPulseTheme {
+                WorkItemEditorSheet(
+                    projects = emptyList(),
+                    existingItem = null,
+                    defaultProjectId = null,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("repeat_mode_interval_days").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("stepper_value_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val numericInput = composeRule.onNodeWithTag("stepper_numeric_input")
+        numericInput.assertIsDisplayed()
+        numericInput.assertIsFocused()
+        numericInput.performTextInput("14")
+        composeRule.waitForIdle()
+        numericInput.assertTextContains("14")
     }
 
     @Test

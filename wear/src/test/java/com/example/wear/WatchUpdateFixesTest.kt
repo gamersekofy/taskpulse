@@ -3,6 +3,7 @@ package com.example.wear
 import com.example.shared.SharedProject
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchDashboardData
+import com.example.wear.data.WatchFontSizePreset
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.data.icon
 import com.example.wear.liveupdates.WatchLiveSurfaceMode
@@ -12,6 +13,8 @@ import com.example.wear.ui.components.WatchDateTimeStep
 import com.example.wear.ui.components.toEndOfDayMillis
 import com.example.wear.ui.screens.projectDetailEmptyLabel
 import com.example.wear.ui.screens.snapWatchSliderPercent
+import com.example.wear.ui.theme.WatchTypography
+import com.example.wear.ui.theme.watchScaledTypography
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -183,5 +186,21 @@ class WatchUpdateFixesTest {
         assertNotNull(data.projectFor("p1"))
         assertTrue(data.projectFor("p2")?.archived == true)
         assertNull(data.projectFor(""))
+    }
+
+    @Test
+    fun watchFontSizePresets_scaleTypographyAndDefaultToMedium() {
+        assertEquals(WatchFontSizePreset.MEDIUM, WatchFontSizePreset.safeValueOf(null))
+        assertEquals(WatchFontSizePreset.MEDIUM, WatchFontSizePreset.safeValueOf("UNKNOWN"))
+
+        val small = watchScaledTypography(WatchFontSizePreset.SMALL.scale)
+        val medium = watchScaledTypography(WatchFontSizePreset.MEDIUM.scale)
+        val large = watchScaledTypography(WatchFontSizePreset.LARGE.scale)
+
+        assertEquals(WatchTypography.bodyMedium.fontSize, medium.bodyMedium.fontSize)
+        assertTrue(small.bodyMedium.fontSize < medium.bodyMedium.fontSize)
+        assertTrue(large.bodyMedium.fontSize > medium.bodyMedium.fontSize)
+        assertTrue(medium.titleSmall.fontSize.value >= 14f)
+        assertTrue(medium.bodySmall.fontSize.value >= 12f)
     }
 }

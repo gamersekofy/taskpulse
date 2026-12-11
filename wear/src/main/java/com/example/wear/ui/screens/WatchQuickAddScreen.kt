@@ -58,8 +58,8 @@ import com.example.wear.ui.components.rememberWatchTextInputLauncher
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
-import com.example.wear.ui.theme.WatchHeroSerifStyle
 import com.example.wear.ui.theme.rememberWatchHaptics
+import com.example.wear.ui.theme.watchHeroSerifStyle
 import kotlinx.coroutines.delay
 
 @Composable
@@ -266,7 +266,7 @@ fun WatchQuickAddScreen(
             item(key = "qa_header") {
                 Text(
                     text = "Quick Add",
-                    style = WatchHeroSerifStyle,
+                    style = watchHeroSerifStyle(),
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()

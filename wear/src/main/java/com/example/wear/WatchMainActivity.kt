@@ -22,6 +22,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +82,7 @@ import com.example.wear.ui.screens.WatchSearchPage
 import com.example.wear.ui.screens.WatchTodayPage
 import com.example.wear.ui.screens.WatchWorkItemDetailScreen
 import com.example.wear.ui.screens.WatchWorkItemEditorScreen
+import com.example.wear.ui.theme.LocalWatchStepperVisibilityReporter
 import com.example.wear.ui.theme.TaskPulseWearTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -159,18 +161,16 @@ class WatchMainActivity : ComponentActivity() {
         )
         handleLaunchIntent(intent)
         setContent {
-            TaskPulseWearTheme {
-                WatchAppRoot(
-                    isAmbient = isAmbientState,
-                    ambientTickMillis = ambientTickMillisState,
-                    launchTarget = pendingLaunchTarget,
-                    onConsumeLaunchTarget = { consumedId ->
-                        if (pendingLaunchTarget?.requestId == consumedId) {
-                            pendingLaunchTarget = null
-                        }
+            WatchAppRoot(
+                isAmbient = isAmbientState,
+                ambientTickMillis = ambientTickMillisState,
+                launchTarget = pendingLaunchTarget,
+                onConsumeLaunchTarget = { consumedId ->
+                    if (pendingLaunchTarget?.requestId == consumedId) {
+                        pendingLaunchTarget = null
                     }
-                )
-            }
+                }
+            )
         }
     }
 
@@ -228,11 +228,13 @@ private fun WatchAppRoot(
     }
 
     val dashboardData by watchViewModel.dashboardData.collectAsStateWithLifecycle()
+    val userPreferences by watchViewModel.userPreferences.collectAsStateWithLifecycle()
     val projectFilters by watchViewModel.projectFilters.collectAsStateWithLifecycle()
     val projectSortOrders by watchViewModel.projectSortOrders.collectAsStateWithLifecycle()
     val hideOverdueInToday by watchViewModel.hideOverdueInToday.collectAsStateWithLifecycle()
     val searchFilter by watchViewModel.searchFilter.collectAsStateWithLifecycle()
     val pendingQuickAddDraft by watchViewModel.pendingQuickAddDraft.collectAsStateWithLifecycle()
+    var activeStepperCount by remember { mutableIntStateOf(0) }
 
     // Keep a single stable MutableState for ambient clock so leaf readers recompose without
     // recreating the CompositionLocal object on every ambient minute tick.
@@ -358,14 +360,22 @@ private fun WatchAppRoot(
         onConsumeLaunchTarget(target.requestId)
     }
 
-    CompositionLocalProvider(
-        LocalComposeClock provides if (isAmbient) ambientClockState else null,
-        LocalIs24HourFormat provides is24HourFormat
-    ) {
-        AppScaffold(
-            timeText = { TimeText() }
+    TaskPulseWearTheme(fontSizePreset = userPreferences.fontSizePreset) {
+        CompositionLocalProvider(
+            LocalComposeClock provides if (isAmbient) ambientClockState else null,
+            LocalIs24HourFormat provides is24HourFormat,
+            LocalWatchStepperVisibilityReporter provides { visible ->
+                activeStepperCount = (activeStepperCount + if (visible) 1 else -1).coerceAtLeast(0)
+            }
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            AppScaffold(
+                timeText = {
+                    if (activeStepperCount == 0) {
+                        TimeText()
+                    }
+                }
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
                 SwipeDismissableNavHost(
                     navController = navController,
                     startDestination = WatchRoutes.HOME
@@ -649,6 +659,10 @@ private fun WatchAppRoot(
                         WatchAccountSyncScreen(
                             data = dashboardData,
                             hasNotificationPermission = hasNotificationPermission,
+                            fontSizePreset = userPreferences.fontSizePreset,
+                            onSelectFontSizePreset = { preset ->
+                                watchViewModel.setFontSizePreset(preset)
+                            },
                             onSignInWithGoogle = {
                                 WatchAuthHelper.signInWithGoogle(
                                     context = context,
@@ -704,4 +718,5 @@ private fun WatchAppRoot(
             }
         }
     }
+}
 }

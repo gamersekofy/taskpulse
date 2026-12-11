@@ -1,7 +1,9 @@
 package com.example.wear.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -19,6 +21,7 @@ import androidx.wear.compose.material3.MotionScheme
 import androidx.wear.compose.material3.Typography
 import androidx.wear.compose.material3.dynamicColorScheme
 import com.example.wear.R
+import com.example.wear.data.WatchFontSizePreset
 
 val WatchAntonioFamily = FontFamily(
     Font(R.font.antonio, FontWeight.Medium),
@@ -56,13 +59,16 @@ val WatchHeroSerifStyle = TextStyle(
     fontFamily = WatchEditorialItalicFamily,
     fontWeight = FontWeight.Bold,
     fontStyle = FontStyle.Italic,
-    fontSize = 18.sp,
-    lineHeight = 22.sp
+    fontSize = 19.sp,
+    lineHeight = 23.sp
 )
 
 val WatchUrgentCriticalColor = Color(0xFFFF6B5B)
 val WatchUrgentSoonColor = Color(0xFFFBBF24)
 val WatchBreakMintColor = Color(0xFF6EE7B7)
+
+val LocalWatchFontScale = staticCompositionLocalOf { WatchFontSizePreset.MEDIUM.scale }
+val LocalWatchStepperVisibilityReporter = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
 private val FallbackWatchColorScheme = ColorScheme(
     primary = Color(0xFFFF896F),
@@ -95,7 +101,7 @@ private val FallbackWatchColorScheme = ColorScheme(
     onErrorContainer = Color(0xFFFFDAD6)
 )
 
-private val WatchTypography = Typography(
+internal val WatchTypography = Typography(
     defaultFontFamily = WatchJakartaFamily,
     numeralExtraLarge = WatchCountdownLargeStyle,
     numeralLarge = WatchCountdownLargeStyle.copy(fontSize = 32.sp, lineHeight = 34.sp),
@@ -103,58 +109,100 @@ private val WatchTypography = Typography(
         fontFamily = WatchEditorialItalicFamily,
         fontWeight = FontWeight.Bold,
         fontStyle = FontStyle.Italic,
-        fontSize = 22.sp,
-        lineHeight = 26.sp
+        fontSize = 23.sp,
+        lineHeight = 27.sp
     ),
     titleLarge = TextStyle(
         fontFamily = WatchFredokaFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 22.sp
+        fontSize = 19.sp,
+        lineHeight = 23.sp
     ),
     titleMedium = TextStyle(
+        fontFamily = WatchFredokaFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 20.sp
+    ),
+    titleSmall = TextStyle(
+        fontFamily = WatchJakartaFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.5.sp,
+        lineHeight = 18.5.sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = WatchJakartaFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 18.sp
+    ),
+    bodySmall = TextStyle(
+        fontFamily = WatchJakartaFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.5.sp,
+        lineHeight = 16.sp
+    ),
+    labelLarge = TextStyle(
         fontFamily = WatchFredokaFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 19.sp
     ),
-    titleSmall = TextStyle(
-        fontFamily = WatchJakartaFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 13.sp,
-        lineHeight = 17.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = WatchJakartaFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 17.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = WatchJakartaFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 11.sp,
-        lineHeight = 15.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = WatchFredokaFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp
-    ),
     labelMedium = TextStyle(
         fontFamily = WatchJakartaFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = 13.sp,
+        lineHeight = 17.sp
     ),
     labelSmall = TextStyle(
         fontFamily = WatchJakartaFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 10.sp,
-        lineHeight = 13.sp
+        fontSize = 11.sp,
+        lineHeight = 14.sp
     )
 )
+
+fun TextStyle.watchScaledBy(scale: Float): TextStyle {
+    if (scale == 1f) return this
+    return copy(
+        fontSize = (fontSize.value * scale).sp,
+        lineHeight = if (lineHeight.isSp) (lineHeight.value * scale).sp else lineHeight
+    )
+}
+
+fun watchScaledTypography(scale: Float): Typography {
+    if (scale == 1f) return WatchTypography
+    val numeralScale = 1f + (scale - 1f) * 0.4f
+    return WatchTypography.copy(
+        numeralExtraLarge = WatchTypography.numeralExtraLarge.watchScaledBy(numeralScale),
+        numeralLarge = WatchTypography.numeralLarge.watchScaledBy(numeralScale),
+        numeralMedium = WatchTypography.numeralMedium.watchScaledBy(numeralScale),
+        numeralSmall = WatchTypography.numeralSmall.watchScaledBy(numeralScale),
+        numeralExtraSmall = WatchTypography.numeralExtraSmall.watchScaledBy(numeralScale),
+        displayLarge = WatchTypography.displayLarge.watchScaledBy(scale),
+        displayMedium = WatchTypography.displayMedium.watchScaledBy(scale),
+        displaySmall = WatchTypography.displaySmall.watchScaledBy(scale),
+        titleLarge = WatchTypography.titleLarge.watchScaledBy(scale),
+        titleMedium = WatchTypography.titleMedium.watchScaledBy(scale),
+        titleSmall = WatchTypography.titleSmall.watchScaledBy(scale),
+        bodyExtraSmall = WatchTypography.bodyExtraSmall.watchScaledBy(scale),
+        bodySmall = WatchTypography.bodySmall.watchScaledBy(scale),
+        bodyMedium = WatchTypography.bodyMedium.watchScaledBy(scale),
+        bodyLarge = WatchTypography.bodyLarge.watchScaledBy(scale),
+        labelSmall = WatchTypography.labelSmall.watchScaledBy(scale),
+        labelMedium = WatchTypography.labelMedium.watchScaledBy(scale),
+        labelLarge = WatchTypography.labelLarge.watchScaledBy(scale)
+    )
+}
+
+@Composable
+fun watchHeroSerifStyle(): TextStyle = WatchHeroSerifStyle.watchScaledBy(LocalWatchFontScale.current)
+
+@Composable
+fun watchCountdownLargeStyle(): TextStyle {
+    val scale = 1f + (LocalWatchFontScale.current - 1f) * 0.4f
+    return WatchCountdownLargeStyle.watchScaledBy(scale)
+}
 
 class WatchHaptics(private val feedback: HapticFeedback) {
     fun select() {
@@ -174,6 +222,7 @@ fun rememberWatchHaptics(): WatchHaptics {
 
 @Composable
 fun TaskPulseWearTheme(
+    fontSizePreset: WatchFontSizePreset = WatchFontSizePreset.MEDIUM,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -183,10 +232,12 @@ fun TaskPulseWearTheme(
         onBackground = Color.White
     )
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = WatchTypography,
-        motionScheme = MotionScheme.expressive(),
-        content = content
-    )
+    CompositionLocalProvider(LocalWatchFontScale provides fontSizePreset.scale) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = watchScaledTypography(fontSizePreset.scale),
+            motionScheme = MotionScheme.expressive(),
+            content = content
+        )
+    }
 }
