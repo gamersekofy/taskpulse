@@ -1,5 +1,6 @@
 package com.example.ui.sheets
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -39,9 +40,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -64,7 +67,9 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -136,6 +141,7 @@ import com.example.shared.SharedTimeFormatting
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
 import com.example.ui.components.InboxAccentBadge
+import com.example.ui.components.MetaPill
 import com.example.ui.components.PomodoroTimelineStrip
 import com.example.ui.components.ProjectAccentBadge
 import com.example.ui.components.bouncyPressScale
@@ -167,8 +173,17 @@ data class WorkItemDraft(
     val breakMinutes: Int = 5,
     val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
     val recurrenceDaysMask: Long = 0L,
-    val recurrenceIntervalDays: Long = 1L
+    val recurrenceIntervalDays: Long = 1L,
+    val recurrenceMaxCount: Long = 0L,
+    val recurrenceEndAfterDays: Long = 0L,
+    val recurrenceEndAnchorMillis: Long = 0L
 )
+
+private enum class EndRecurrenceMode(val label: String) {
+    NEVER("Never"),
+    AFTER_COMPLETIONS("Repeats"),
+    AFTER_DAYS("Days")
+}
 
 private enum class ProjectDeadlinePreset(val label: String) {
     NONE("None"),
@@ -627,7 +642,10 @@ fun WorkItemEditorSheet(
         deadlineHasTime: Boolean,
         recurrenceType: String,
         recurrenceDaysMask: Long,
-        recurrenceIntervalDays: Long
+        recurrenceIntervalDays: Long,
+        recurrenceMaxCount: Long,
+        recurrenceEndAfterDays: Long,
+        recurrenceEndAnchorMillis: Long
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -689,6 +707,10 @@ fun WorkItemEditorSheet(
                 else -> TaskDeadlinePreset.TODAY_END
             }
         )
+    }
+
+    var deadlineTouchedByUser by remember(existingItem, initialDraft) {
+        mutableStateOf(existingItem != null || initialDraft != null)
     }
 
     var scheduledStartMillis by remember(existingItem, initialDraft) {
@@ -763,10 +785,47 @@ fun WorkItemEditorSheet(
             ).toInt()
         )
     }
+    var recurrenceMaxCount by remember(existingItem, initialDraft) {
+        mutableIntStateOf(
+            SharedRecurrenceEngine.sanitizeMaxCount(
+                existingItem?.recurrenceMaxCount
+                    ?: initialDraft?.recurrenceMaxCount
+                    ?: 0L
+            ).toInt()
+        )
+    }
+    var recurrenceEndAfterDays by remember(existingItem, initialDraft) {
+        mutableIntStateOf(
+            SharedRecurrenceEngine.sanitizeEndAfterDays(
+                existingItem?.recurrenceEndAfterDays
+                    ?: initialDraft?.recurrenceEndAfterDays
+                    ?: 0L
+            ).toInt()
+        )
+    }
+    var recurrenceEndAnchorMillis by remember(existingItem, initialDraft) {
+        mutableLongStateOf(
+            existingItem?.recurrenceEndAnchorMillis
+                ?: initialDraft?.recurrenceEndAnchorMillis
+                ?: 0L
+        )
+    }
+    var endRecurrenceMode by remember(existingItem, initialDraft) {
+        val initMax = existingItem?.recurrenceMaxCount ?: initialDraft?.recurrenceMaxCount ?: 0L
+        val initDays = existingItem?.recurrenceEndAfterDays ?: initialDraft?.recurrenceEndAfterDays ?: 0L
+        mutableStateOf(
+            when {
+                initMax > 0L -> EndRecurrenceMode.AFTER_COMPLETIONS
+                initDays > 0L -> EndRecurrenceMode.AFTER_DAYS
+                else -> EndRecurrenceMode.NEVER
+            }
+        )
+    }
 
     var pickingWorkspace by remember { mutableStateOf(false) }
     var pickingSchedule by remember { mutableStateOf(false) }
     var pickingDeadline by remember { mutableStateOf(false) }
+    var showRecurrenceInfoDialog by remember { mutableStateOf(false) }
 
     // Ensure breakCount never exceeds workPeriods
     LaunchedEffect(workPeriods) {
@@ -1013,74 +1072,160 @@ fun WorkItemEditorSheet(
                 }
             }
 
-            // 1. Deadline comes BEFORE "When I Want to Work" so users anchor due dates first
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Deadline", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = if (deadlineMillis > 0L) {
-                            TimeFormatting.formatDateTime(deadlineMillis, hasTime = deadlineHasTime, is24Hour = is24Hour)
-                        } else {
-                            "No deadline"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                    ButtonGroup(
-                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                        modifier = Modifier.fillMaxWidth()
+            // 1. Deadline (swaps dynamically to End Recurrence when "Every N days" is selected)
+            AnimatedContent(
+                targetState = recurrenceType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS,
+                label = "deadline_or_end_recurrence_card"
+            ) { isIntervalMode ->
+                if (!isIntervalMode) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_deadline_card")
                     ) {
-                        TaskDeadlinePreset.entries.forEachIndexed { idx, preset ->
-                            val interaction = remember(preset) { MutableInteractionSource() }
-                            val shapes = when (idx) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                TaskDeadlinePreset.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Deadline", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = if (deadlineMillis > 0L) {
+                                    TimeFormatting.formatDateTime(deadlineMillis, hasTime = deadlineHasTime, is24Hour = is24Hour)
+                                } else {
+                                    "No deadline"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                            ButtonGroup(
+                                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                TaskDeadlinePreset.entries.forEachIndexed { idx, preset ->
+                                    val interaction = remember(preset) { MutableInteractionSource() }
+                                    val shapes = when (idx) {
+                                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                        TaskDeadlinePreset.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                    }
+                                    TonalToggleButton(
+                                        checked = deadlinePreset == preset,
+                                        onCheckedChange = {
+                                            haptics.select()
+                                            when (preset) {
+                                                TaskDeadlinePreset.NONE -> {
+                                                    deadlineTouchedByUser = true
+                                                    deadlinePreset = preset
+                                                    deadlineMillis = 0L
+                                                    deadlineHasTime = false
+                                                }
+                                                TaskDeadlinePreset.TODAY_END -> {
+                                                    deadlineTouchedByUser = true
+                                                    deadlinePreset = preset
+                                                    deadlineMillis = endOfDayPlusDays(0)
+                                                    deadlineHasTime = false
+                                                }
+                                                TaskDeadlinePreset.TOMORROW_END -> {
+                                                    deadlineTouchedByUser = true
+                                                    deadlinePreset = preset
+                                                    deadlineMillis = endOfDayPlusDays(1)
+                                                    deadlineHasTime = false
+                                                }
+                                                TaskDeadlinePreset.CUSTOM -> {
+                                                    pickingDeadline = true
+                                                }
+                                            }
+                                        },
+                                        shapes = shapes,
+                                        interactionSource = interaction,
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .animateWidth(interaction)
+                                    ) {
+                                        Text(
+                                            preset.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
                             }
-                            TonalToggleButton(
-                                checked = deadlinePreset == preset,
-                                onCheckedChange = {
-                                    haptics.select()
-                                    when (preset) {
-                                        TaskDeadlinePreset.NONE -> {
-                                            deadlinePreset = preset
-                                            deadlineMillis = 0L
-                                            deadlineHasTime = false
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_end_recurrence_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            EndRecurrenceControls(
+                                mode = endRecurrenceMode,
+                                maxCount = recurrenceMaxCount,
+                                endAfterDays = recurrenceEndAfterDays,
+                                haptics = haptics,
+                                onModeChange = { nextMode ->
+                                    endRecurrenceMode = nextMode
+                                    when (nextMode) {
+                                        EndRecurrenceMode.NEVER -> {
+                                            recurrenceMaxCount = 0
+                                            recurrenceEndAfterDays = 0
+                                            recurrenceEndAnchorMillis = 0L
                                         }
-                                        TaskDeadlinePreset.TODAY_END -> {
-                                            deadlinePreset = preset
-                                            deadlineMillis = endOfDayPlusDays(0)
-                                            deadlineHasTime = false
+                                        EndRecurrenceMode.AFTER_COMPLETIONS -> {
+                                            if (recurrenceMaxCount <= 0) recurrenceMaxCount = 5
+                                            recurrenceEndAfterDays = 0
+                                            recurrenceEndAnchorMillis = 0L
                                         }
-                                        TaskDeadlinePreset.TOMORROW_END -> {
-                                            deadlinePreset = preset
-                                            deadlineMillis = endOfDayPlusDays(1)
-                                            deadlineHasTime = false
-                                        }
-                                        TaskDeadlinePreset.CUSTOM -> {
-                                            pickingDeadline = true
+                                        EndRecurrenceMode.AFTER_DAYS -> {
+                                            recurrenceMaxCount = 0
+                                            if (recurrenceEndAfterDays <= 0) recurrenceEndAfterDays = 10
+                                            if (recurrenceEndAnchorMillis <= 0L) {
+                                                recurrenceEndAnchorMillis = SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                                    explicitAnchorMillis = 0L,
+                                                    scheduledStartMillis = scheduledStartMillis,
+                                                    nowMillis = System.currentTimeMillis()
+                                                )
+                                            }
                                         }
                                     }
                                 },
-                                shapes = shapes,
-                                interactionSource = interaction,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .animateWidth(interaction)
-                            ) {
-                                Text(
-                                    preset.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelMedium
+                                onMaxCountChange = { recurrenceMaxCount = it },
+                                onEndAfterDaysChange = { recurrenceEndAfterDays = it }
+                            )
+                            if (deadlineMillis > 0L) {
+                                val dueStr = TimeFormatting.formatDateTime(
+                                    deadlineMillis,
+                                    hasTime = deadlineHasTime,
+                                    is24Hour = is24Hour
+                                )
+                                InputChip(
+                                    selected = true,
+                                    onClick = {
+                                        haptics.select()
+                                        deadlineTouchedByUser = true
+                                        deadlineMillis = 0L
+                                        deadlineHasTime = false
+                                        deadlinePreset = TaskDeadlinePreset.NONE
+                                    },
+                                    label = { Text("Also due $dueStr • stops first", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Clear deadline",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("interval_also_due_chip")
                                 )
                             }
                         }
@@ -1200,7 +1345,7 @@ fun WorkItemEditorSheet(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Repeat,
@@ -1209,6 +1354,22 @@ fun WorkItemEditorSheet(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text("Repeat", style = MaterialTheme.typography.titleSmall)
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    showRecurrenceInfoDialog = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("repeat_deadline_info_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = "How repeat and deadlines work",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                         Text(
                             text = SharedRecurrenceEngine.formatSummaryLabel(
@@ -1244,6 +1405,11 @@ fun WorkItemEditorSheet(
                                 onCheckedChange = {
                                     haptics.select()
                                     recurrenceType = mode
+                                    if (mode != SharedRecurrenceEngine.RECURRENCE_NONE && !deadlineTouchedByUser) {
+                                        deadlineMillis = 0L
+                                        deadlineHasTime = false
+                                        deadlinePreset = TaskDeadlinePreset.NONE
+                                    }
                                     if (mode == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS && recurrenceDaysMask == 0L) {
                                         val todayBit = SharedRecurrenceEngine.calendarDayToBit(
                                             Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
@@ -1322,6 +1488,40 @@ fun WorkItemEditorSheet(
                                 }
                             }
                         }
+                        EndRecurrenceControls(
+                            mode = endRecurrenceMode,
+                            maxCount = recurrenceMaxCount,
+                            endAfterDays = recurrenceEndAfterDays,
+                            haptics = haptics,
+                            onModeChange = { nextMode ->
+                                endRecurrenceMode = nextMode
+                                when (nextMode) {
+                                    EndRecurrenceMode.NEVER -> {
+                                        recurrenceMaxCount = 0
+                                        recurrenceEndAfterDays = 0
+                                        recurrenceEndAnchorMillis = 0L
+                                    }
+                                    EndRecurrenceMode.AFTER_COMPLETIONS -> {
+                                        if (recurrenceMaxCount <= 0) recurrenceMaxCount = 5
+                                        recurrenceEndAfterDays = 0
+                                        recurrenceEndAnchorMillis = 0L
+                                    }
+                                    EndRecurrenceMode.AFTER_DAYS -> {
+                                        recurrenceMaxCount = 0
+                                        if (recurrenceEndAfterDays <= 0) recurrenceEndAfterDays = 10
+                                        if (recurrenceEndAnchorMillis <= 0L) {
+                                            recurrenceEndAnchorMillis = SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                                explicitAnchorMillis = 0L,
+                                                scheduledStartMillis = scheduledStartMillis,
+                                                nowMillis = System.currentTimeMillis()
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            onMaxCountChange = { recurrenceMaxCount = it },
+                            onEndAfterDaysChange = { recurrenceEndAfterDays = it }
+                        )
                     } else if (recurrenceType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS) {
                         PomodoroCountStepper(
                             label = "Repeat every (days)",
@@ -1527,6 +1727,26 @@ fun WorkItemEditorSheet(
                                 SharedRecurrenceEngine.RECURRENCE_NONE
                             else -> recurrenceType
                         }
+                        val isEffectiveRecurring = effectiveRecurrenceType != SharedRecurrenceEngine.RECURRENCE_NONE
+                        val outMaxCount = if (isEffectiveRecurring && endRecurrenceMode == EndRecurrenceMode.AFTER_COMPLETIONS) {
+                            recurrenceMaxCount.coerceIn(1, SharedRecurrenceEngine.MAX_REPEAT_COUNT.toInt()).toLong()
+                        } else {
+                            0L
+                        }
+                        val outEndAfterDays = if (isEffectiveRecurring && endRecurrenceMode == EndRecurrenceMode.AFTER_DAYS) {
+                            recurrenceEndAfterDays.coerceIn(1, SharedRecurrenceEngine.MAX_END_AFTER_DAYS.toInt()).toLong()
+                        } else {
+                            0L
+                        }
+                        val outEndAnchor = if (outEndAfterDays > 0L) {
+                            SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                explicitAnchorMillis = recurrenceEndAnchorMillis,
+                                scheduledStartMillis = scheduledStartMillis,
+                                nowMillis = System.currentTimeMillis()
+                            )
+                        } else {
+                            0L
+                        }
                         onSave(
                             selectedProjectId,
                             title.trim(),
@@ -1542,7 +1762,10 @@ fun WorkItemEditorSheet(
                             deadlineHasTime,
                             effectiveRecurrenceType,
                             if (effectiveRecurrenceType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS) effectiveMask else 0L,
-                            recurrenceIntervalDays.toLong().coerceIn(1L, 365L)
+                            recurrenceIntervalDays.toLong().coerceIn(1L, 365L),
+                            outMaxCount,
+                            outEndAfterDays,
+                            outEndAnchor
                         )
                     }
                 },
@@ -1599,12 +1822,115 @@ fun WorkItemEditorSheet(
             onDismiss = { pickingDeadline = false },
             onConfirm = { picked, pickedHasTime ->
                 haptics.confirm()
+                deadlineTouchedByUser = true
                 deadlineMillis = picked
                 deadlineHasTime = pickedHasTime
                 deadlinePreset = TaskDeadlinePreset.CUSTOM
                 pickingDeadline = false
             }
         )
+    }
+
+    if (showRecurrenceInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showRecurrenceInfoDialog = false },
+            title = { Text("Repeat & Deadlines", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "Repeat advances only \"When I Want to Work\". Deadlines stay fixed and stop future repeats once passed.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showRecurrenceInfoDialog = false },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text("Got it")
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun EndRecurrenceControls(
+    mode: EndRecurrenceMode,
+    maxCount: Int,
+    endAfterDays: Int,
+    haptics: com.example.ui.components.ExpressiveHaptics,
+    onModeChange: (EndRecurrenceMode) -> Unit,
+    onMaxCountChange: (Int) -> Unit,
+    onEndAfterDaysChange: (Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("End Recurrence", style = MaterialTheme.typography.titleSmall)
+        ButtonGroup(
+            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            EndRecurrenceMode.entries.forEachIndexed { idx, option ->
+                val interaction = remember(option) { MutableInteractionSource() }
+                val shapes = when (idx) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    EndRecurrenceMode.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                }
+                TonalToggleButton(
+                    checked = mode == option,
+                    onCheckedChange = {
+                        haptics.select()
+                        onModeChange(option)
+                    },
+                    shapes = shapes,
+                    interactionSource = interaction,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .animateWidth(interaction)
+                        .testTag("end_recurrence_${option.name.lowercase()}")
+                ) {
+                    Text(
+                        text = option.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+        when (mode) {
+            EndRecurrenceMode.NEVER -> Unit
+            EndRecurrenceMode.AFTER_COMPLETIONS -> {
+                PomodoroCountStepper(
+                    label = "Stop after completions",
+                    value = maxCount.coerceIn(1, SharedRecurrenceEngine.MAX_REPEAT_COUNT.toInt()),
+                    min = 1,
+                    max = SharedRecurrenceEngine.MAX_REPEAT_COUNT.toInt(),
+                    allowDirectNumericInput = true,
+                    onChange = { next ->
+                        haptics.sliderStep()
+                        onMaxCountChange(next)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            EndRecurrenceMode.AFTER_DAYS -> {
+                PomodoroCountStepper(
+                    label = "Stop after days",
+                    value = endAfterDays.coerceIn(1, SharedRecurrenceEngine.MAX_END_AFTER_DAYS.toInt()),
+                    min = 1,
+                    max = SharedRecurrenceEngine.MAX_END_AFTER_DAYS.toInt(),
+                    allowDirectNumericInput = true,
+                    onChange = { next ->
+                        haptics.sliderStep()
+                        onEndAfterDaysChange(next)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 
@@ -2145,24 +2471,46 @@ fun WorkItemDetailSheet(
                     )
                     DeadlineBadge(item.deadlineMillis, nowMillis, isDone)
                     if (item.isRecurring) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Repeat,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = item.recurrenceSummary(),
-                                    style = MaterialTheme.typography.labelSmall
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Repeat,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = item.recurrenceSummary(),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                            item.recurrenceBoundBadge()?.let { boundLabel ->
+                                MetaPill(
+                                    icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.Repeat,
+                                    text = boundLabel,
+                                    containerColor = if (item.recurrenceSeriesFinished) {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                    },
+                                    contentColor = if (item.recurrenceSeriesFinished) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.testTag("detail_recurrence_bound_badge")
                                 )
                             }
                         }

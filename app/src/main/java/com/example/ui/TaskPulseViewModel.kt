@@ -361,6 +361,9 @@ class TaskPulseViewModel(
         recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
         recurrenceDaysMask: Long = 0L,
         recurrenceIntervalDays: Long = 1L,
+        recurrenceMaxCount: Long = existingItem?.recurrenceMaxCount ?: 0L,
+        recurrenceEndAfterDays: Long = existingItem?.recurrenceEndAfterDays ?: 0L,
+        recurrenceEndAnchorMillis: Long = existingItem?.recurrenceEndAnchorMillis ?: 0L,
         onComplete: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -380,7 +383,10 @@ class TaskPulseViewModel(
                     deadlineHasTime = deadlineHasTime,
                     recurrenceType = recurrenceType,
                     recurrenceDaysMask = recurrenceDaysMask,
-                    recurrenceIntervalDays = recurrenceIntervalDays
+                    recurrenceIntervalDays = recurrenceIntervalDays,
+                    recurrenceMaxCount = recurrenceMaxCount,
+                    recurrenceEndAfterDays = recurrenceEndAfterDays,
+                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
                 ).onSuccess {
                     emitMessage("Added \"$title\"")
                     onComplete(true)
@@ -405,7 +411,10 @@ class TaskPulseViewModel(
                     deadlineHasTime = deadlineHasTime,
                     recurrenceType = recurrenceType,
                     recurrenceDaysMask = recurrenceDaysMask,
-                    recurrenceIntervalDays = recurrenceIntervalDays
+                    recurrenceIntervalDays = recurrenceIntervalDays,
+                    recurrenceMaxCount = recurrenceMaxCount,
+                    recurrenceEndAfterDays = recurrenceEndAfterDays,
+                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
                 ).onSuccess {
                     emitMessage("Work item updated")
                     onComplete(true)
@@ -487,7 +496,10 @@ class TaskPulseViewModel(
                 deadlineHasTime = parsed.deadlineHasTime,
                 recurrenceType = parsed.recurrenceType,
                 recurrenceDaysMask = parsed.recurrenceDaysMask,
-                recurrenceIntervalDays = parsed.recurrenceIntervalDays
+                recurrenceIntervalDays = parsed.recurrenceIntervalDays,
+                recurrenceMaxCount = parsed.recurrenceMaxCount,
+                recurrenceEndAfterDays = parsed.recurrenceEndAfterDays,
+                recurrenceEndAnchorMillis = parsed.recurrenceEndAnchorMillis
             ).onSuccess {
                 val msg = if (createdProjectName != null) {
                     "Added \"$cleanTitle\" to #$createdProjectName"
@@ -536,12 +548,15 @@ class TaskPulseViewModel(
             repository.advancePomodoroPhase(item, autoContinue = item.statusEnum == WorkStatus.IN_PROGRESS, nowMillis = nowMillis)
                 .onSuccess { next ->
                     if (next == null) {
-                        val msg = if (item.isRecurring) {
-                            val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
-                            val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
-                            "Rolled \"${item.title}\" to $dayLabel"
-                        } else {
-                            "Completed \"${item.title}\"!"
+                        val (outcomeUpdate, rolledOver) = item.toShared().rolledOverOrCompletedAt(nowMillis)
+                        val msg = when {
+                            rolledOver -> {
+                                val nextStart = outcomeUpdate.scheduledStartMillis ?: 0L
+                                val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
+                                "Rolled \"${item.title}\" to $dayLabel"
+                            }
+                            item.isRecurring -> "Series finished: \"${item.title}\""
+                            else -> "Completed \"${item.title}\"!"
                         }
                         _events.tryEmit(
                             UiFeedbackEvent(
@@ -567,12 +582,14 @@ class TaskPulseViewModel(
                     if (_selectedFocusItemId.value == item.id) {
                         _selectedFocusItemId.value = null
                     }
-                    val msg = if (rolledOver) {
-                        val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
-                        val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
-                        "Rolled \"${item.title}\" to $dayLabel"
-                    } else {
-                        "Completed \"${item.title}\""
+                    val msg = when {
+                        rolledOver -> {
+                            val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
+                            val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
+                            "Rolled \"${item.title}\" to $dayLabel"
+                        }
+                        item.isRecurring -> "Series finished: \"${item.title}\""
+                        else -> "Completed \"${item.title}\""
                     }
                     _events.tryEmit(
                         UiFeedbackEvent(
@@ -616,9 +633,14 @@ class TaskPulseViewModel(
                             )
                         )
                     } else if (newPercent >= 100L) {
+                        val doneMsg = if (item.isRecurring) {
+                            "Series finished: \"${item.title}\""
+                        } else {
+                            "Completed \"${item.title}\""
+                        }
                         _events.tryEmit(
                             UiFeedbackEvent(
-                                message = "Completed \"${item.title}\"",
+                                message = doneMsg,
                                 actionLabel = "Undo",
                                 onAction = { undoCompletion(snapshotBefore) }
                             )

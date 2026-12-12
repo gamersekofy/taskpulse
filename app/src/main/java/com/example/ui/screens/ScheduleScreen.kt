@@ -142,6 +142,7 @@ private data class CalendarDayCell(
 fun ScheduleScreen(
     data: DashboardData,
     nowMillis: Long,
+    keepOverdueOnOriginalDate: Boolean = false,
     onStartOrPauseItem: (WorkItem) -> Unit,
     onAdvancePhase: (WorkItem) -> Unit,
     onCompleteItem: (WorkItem) -> Unit,
@@ -167,12 +168,16 @@ fun ScheduleScreen(
         SharedTimeFormatting.startOfDayOffsetMillis(PHONE_SCHEDULE_HORIZON_DAYS - 1, startOfTodayMillis)
     }
 
-    val timeline = remember(data.workItems, nowMillis) {
+    val timeline = remember(data.workItems, nowMillis, keepOverdueOnOriginalDate) {
         SharedWorkspaceFilter.buildContinuousScheduleTimeline(
             activeWorkItems = data.workItems.map { it.toShared() },
             nowMillis = nowMillis,
-            horizonDays = PHONE_SCHEDULE_HORIZON_DAYS
+            horizonDays = PHONE_SCHEDULE_HORIZON_DAYS,
+            keepOverdueOnOriginalDate = keepOverdueOnOriginalDate
         )
+    }
+    val timelineStartMillis = remember(timeline, startOfTodayMillis) {
+        timeline.days.firstOrNull()?.dayStartMillis ?: startOfTodayMillis
     }
     val itemById = remember(data.workItems) { data.workItems.associateBy { it.id } }
 
@@ -210,8 +215,11 @@ fun ScheduleScreen(
             nowMillis = nowMillis
         )
     }
-    val overdueItems = remember(todayAgenda, itemById) {
+    val rawOverdueItems = remember(todayAgenda, itemById) {
         todayAgenda.overdueItems.mapNotNull { itemById[it.id] }
+    }
+    val overdueItems = remember(rawOverdueItems, keepOverdueOnOriginalDate) {
+        if (keepOverdueOnOriginalDate) emptyList() else rawOverdueItems
     }
     val unscheduledItems = remember(timeline.unscheduledBacklog, itemById) {
         timeline.unscheduledBacklog.mapNotNull { itemById[it.id] }
@@ -223,10 +231,10 @@ fun ScheduleScreen(
         unscheduledItems + beyondHorizonItems
     }
     val attentionCount = overdueItems.size + unscheduledAndLaterItems.size
-    val attentionSubtitle = remember(overdueItems.size, unscheduledAndLaterItems.size) {
+    val attentionSubtitle = remember(overdueItems.size, unscheduledAndLaterItems.size, keepOverdueOnOriginalDate) {
         when {
             overdueItems.isEmpty() && unscheduledAndLaterItems.isEmpty() ->
-                "Everything on your schedule is on track"
+                if (keepOverdueOnOriginalDate) "No unscheduled items" else "Everything on your schedule is on track"
             else -> buildList {
                 if (overdueItems.isNotEmpty()) add("${overdueItems.size} overdue")
                 if (unscheduledAndLaterItems.isNotEmpty()) add("${unscheduledAndLaterItems.size} unscheduled")
@@ -241,17 +249,31 @@ fun ScheduleScreen(
     var isProgrammaticScroll by remember { mutableStateOf(false) }
     var showUnscheduledSheet by remember { mutableStateOf(false) }
 
-    // Keep selectedDayMillis within current horizon if Midnight crosses
-    LaunchedEffect(startOfTodayMillis, horizonEndMillis) {
-        if (selectedDayMillis < startOfTodayMillis || selectedDayMillis > horizonEndMillis) {
+    // Keep Today centered when Schedule opens or overdue-history mode / midnight changes
+    LaunchedEffect(startOfTodayMillis, keepOverdueOnOriginalDate) {
+        val todayListIndex = dayIndexMap[startOfTodayMillis] ?: 0
+        isProgrammaticScroll = true
+        try {
+            selectedDayMillis = startOfTodayMillis
+            displayedMonthStartMillis = monthStartMillisFor(startOfTodayMillis)
+            listState.scrollToItem(todayListIndex)
+        } finally {
+            isProgrammaticScroll = false
+        }
+    }
+
+    // Keep selectedDayMillis within current timeline bounds
+    LaunchedEffect(timelineStartMillis, startOfTodayMillis, horizonEndMillis) {
+        if (selectedDayMillis < timelineStartMillis || selectedDayMillis > horizonEndMillis) {
             selectedDayMillis = startOfTodayMillis
             displayedMonthStartMillis = monthStartMillisFor(startOfTodayMillis)
         }
     }
 
-    val isAtTop by remember {
+    val isAtTop by remember(dayIndexMap, startOfTodayMillis) {
         derivedStateOf {
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 120
+            val todayIdx = dayIndexMap[startOfTodayMillis] ?: 0
+            listState.firstVisibleItemIndex <= todayIdx && listState.firstVisibleItemScrollOffset < 120
         }
     }
     LaunchedEffect(isAtTop) {
@@ -274,7 +296,7 @@ fun ScheduleScreen(
     }
 
     val scrollToDay: (Long) -> Unit = { targetDayStart ->
-        val clamped = targetDayStart.coerceIn(startOfTodayMillis, horizonEndMillis)
+        val clamped = targetDayStart.coerceIn(timelineStartMillis, horizonEndMillis)
         selectedDayMillis = clamped
         displayedMonthStartMillis = monthStartMillisFor(clamped)
         val targetIndex = dayIndexMap[clamped] ?: 0
@@ -292,7 +314,7 @@ fun ScheduleScreen(
         val nextDay = stepScheduleWeekMillis(
             currentDayMillis = selectedDayMillis,
             deltaWeeks = deltaWeeks,
-            startOfTodayMillis = startOfTodayMillis,
+            minDayMillis = timelineStartMillis,
             horizonEndMillis = horizonEndMillis
         )
         if (nextDay != selectedDayMillis) {
@@ -305,7 +327,7 @@ fun ScheduleScreen(
         val nextMonth = stepScheduleMonthMillis(
             displayedMonthStartMillis = displayedMonthStartMillis,
             deltaMonths = deltaMonths,
-            startOfTodayMillis = startOfTodayMillis,
+            minDayMillis = timelineStartMillis,
             horizonEndMillis = horizonEndMillis
         )
         if (nextMonth != displayedMonthStartMillis) {
@@ -354,6 +376,7 @@ fun ScheduleScreen(
                             displayedMonthStartMillis = displayedMonthStartMillis,
                             selectedDayMillis = selectedDayMillis,
                             startOfTodayMillis = startOfTodayMillis,
+                            minDayMillis = timelineStartMillis,
                             horizonEndMillis = horizonEndMillis,
                             dottedDayStarts = timeline.dottedDayStarts,
                             isExpanded = isCalendarExpanded,
@@ -394,7 +417,7 @@ fun ScheduleScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Overdue & Unscheduled",
+                                text = if (keepOverdueOnOriginalDate) "Unscheduled" else "Overdue & Unscheduled",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
@@ -543,6 +566,7 @@ fun ScheduleScreen(
                         displayedMonthStartMillis = displayedMonthStartMillis,
                         selectedDayMillis = selectedDayMillis,
                         startOfTodayMillis = startOfTodayMillis,
+                        minDayMillis = timelineStartMillis,
                         horizonEndMillis = horizonEndMillis,
                         dottedDayStarts = timeline.dottedDayStarts,
                         isExpanded = isCalendarExpanded,
@@ -652,7 +676,10 @@ fun ScheduleScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Overdue & Unscheduled", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            text = if (keepOverdueOnOriginalDate) "Unscheduled" else "Overdue & Unscheduled",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
                         Text(
                             text = attentionSubtitle,
                             style = MaterialTheme.typography.bodySmall,
@@ -769,6 +796,7 @@ private fun IntegratedScheduleCalendar(
     displayedMonthStartMillis: Long,
     selectedDayMillis: Long,
     startOfTodayMillis: Long,
+    minDayMillis: Long,
     horizonEndMillis: Long,
     dottedDayStarts: Set<Long>,
     isExpanded: Boolean,
@@ -792,7 +820,7 @@ private fun IntegratedScheduleCalendar(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize()
-            .pointerInput(isExpanded, displayedMonthStartMillis, selectedDayMillis, startOfTodayMillis, horizonEndMillis) {
+            .pointerInput(isExpanded, displayedMonthStartMillis, selectedDayMillis, minDayMillis, horizonEndMillis) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var totalDx = 0f
@@ -905,7 +933,7 @@ private fun IntegratedScheduleCalendar(
                     }
 
                     if (isExpanded) {
-                        val canGoPrev = displayedMonthStartMillis > monthStartMillisFor(startOfTodayMillis)
+                        val canGoPrev = displayedMonthStartMillis > monthStartMillisFor(minDayMillis)
                         val canGoNext = displayedMonthStartMillis < monthStartMillisFor(horizonEndMillis)
                         IconButton(
                             onClick = { onStepMonth(-1) },
@@ -976,8 +1004,8 @@ private fun IntegratedScheduleCalendar(
                 label = "schedule_calendar_mode"
             ) { expanded ->
                 if (!expanded) {
-                    val weekCells = remember(selectedDayMillis, startOfTodayMillis, horizonEndMillis) {
-                        buildWeekCellsFor(selectedDayMillis, startOfTodayMillis, horizonEndMillis)
+                    val weekCells = remember(selectedDayMillis, minDayMillis, horizonEndMillis) {
+                        buildWeekCellsFor(selectedDayMillis, minDayMillis, horizonEndMillis)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -996,8 +1024,8 @@ private fun IntegratedScheduleCalendar(
                         }
                     }
                 } else {
-                    val monthWeeks = remember(displayedMonthStartMillis, startOfTodayMillis, horizonEndMillis) {
-                        buildMonthGridWeeks(displayedMonthStartMillis, startOfTodayMillis, horizonEndMillis)
+                    val monthWeeks = remember(displayedMonthStartMillis, minDayMillis, horizonEndMillis) {
+                        buildMonthGridWeeks(displayedMonthStartMillis, minDayMillis, horizonEndMillis)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         monthWeeks.forEach { week ->
@@ -1133,6 +1161,7 @@ private fun ContinuousDayHeader(
     val fullDateText = remember(dayOffset, dayStartMillis) {
         val dateStr = SimpleDateFormat("EEEE, MMM d yyyy", Locale.getDefault()).format(Date(dayStartMillis))
         when (dayOffset) {
+            -1 -> "Yesterday • $dateStr"
             0 -> "Today • $dateStr"
             1 -> "Tomorrow • $dateStr"
             else -> dateStr
@@ -1140,6 +1169,7 @@ private fun ContinuousDayHeader(
     }
     val hasTasks = itemCount > 0
     val headerColor = when {
+        hasTasks && dayOffset < 0 -> MaterialTheme.colorScheme.error
         hasTasks || dayOffset == 0 -> MaterialTheme.colorScheme.onSurface
         isSelected -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
@@ -1168,7 +1198,7 @@ private fun ContinuousDayHeader(
                 Text(
                     text = TimeFormatting.formatMinutesCompact(totalMinutes),
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (dayOffset < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -1182,20 +1212,20 @@ private fun ContinuousDayHeader(
 internal fun stepScheduleWeekMillis(
     currentDayMillis: Long,
     deltaWeeks: Int,
-    startOfTodayMillis: Long,
+    minDayMillis: Long,
     horizonEndMillis: Long
 ): Long {
     val shifted = SharedTimeFormatting.startOfDayOffsetMillis(deltaWeeks * 7, currentDayMillis)
-    return shifted.coerceIn(startOfTodayMillis, horizonEndMillis)
+    return shifted.coerceIn(minDayMillis, horizonEndMillis)
 }
 
 internal fun stepScheduleMonthMillis(
     displayedMonthStartMillis: Long,
     deltaMonths: Int,
-    startOfTodayMillis: Long,
+    minDayMillis: Long,
     horizonEndMillis: Long
 ): Long {
-    val minMonth = monthStartMillisFor(startOfTodayMillis)
+    val minMonth = monthStartMillisFor(minDayMillis)
     val maxMonth = monthStartMillisFor(horizonEndMillis)
     return shiftMonthStartMillis(displayedMonthStartMillis, deltaMonths).coerceIn(minMonth, maxMonth)
 }
@@ -1227,7 +1257,7 @@ internal fun shiftMonthStartMillis(monthStartMillis: Long, deltaMonths: Int): Lo
 
 private fun buildWeekCellsFor(
     anchorDayMillis: Long,
-    startOfTodayMillis: Long,
+    minDayMillis: Long,
     horizonEndMillis: Long
 ): List<CalendarDayCell> {
     val cal = Calendar.getInstance().apply {
@@ -1252,7 +1282,7 @@ private fun buildWeekCellsFor(
             dayOfMonth = dom,
             monthShortLabel = if (dom == 1) shortMonthFmt.format(Date(ms)) else null,
             inDisplayedMonth = (m == targetMonth),
-            withinHorizon = ms in startOfTodayMillis..horizonEndMillis
+            withinHorizon = ms in minDayMillis..horizonEndMillis
         )
         cal.add(Calendar.DAY_OF_YEAR, 1)
     }
@@ -1261,7 +1291,7 @@ private fun buildWeekCellsFor(
 
 private fun buildMonthGridWeeks(
     monthStartMillis: Long,
-    startOfTodayMillis: Long,
+    minDayMillis: Long,
     horizonEndMillis: Long
 ): List<List<CalendarDayCell>> {
     val cal = Calendar.getInstance().apply {
@@ -1293,7 +1323,7 @@ private fun buildMonthGridWeeks(
                 dayOfMonth = cal.get(Calendar.DAY_OF_MONTH),
                 monthShortLabel = null,
                 inDisplayedMonth = inMonth,
-                withinHorizon = ms in startOfTodayMillis..horizonEndMillis
+                withinHorizon = ms in minDayMillis..horizonEndMillis
             )
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }

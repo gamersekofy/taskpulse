@@ -83,12 +83,14 @@ object ProjectStatsCalculator {
     fun selectFocusCandidates(
         workItems: List<SharedWorkItem>,
         nowMillis: Long = System.currentTimeMillis(),
-        maxCount: Int = 6
+        maxCount: Int = 6,
+        includeOverdue: Boolean = true
     ): List<SharedWorkItem> {
         if (maxCount <= 0) return emptyList()
         return workItems
             .asSequence()
             .filter { it.status != "DONE" }
+            .filter { includeOverdue || !SharedWorkspaceFilter.isWorkItemOverdue(it, nowMillis) }
             .sortedWith(
                 compareBy<SharedWorkItem>(
                     { item ->

@@ -481,6 +481,35 @@ fun WatchWorkItemCard(
                 }
             }
 
+            val boundBadge = remember(item) { item.recurrenceBoundBadge() }
+            if (boundBadge != null) {
+                val badgeBg = if (item.recurrenceSeriesFinished || isDone) {
+                    WatchBreakMintColor.copy(alpha = 0.2f)
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                }
+                val badgeFg = if (item.recurrenceSeriesFinished || isDone) {
+                    WatchBreakMintColor
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(badgeBg)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .testTag("watch_work_item_bound_badge_${item.id}")
+                ) {
+                    Text(
+                        text = boundBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             val fillColor = if (isDone) WatchBreakMintColor else accent.accent
             val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
             if (isRunning) {

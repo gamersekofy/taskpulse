@@ -292,6 +292,11 @@ test("Supports Inbox work items (projectId == '') and recurring completion rollo
       recurrenceType: "WEEKLY_DAYS",
       recurrenceDaysMask: 5,
       recurrenceIntervalDays: 1,
+      recurrenceMaxCount: 5,
+      recurrenceCompletedCount: 0,
+      recurrenceEndAfterDays: 0,
+      recurrenceEndAnchorMillis: 0,
+      recurrenceSeriesFinished: false,
     })
   );
 
@@ -310,8 +315,8 @@ test("Supports Inbox work items (projectId == '') and recurring completion rollo
     })
   );
 
-  // Recurring completion rollover updates schedule/deadline and resets cursor to TODO
-  await assertSucceeds(
+  // Recurring completion rollover mutating deadlineMillis MUST fail (deadlines never recur)
+  await assertFails(
     inboxRef.update({
       status: "TODO",
       progressPercent: 0,
@@ -322,6 +327,24 @@ test("Supports Inbox work items (projectId == '') and recurring completion rollo
       phaseElapsedSeconds: 0,
       scheduledStartMillis: Date.now() + 172800000,
       deadlineMillis: Date.now() + 259200000,
+      recurrenceCompletedCount: 1,
+      updatedAt: new Date(Date.now() - 60),
+    })
+  );
+
+  // Recurring completion rollover updates scheduledStartMillis and completed count while keeping deadlineMillis fixed
+  await assertSucceeds(
+    inboxRef.update({
+      status: "TODO",
+      progressPercent: 0,
+      elapsedSeconds: 1500,
+      sessionStartedAtMillis: 0,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 1,
+      phaseElapsedSeconds: 0,
+      scheduledStartMillis: Date.now() + 172800000,
+      recurrenceCompletedCount: 1,
+      recurrenceSeriesFinished: false,
       updatedAt: new Date(Date.now() - 50),
     })
   );
@@ -339,9 +362,21 @@ test("Supports Inbox work items (projectId == '') and recurring completion rollo
       updatedAt: new Date(Date.now() - 10),
     })
   );
+  await assertFails(
+    inboxRef.update({
+      recurrenceMaxCount: 500,
+      updatedAt: new Date(Date.now() - 5),
+    })
+  );
+  await assertFails(
+    inboxRef.update({
+      recurrenceEndAfterDays: 5000,
+      updatedAt: new Date(Date.now() - 2),
+    })
+  );
 });
 
-test("Supports completion Undo (DONE -> PAUSED and recurring schedule rollback) and project archiving", async () => {
+test("Supports completion Undo (DONE -> PAUSED and recurring schedule/series rollback) and project archiving", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const projRef = aliceDb.collection("users").doc(ALICE_UID).collection("projects").doc("proj_undo");
   const taskRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_undo");
@@ -354,6 +389,11 @@ test("Supports completion Undo (DONE -> PAUSED and recurring schedule rollback) 
       ...sampleWorkItem(ALICE_UID, "proj_undo"),
       recurrenceType: "INTERVAL_DAYS",
       recurrenceIntervalDays: 2,
+      recurrenceMaxCount: 2,
+      recurrenceCompletedCount: 0,
+      recurrenceEndAfterDays: 0,
+      recurrenceEndAnchorMillis: 0,
+      recurrenceSeriesFinished: false,
     })
   );
 
@@ -395,9 +435,8 @@ test("Supports completion Undo (DONE -> PAUSED and recurring schedule rollback) 
     })
   );
 
-  // Recurring completion rollover then Undo restoring previous scheduled dates & progress
+  // Recurring completion rollover then Undo restoring previous scheduled dates & counters
   const prevSched = Date.now() + 3600000;
-  const prevDeadline = Date.now() + 7200000;
   await assertSucceeds(
     recRef.update({
       status: "TODO",
@@ -408,7 +447,8 @@ test("Supports completion Undo (DONE -> PAUSED and recurring schedule rollback) 
       currentPeriodIndex: 1,
       phaseElapsedSeconds: 0,
       scheduledStartMillis: Date.now() + 172800000,
-      deadlineMillis: Date.now() + 259200000,
+      recurrenceCompletedCount: 1,
+      recurrenceSeriesFinished: false,
       updatedAt: new Date(Date.now() - 150),
     })
   );
@@ -422,10 +462,102 @@ test("Supports completion Undo (DONE -> PAUSED and recurring schedule rollback) 
       currentPeriodIndex: 1,
       phaseElapsedSeconds: 600,
       scheduledStartMillis: prevSched,
-      deadlineMillis: prevDeadline,
+      recurrenceCompletedCount: 0,
+      recurrenceSeriesFinished: false,
       updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Final bounded occurrence completes to DONE with recurrenceSeriesFinished = true, then reopens cleanly
+  await assertSucceeds(
+    recRef.update({
+      status: "DONE",
+      progressPercent: 100,
+      elapsedSeconds: 2000,
+      sessionStartedAtMillis: 0,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 2,
+      phaseElapsedSeconds: 0,
+      recurrenceCompletedCount: 2,
+      recurrenceSeriesFinished: true,
+      updatedAt: new Date(Date.now() - 60),
+    })
+  );
+  await assertSucceeds(
+    recRef.update({
+      status: "TODO",
+      progressPercent: 80,
+      elapsedSeconds: 2000,
+      sessionStartedAtMillis: 0,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 1,
+      phaseElapsedSeconds: 0,
+      recurrenceCompletedCount: 1,
+      recurrenceSeriesFinished: false,
+      updatedAt: new Date(Date.now() - 30),
     })
   );
 });
 
+test("AppFunctions scoped updateTaskScheduleAndFocus allows valid partial edits and rejects DONE or out-of-bounds edits", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const projRef = aliceDb.collection("users").doc(ALICE_UID).collection("projects").doc("proj_af");
+  const taskRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_af");
 
+  await assertSucceeds(projRef.set(sampleProject()));
+  await assertSucceeds(taskRef.set(sampleWorkItem(ALICE_UID, "proj_af")));
+
+  // Exact payload map sent by TaskPulseRepository.updateTaskScheduleAndFocus / WatchFirestoreRepository.updateTaskScheduleAndFocus
+  await assertSucceeds(
+    taskRef.update({
+      scheduledStartMillis: Date.now() + 7200000,
+      scheduleHasTime: true,
+      deadlineMillis: 0,
+      deadlineHasTime: false,
+      pomodoroWorkMinutes: 30,
+      pomodoroBreakMinutes: 10,
+      pomodoroWorkPeriods: 3,
+      pomodoroBreakCount: 2,
+      projectedDurationMinutes: 90,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 1,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject out-of-bounds pomodoroWorkPeriods (> 12)
+  await assertFails(
+    taskRef.update({
+      pomodoroWorkPeriods: 15,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Complete task, then reject scoped schedule/focus edit while DONE
+  await assertSucceeds(
+    taskRef.update({
+      status: "DONE",
+      progressPercent: 100,
+      elapsedSeconds: 5400,
+      phaseElapsedSeconds: 0,
+      sessionStartedAtMillis: 0,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    taskRef.update({
+      scheduledStartMillis: Date.now() + 86400000,
+      scheduleHasTime: false,
+      deadlineMillis: 0,
+      deadlineHasTime: false,
+      pomodoroWorkMinutes: 25,
+      pomodoroBreakMinutes: 5,
+      pomodoroWorkPeriods: 2,
+      pomodoroBreakCount: 1,
+      projectedDurationMinutes: 50,
+      pomodoroPhase: "WORK",
+      currentPeriodIndex: 1,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});

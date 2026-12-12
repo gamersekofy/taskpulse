@@ -49,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
@@ -58,6 +60,8 @@ import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.IconButton
+import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Stepper
@@ -114,7 +118,9 @@ private enum class PomodoroTunerField(val title: String, val unit: String) {
     WORK_MINUTES("Work Length", "min"),
     BREAK_COUNT("Break Count", "breaks"),
     BREAK_MINUTES("Break Length", "min"),
-    INTERVAL_DAYS("Interval", "days")
+    INTERVAL_DAYS("Interval", "days"),
+    MAX_COMPLETIONS("End After", "repeats"),
+    END_AFTER_DAYS("End After", "days")
 }
 
 
@@ -460,7 +466,10 @@ fun WatchWorkItemEditorScreen(
         deadlineHasTime: Boolean,
         recurrenceType: String,
         recurrenceDaysMask: Long,
-        recurrenceIntervalDays: Long
+        recurrenceIntervalDays: Long,
+        recurrenceMaxCount: Long,
+        recurrenceEndAfterDays: Long,
+        recurrenceEndAnchorMillis: Long
     ) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
@@ -529,10 +538,30 @@ fun WatchWorkItemEditorScreen(
             )
         )
     }
+    var recurrenceMaxCount by remember(draftKey) {
+        mutableLongStateOf(
+            SharedRecurrenceEngine.sanitizeMaxCount(
+                existingItem?.recurrenceMaxCount ?: draft?.recurrenceMaxCount ?: 0L
+            )
+        )
+    }
+    var recurrenceEndAfterDays by remember(draftKey) {
+        mutableLongStateOf(
+            SharedRecurrenceEngine.sanitizeEndAfterDays(
+                existingItem?.recurrenceEndAfterDays ?: draft?.recurrenceEndAfterDays ?: 0L
+            )
+        )
+    }
+    var recurrenceEndAnchorMillis by remember(draftKey) {
+        mutableLongStateOf(
+            existingItem?.recurrenceEndAnchorMillis ?: draft?.recurrenceEndAnchorMillis ?: 0L
+        )
+    }
     var showDeadlinePicker by remember(draftKey) { mutableStateOf(false) }
     var showSchedulePicker by remember(draftKey) { mutableStateOf(false) }
     var showProjectPicker by remember(draftKey) { mutableStateOf(false) }
     var showRecurrenceScreen by remember(draftKey) { mutableStateOf(false) }
+    var showRecurrenceInfoDialog by remember(draftKey) { mutableStateOf(false) }
     val deadlinePickerState = rememberWatchDateTimePickerState(initialMillis = deadlineMillis)
     val schedulePickerState = rememberWatchDateTimePickerState(initialMillis = scheduledStartMillis)
 
@@ -560,6 +589,8 @@ fun WatchWorkItemEditorScreen(
             breakCount = breakCount,
             breakMinutes = breakMinutes,
             intervalDays = recurrenceIntervalDays.toInt(),
+            maxCount = recurrenceMaxCount.toInt().coerceAtLeast(1),
+            endAfterDays = recurrenceEndAfterDays.toInt().coerceAtLeast(1),
             onChange = { next ->
                 haptics.select()
                 when (activeStepperField!!) {
@@ -571,6 +602,22 @@ fun WatchWorkItemEditorScreen(
                     PomodoroTunerField.BREAK_COUNT -> breakCount = next.coerceIn(0, workPeriods)
                     PomodoroTunerField.BREAK_MINUTES -> breakMinutes = next.coerceIn(1, 60)
                     PomodoroTunerField.INTERVAL_DAYS -> recurrenceIntervalDays = next.toLong().coerceIn(1L, 365L)
+                    PomodoroTunerField.MAX_COMPLETIONS -> {
+                        recurrenceMaxCount = next.toLong().coerceIn(1L, 365L)
+                        recurrenceEndAfterDays = 0L
+                        recurrenceEndAnchorMillis = 0L
+                    }
+                    PomodoroTunerField.END_AFTER_DAYS -> {
+                        recurrenceEndAfterDays = next.toLong().coerceIn(1L, 3650L)
+                        recurrenceMaxCount = 0L
+                        if (recurrenceEndAnchorMillis <= 0L) {
+                            recurrenceEndAnchorMillis = SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                explicitAnchorMillis = 0L,
+                                scheduledStartMillis = scheduledStartMillis,
+                                nowMillis = System.currentTimeMillis()
+                            )
+                        }
+                    }
                 }
             },
             onDone = {
@@ -587,10 +634,17 @@ fun WatchWorkItemEditorScreen(
             initialType = recurrenceType,
             initialDaysMask = recurrenceDaysMask,
             initialIntervalDays = recurrenceIntervalDays,
-            onConfirm = { pickedType, pickedMask, pickedInterval ->
+            initialMaxCount = recurrenceMaxCount,
+            initialEndAfterDays = recurrenceEndAfterDays,
+            initialEndAnchorMillis = recurrenceEndAnchorMillis,
+            scheduledStartMillis = scheduledStartMillis,
+            onConfirm = { pickedType, pickedMask, pickedInterval, pickedMaxCount, pickedEndDays, pickedEndAnchor ->
                 recurrenceType = pickedType
                 recurrenceDaysMask = pickedMask
                 recurrenceIntervalDays = pickedInterval
+                recurrenceMaxCount = pickedMaxCount
+                recurrenceEndAfterDays = pickedEndDays
+                recurrenceEndAnchorMillis = pickedEndAnchor
                 if (SharedRecurrenceEngine.isRecurring(pickedType, pickedMask, pickedInterval) && scheduledStartMillis <= 0L) {
                     scheduledStartMillis = SharedRecurrenceEngine.initialOccurrenceMillis(
                         recurrenceType = pickedType,
@@ -708,6 +762,15 @@ fun WatchWorkItemEditorScreen(
                 onClick = {
                     if (canSave) {
                         haptics.confirm()
+                        val resolvedAnchor = if (recurrenceEndAfterDays > 0L) {
+                            SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                explicitAnchorMillis = recurrenceEndAnchorMillis,
+                                scheduledStartMillis = scheduledStartMillis,
+                                nowMillis = System.currentTimeMillis()
+                            )
+                        } else {
+                            0L
+                        }
                         onSave(
                             projectId,
                             title.trim(),
@@ -723,7 +786,10 @@ fun WatchWorkItemEditorScreen(
                             deadlineHasTime,
                             recurrenceType,
                             recurrenceDaysMask,
-                            recurrenceIntervalDays
+                            recurrenceIntervalDays,
+                            recurrenceMaxCount,
+                            recurrenceEndAfterDays,
+                            resolvedAnchor
                         )
                     }
                 },
@@ -938,64 +1004,191 @@ fun WatchWorkItemEditorScreen(
                 }
             }
 
-            item(key = "wi_deadline_label") {
-                Text(
-                    text = "DEADLINE",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-            }
+            val isIntervalMode = recurrenceType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+            if (!isIntervalMode) {
+                item(key = "wi_deadline_label") {
+                    Text(
+                        text = "DEADLINE",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
 
-            item(key = "wi_deadline_presets") {
-                val now = remember { System.currentTimeMillis() }
-                val todayEod = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(0, now) }
-                val tomorrowEod = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(1, now) }
-                val threeDaysEod = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(3, now) }
-                val deadlineOptions = listOf(
-                    "None" to 0L,
-                    "Today" to todayEod,
-                    "Tmrw" to tomorrowEod,
-                    "+3d" to threeDaysEod,
-                    null to DeadlinePresets.CUSTOM
-                )
-                val targets = deadlineOptions.map { it.second }
-                val selection = DeadlinePresets.selection(targets, deadlineMillis)
-                WatchPresetRow(
-                    options = deadlineOptions.mapIndexed { i, (label, _) ->
-                        val option = if (label == null) {
-                            WatchPresetOption.Glyph(WatchTimerAndNotificationIcons.Schedule, "Pick a custom deadline")
-                        } else {
-                            WatchPresetOption.Label(label)
+                item(key = "wi_deadline_presets") {
+                    val now = remember { System.currentTimeMillis() }
+                    val todayEod = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(0, now) }
+                    val tomorrowEod = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(1, now) }
+                    val threeDaysEod = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(3, now) }
+                    val deadlineOptions = listOf(
+                        "None" to 0L,
+                        "Today" to todayEod,
+                        "Tmrw" to tomorrowEod,
+                        "+3d" to threeDaysEod,
+                        null to DeadlinePresets.CUSTOM
+                    )
+                    val targets = deadlineOptions.map { it.second }
+                    val selection = DeadlinePresets.selection(targets, deadlineMillis)
+                    WatchPresetRow(
+                        options = deadlineOptions.mapIndexed { i, (label, _) ->
+                            val option = if (label == null) {
+                                WatchPresetOption.Glyph(WatchTimerAndNotificationIcons.Schedule, "Pick a custom deadline")
+                            } else {
+                                WatchPresetOption.Label(label)
+                            }
+                            WatchPresetItem(option = option, selected = selection[i])
+                        },
+                        onSelect = { index ->
+                            haptics.select()
+                            val target = deadlineOptions[index].second
+                            if (target == DeadlinePresets.CUSTOM) {
+                                deadlinePickerState.resetStep()
+                                showDeadlinePicker = true
+                            } else {
+                                deadlineMillis = target
+                                deadlineHasTime = false
+                            }
                         }
-                        WatchPresetItem(option = option, selected = selection[i])
-                    },
-                    onSelect = { index ->
-                        haptics.select()
-                        val target = deadlineOptions[index].second
-                        if (target == DeadlinePresets.CUSTOM) {
-                            deadlinePickerState.resetStep()
-                            showDeadlinePicker = true
-                        } else {
-                            deadlineMillis = target
-                            deadlineHasTime = false
+                    )
+                }
+
+                if (deadlineMillis > 0L) {
+                    item(key = "wi_deadline_value") {
+                        Text(
+                            text = SharedTimeFormatting.formatDateTime(
+                                millis = deadlineMillis,
+                                hasTime = deadlineHasTime,
+                                is24Hour = is24Hour
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                }
+            } else {
+                item(key = "wi_end_rec_label") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "END RECURRENCE",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        IconButton(
+                            onClick = {
+                                haptics.select()
+                                showRecurrenceInfoDialog = true
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("watch_end_rec_info_button")
+                        ) {
+                            Icon(
+                                imageVector = WatchSyncAndEditorIcons.Info,
+                                contentDescription = "How repeat and deadlines work",
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
-                )
-            }
+                }
 
-            if (deadlineMillis > 0L) {
-                item(key = "wi_deadline_value") {
-                    Text(
-                        text = SharedTimeFormatting.formatDateTime(
+                item(key = "wi_end_rec_modes") {
+                    WatchEndRecurrenceModeRow(
+                        maxCount = recurrenceMaxCount,
+                        endAfterDays = recurrenceEndAfterDays,
+                        onSelectNever = {
+                            haptics.select()
+                            recurrenceMaxCount = 0L
+                            recurrenceEndAfterDays = 0L
+                            recurrenceEndAnchorMillis = 0L
+                        },
+                        onSelectRepeats = {
+                            haptics.select()
+                            if (recurrenceMaxCount <= 0L) recurrenceMaxCount = 5L
+                            recurrenceEndAfterDays = 0L
+                            recurrenceEndAnchorMillis = 0L
+                            activeStepperField = PomodoroTunerField.MAX_COMPLETIONS
+                        },
+                        onSelectDays = {
+                            haptics.select()
+                            recurrenceMaxCount = 0L
+                            if (recurrenceEndAfterDays <= 0L) recurrenceEndAfterDays = 10L
+                            if (recurrenceEndAnchorMillis <= 0L) {
+                                recurrenceEndAnchorMillis = SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                    explicitAnchorMillis = 0L,
+                                    scheduledStartMillis = scheduledStartMillis,
+                                    nowMillis = System.currentTimeMillis()
+                                )
+                            }
+                            activeStepperField = PomodoroTunerField.END_AFTER_DAYS
+                        }
+                    )
+                }
+
+                if (recurrenceMaxCount > 0L) {
+                    item(key = "wi_end_rec_count_btn") {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.select()
+                                activeStepperField = PomodoroTunerField.MAX_COMPLETIONS
+                            },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_end_max_count_button"),
+                            label = { Text("End after $recurrenceMaxCount repeats") },
+                            secondaryLabel = { Text("Tap to tune") }
+                        )
+                    }
+                } else if (recurrenceEndAfterDays > 0L) {
+                    item(key = "wi_end_rec_days_btn") {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.select()
+                                activeStepperField = PomodoroTunerField.END_AFTER_DAYS
+                            },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_end_days_button"),
+                            label = { Text("End after $recurrenceEndAfterDays days") },
+                            secondaryLabel = { Text("Tap to tune") }
+                        )
+                    }
+                }
+
+                if (deadlineMillis > 0L) {
+                    item(key = "wi_interval_also_due") {
+                        val dueStr = SharedTimeFormatting.formatDateTime(
                             millis = deadlineMillis,
                             hasTime = deadlineHasTime,
                             is24Hour = is24Hour
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    )
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.select()
+                                deadlineMillis = 0L
+                                deadlineHasTime = false
+                            },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth()
+                                .testTag("watch_interval_also_due_chip"),
+                            icon = { Icon(WatchSyncAndEditorIcons.DeleteForever, contentDescription = "Clear deadline") },
+                            label = { Text("Also due $dueStr", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            secondaryLabel = { Text("Stops first • Tap to clear") }
+                        )
+                    }
                 }
             }
 
@@ -1079,12 +1272,35 @@ fun WatchWorkItemEditorScreen(
             }
 
             item(key = "wi_repeat_label") {
-                Text(
-                    text = "REPEAT",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "REPEAT",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    IconButton(
+                        onClick = {
+                            haptics.select()
+                            showRecurrenceInfoDialog = true
+                        },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("watch_repeat_deadline_info_button")
+                    ) {
+                        Icon(
+                            imageVector = WatchSyncAndEditorIcons.Info,
+                            contentDescription = "How repeat and deadlines work",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
 
             item(key = "wi_repeat_button") {
@@ -1092,6 +1308,17 @@ fun WatchWorkItemEditorScreen(
                     recurrenceType = recurrenceType,
                     recurrenceDaysMask = recurrenceDaysMask,
                     recurrenceIntervalDays = recurrenceIntervalDays
+                )
+                val boundLabel = SharedRecurrenceEngine.formatBoundBadgeLabel(
+                    status = "TODO",
+                    recurrenceType = recurrenceType,
+                    recurrenceDaysMask = recurrenceDaysMask,
+                    recurrenceIntervalDays = recurrenceIntervalDays,
+                    recurrenceMaxCount = recurrenceMaxCount,
+                    recurrenceCompletedCount = 0L,
+                    recurrenceEndAfterDays = recurrenceEndAfterDays,
+                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
+                    recurrenceSeriesFinished = false
                 )
                 val isRepeating = SharedRecurrenceEngine.isRecurring(
                     recurrenceType = recurrenceType,
@@ -1116,9 +1343,11 @@ fun WatchWorkItemEditorScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    secondaryLabel = if (isRepeating) {
-                        { Text("Tap to change schedule") }
-                    } else null
+                    secondaryLabel = when {
+                        boundLabel != null -> { { Text(boundLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+                        isRepeating -> { { Text("Tap to change schedule") } }
+                        else -> null
+                    }
                 )
             }
 
@@ -1147,6 +1376,29 @@ fun WatchWorkItemEditorScreen(
             }
         }
     }
+
+    AlertDialog(
+        visible = showRecurrenceInfoDialog,
+        onDismissRequest = { showRecurrenceInfoDialog = false },
+        icon = {
+            Icon(
+                imageVector = WatchSyncAndEditorIcons.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(26.dp)
+            )
+        },
+        title = { Text("Repeat & Deadlines", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Text(
+                text = "Repeat advances only 'When to Work'. Deadlines stay fixed and end the series once passed.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        },
+        confirmButton = {
+            AlertDialogDefaults.ConfirmButton(onClick = { showRecurrenceInfoDialog = false })
+        }
+    )
 }
 
 @Composable
@@ -1331,7 +1583,18 @@ internal fun WatchRecurrenceSubScreen(
     initialType: String,
     initialDaysMask: Long,
     initialIntervalDays: Long,
-    onConfirm: (type: String, daysMask: Long, intervalDays: Long) -> Unit
+    initialMaxCount: Long = 0L,
+    initialEndAfterDays: Long = 0L,
+    initialEndAnchorMillis: Long = 0L,
+    scheduledStartMillis: Long = 0L,
+    onConfirm: (
+        type: String,
+        daysMask: Long,
+        intervalDays: Long,
+        maxCount: Long,
+        endAfterDays: Long,
+        endAnchorMillis: Long
+    ) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -1341,26 +1604,52 @@ internal fun WatchRecurrenceSubScreen(
     var draftType by remember { mutableStateOf(SharedRecurrenceEngine.sanitizeType(initialType)) }
     var draftMask by remember { mutableLongStateOf(SharedRecurrenceEngine.sanitizeMask(initialDaysMask)) }
     var draftInterval by remember { mutableLongStateOf(SharedRecurrenceEngine.sanitizeInterval(initialIntervalDays)) }
-    var showIntervalStepper by remember { mutableStateOf(false) }
+    var draftMaxCount by remember { mutableLongStateOf(SharedRecurrenceEngine.sanitizeMaxCount(initialMaxCount)) }
+    var draftEndDays by remember { mutableLongStateOf(SharedRecurrenceEngine.sanitizeEndAfterDays(initialEndAfterDays)) }
+    var draftEndAnchor by remember { mutableLongStateOf(initialEndAnchorMillis) }
+    var activeSubStepper by remember { mutableStateOf<PomodoroTunerField?>(null) }
 
-    if (showIntervalStepper) {
-        BackHandler { showIntervalStepper = false }
+    if (activeSubStepper != null) {
+        BackHandler { activeSubStepper = null }
         PomodoroStepperSubScreen(
-            field = PomodoroTunerField.INTERVAL_DAYS,
+            field = activeSubStepper!!,
             workPeriods = 1,
             workMinutes = 25,
             breakCount = 0,
             breakMinutes = 5,
             intervalDays = draftInterval.toInt(),
+            maxCount = draftMaxCount.toInt().coerceAtLeast(1),
+            endAfterDays = draftEndDays.toInt().coerceAtLeast(1),
             onChange = { next ->
                 haptics.select()
-                draftInterval = next.toLong().coerceIn(1L, 365L)
-                draftType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
-                draftMask = 0L
+                when (activeSubStepper!!) {
+                    PomodoroTunerField.INTERVAL_DAYS -> {
+                        draftInterval = next.toLong().coerceIn(1L, 365L)
+                        draftType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                        draftMask = 0L
+                    }
+                    PomodoroTunerField.MAX_COMPLETIONS -> {
+                        draftMaxCount = next.toLong().coerceIn(1L, 365L)
+                        draftEndDays = 0L
+                        draftEndAnchor = 0L
+                    }
+                    PomodoroTunerField.END_AFTER_DAYS -> {
+                        draftEndDays = next.toLong().coerceIn(1L, 3650L)
+                        draftMaxCount = 0L
+                        if (draftEndAnchor <= 0L) {
+                            draftEndAnchor = SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                explicitAnchorMillis = 0L,
+                                scheduledStartMillis = scheduledStartMillis,
+                                nowMillis = System.currentTimeMillis()
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
             },
             onDone = {
                 haptics.confirm()
-                showIntervalStepper = false
+                activeSubStepper = null
             }
         )
         return
@@ -1397,7 +1686,17 @@ internal fun WatchRecurrenceSubScreen(
                     Button(
                         onClick = {
                             haptics.confirm()
-                            onConfirm(draftType, draftMask, draftInterval)
+                            val isRecurring = SharedRecurrenceEngine.isRecurring(draftType, draftMask, draftInterval)
+                            val finalMax = if (isRecurring) draftMaxCount else 0L
+                            val finalDays = if (isRecurring) draftEndDays else 0L
+                            val finalAnchor = if (isRecurring && finalDays > 0L) {
+                                SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                    explicitAnchorMillis = draftEndAnchor,
+                                    scheduledStartMillis = scheduledStartMillis,
+                                    nowMillis = System.currentTimeMillis()
+                                )
+                            } else 0L
+                            onConfirm(draftType, draftMask, draftInterval, finalMax, finalDays, finalAnchor)
                         },
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier
@@ -1458,7 +1757,7 @@ internal fun WatchRecurrenceSubScreen(
                         onClick = {
                             haptics.select()
                             if (isInterval) {
-                                showIntervalStepper = true
+                                activeSubStepper = PomodoroTunerField.INTERVAL_DAYS
                             } else {
                                 draftType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
                                 draftMask = 0L
@@ -1490,7 +1789,7 @@ internal fun WatchRecurrenceSubScreen(
                     FilledTonalButton(
                         onClick = {
                             haptics.select()
-                            showIntervalStepper = true
+                            activeSubStepper = PomodoroTunerField.INTERVAL_DAYS
                         },
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier
@@ -1553,6 +1852,129 @@ internal fun WatchRecurrenceSubScreen(
                     }
                 }
             }
+
+            if (SharedRecurrenceEngine.isRecurring(draftType, draftMask, draftInterval)) {
+                item(key = "rec_end_label") {
+                    Text(
+                        text = "END RECURRENCE",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
+
+                item(key = "rec_end_modes") {
+                    WatchEndRecurrenceModeRow(
+                        maxCount = draftMaxCount,
+                        endAfterDays = draftEndDays,
+                        onSelectNever = {
+                            haptics.select()
+                            draftMaxCount = 0L
+                            draftEndDays = 0L
+                            draftEndAnchor = 0L
+                        },
+                        onSelectRepeats = {
+                            haptics.select()
+                            if (draftMaxCount <= 0L) draftMaxCount = 5L
+                            draftEndDays = 0L
+                            draftEndAnchor = 0L
+                            activeSubStepper = PomodoroTunerField.MAX_COMPLETIONS
+                        },
+                        onSelectDays = {
+                            haptics.select()
+                            draftMaxCount = 0L
+                            if (draftEndDays <= 0L) draftEndDays = 10L
+                            if (draftEndAnchor <= 0L) {
+                                draftEndAnchor = SharedRecurrenceEngine.resolveEndAnchorMillis(
+                                    explicitAnchorMillis = 0L,
+                                    scheduledStartMillis = scheduledStartMillis,
+                                    nowMillis = System.currentTimeMillis()
+                                )
+                            }
+                            activeSubStepper = PomodoroTunerField.END_AFTER_DAYS
+                        }
+                    )
+                }
+
+                if (draftMaxCount > 0L) {
+                    item(key = "rec_end_count_btn") {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.select()
+                                activeSubStepper = PomodoroTunerField.MAX_COMPLETIONS
+                            },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth(),
+                            label = { Text("After $draftMaxCount repeats") },
+                            secondaryLabel = { Text("Tap to tune") }
+                        )
+                    }
+                } else if (draftEndDays > 0L) {
+                    item(key = "rec_end_days_btn") {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.select()
+                                activeSubStepper = PomodoroTunerField.END_AFTER_DAYS
+                            },
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            modifier = Modifier
+                                .transformedHeight(this, transformationSpec)
+                                .fillMaxWidth(),
+                            label = { Text("After $draftEndDays days") },
+                            secondaryLabel = { Text("Tap to tune") }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchEndRecurrenceModeRow(
+    maxCount: Long,
+    endAfterDays: Long,
+    onSelectNever: () -> Unit,
+    onSelectRepeats: () -> Unit,
+    onSelectDays: () -> Unit
+) {
+    val isNever = maxCount <= 0L && endAfterDays <= 0L
+    val isRepeats = maxCount > 0L
+    val isDays = endAfterDays > 0L
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val pills = listOf(
+            Triple("Never", isNever, onSelectNever) to "watch_end_mode_never",
+            Triple(if (isRepeats) "${maxCount}×" else "Repeats", isRepeats, onSelectRepeats) to "watch_end_mode_count",
+            Triple(if (isDays) "${endAfterDays}d" else "Days", isDays, onSelectDays) to "watch_end_mode_days"
+        )
+        pills.forEach { (itemTriple, tag) ->
+            val (label, selected, onClick) = itemTriple
+            Button(
+                onClick = onClick,
+                shape = CircleShape,
+                colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .testTag(tag)
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
@@ -1590,6 +2012,8 @@ private fun PomodoroStepperSubScreen(
     breakCount: Int,
     breakMinutes: Int,
     intervalDays: Int = 1,
+    maxCount: Int = 5,
+    endAfterDays: Int = 10,
     onChange: (Int) -> Unit,
     onDone: () -> Unit
 ) {
@@ -1607,6 +2031,8 @@ private fun PomodoroStepperSubScreen(
         PomodoroTunerField.BREAK_COUNT -> breakCount to (0..workPeriods.coerceAtLeast(1))
         PomodoroTunerField.BREAK_MINUTES -> breakMinutes to (1..60)
         PomodoroTunerField.INTERVAL_DAYS -> intervalDays to (1..365)
+        PomodoroTunerField.MAX_COMPLETIONS -> maxCount to (1..365)
+        PomodoroTunerField.END_AFTER_DAYS -> endAfterDays to (1..3650)
     }
     val progressionValues = remember(progression) { progression.toList() }
     val rotaryFocusRequester = rememberRotaryFocusRequester()

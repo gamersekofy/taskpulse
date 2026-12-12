@@ -84,6 +84,10 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+ksp {
+  arg("appfunctions:aggregateAppFunctions", "true")
+}
+
 dependencies {
   implementation(project(":shared"))
   implementation(platform(libs.androidx.compose.bom))
@@ -116,6 +120,10 @@ dependencies {
   implementation(libs.kotlinx.coroutines.play.services)
   implementation(libs.play.services.wearable)
   implementation(libs.mlkit.genai.prompt)
+  implementation(libs.coil.compose)
+  implementation(libs.androidx.appfunctions)
+  implementation(libs.androidx.appfunctions.service)
+  ksp(libs.androidx.appfunctions.compiler)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

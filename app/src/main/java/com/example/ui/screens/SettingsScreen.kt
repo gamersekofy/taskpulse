@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewStream
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,6 +99,7 @@ import com.example.settings.AppThemeColorPreset
 import com.example.settings.AppThemeMode
 import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
+import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.rememberExpressiveHaptics
 
 private enum class SettingsPage {
@@ -124,6 +127,7 @@ private fun segmentShape(position: SegmentPosition): Shape = when (position) {
 fun SettingsScreen(
     userDisplayName: String?,
     userEmail: String?,
+    userPhotoUrl: String? = null,
     preferences: UserPreferences,
     hasNotificationPermission: Boolean,
     canPostPromotedLiveUpdates: Boolean,
@@ -133,6 +137,8 @@ fun SettingsScreen(
     onSetDefaultWorkPeriods: (Int) -> Unit,
     onResetFocusDefaults: () -> Unit,
     onSetHapticsEnabled: (Boolean) -> Unit,
+    onSetKeepOverdueOnOriginalDate: (Boolean) -> Unit = {},
+    onSetHideOverdueInFocusSwitcher: (Boolean) -> Unit = {},
     onSetSmartCaptureAiEnabled: (Boolean) -> Unit,
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit = {},
@@ -229,6 +235,7 @@ fun SettingsScreen(
                     SettingsPage.MAIN -> MainSettingsContent(
                         userDisplayName = userDisplayName,
                         userEmail = userEmail,
+                        userPhotoUrl = userPhotoUrl,
                         preferences = preferences,
                         hasNotificationPermission = hasNotificationPermission,
                         canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
@@ -245,6 +252,14 @@ fun SettingsScreen(
                         onSetHapticsEnabled = {
                             haptics.select()
                             onSetHapticsEnabled(it)
+                        },
+                        onSetKeepOverdueOnOriginalDate = {
+                            haptics.select()
+                            onSetKeepOverdueOnOriginalDate(it)
+                        },
+                        onSetHideOverdueInFocusSwitcher = {
+                            haptics.select()
+                            onSetHideOverdueInFocusSwitcher(it)
                         },
                         onSetSmartCaptureAiEnabled = {
                             haptics.select()
@@ -308,6 +323,7 @@ fun SettingsScreen(
 private fun MainSettingsContent(
     userDisplayName: String?,
     userEmail: String?,
+    userPhotoUrl: String?,
     preferences: UserPreferences,
     hasNotificationPermission: Boolean,
     canPostPromotedLiveUpdates: Boolean,
@@ -316,6 +332,8 @@ private fun MainSettingsContent(
     onOpenFocusDefaults: () -> Unit,
     onOpenAiCoreStatus: () -> Unit,
     onSetHapticsEnabled: (Boolean) -> Unit,
+    onSetKeepOverdueOnOriginalDate: (Boolean) -> Unit,
+    onSetHideOverdueInFocusSwitcher: (Boolean) -> Unit,
     onSetSmartCaptureAiEnabled: (Boolean) -> Unit,
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
@@ -443,6 +461,28 @@ private fun MainSettingsContent(
                         modifier = Modifier.testTag("settings_focus_defaults_row")
                     )
                     SettingsToggleRow(
+                        title = "Keep overdue on original dates",
+                        subtitle = "Show overdue items under past dates in Schedule",
+                        icon = Icons.Rounded.History,
+                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        checked = preferences.keepOverdueOnOriginalDate,
+                        onCheckedChange = onSetKeepOverdueOnOriginalDate,
+                        position = SegmentPosition.MIDDLE,
+                        switchTag = "settings_keep_overdue_original_switch"
+                    )
+                    SettingsToggleRow(
+                        title = "Hide overdue in Focus Switcher",
+                        subtitle = "Omit overdue tasks from Focus quick switch",
+                        icon = Icons.Rounded.VisibilityOff,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        checked = preferences.hideOverdueInFocusSwitcher,
+                        onCheckedChange = onSetHideOverdueInFocusSwitcher,
+                        position = SegmentPosition.MIDDLE,
+                        switchTag = "settings_hide_overdue_switcher_switch"
+                    )
+                    SettingsToggleRow(
                         title = "Haptic Feedback",
                         subtitle = "Tactile response on buttons, timers, and sliders",
                         icon = Icons.Rounded.Vibration,
@@ -527,6 +567,7 @@ private fun MainSettingsContent(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SettingsProfileRow(
                         initials = initials,
+                        photoUrl = userPhotoUrl,
                         displayName = userDisplayName?.takeIf { it.isNotBlank() } ?: "TaskPulse Account",
                         email = userEmail?.takeIf { it.isNotBlank() } ?: "Signed in",
                         position = SegmentPosition.TOP
@@ -861,6 +902,7 @@ private fun SettingsGroupSection(
 @Composable
 private fun SettingsProfileRow(
     initials: String,
+    photoUrl: String?,
     displayName: String,
     email: String,
     position: SegmentPosition
@@ -877,20 +919,13 @@ private fun SettingsProfileRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = initials,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+            GoogleProfileAvatar(
+                photoUrl = photoUrl,
+                initials = initials,
+                size = 44.dp,
+                contentDescription = "$displayName profile photo",
+                modifier = Modifier.testTag("settings_profile_avatar")
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = displayName,

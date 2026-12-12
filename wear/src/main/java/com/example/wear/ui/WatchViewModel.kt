@@ -97,6 +97,22 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     fun setFontSizePreset(preset: WatchFontSizePreset) = preferencesStore.setFontSizePreset(preset)
     fun setThemeColorPreset(preset: WatchThemeColorPreset) = preferencesStore.setThemeColorPreset(preset)
 
+    fun setKeepOverdueOnOriginalDate(enabled: Boolean) {
+        val currentHideFocus = preferencesStore.preferences.value.hideOverdueInFocusSwitcher
+        coordinator.updateOverdueSettings(
+            keepOverdueOnOriginalDate = enabled,
+            hideOverdueInFocusSwitcher = currentHideFocus
+        )
+    }
+
+    fun setHideOverdueInFocusSwitcher(enabled: Boolean) {
+        val currentKeepOriginal = preferencesStore.preferences.value.keepOverdueOnOriginalDate
+        coordinator.updateOverdueSettings(
+            keepOverdueOnOriginalDate = currentKeepOriginal,
+            hideOverdueInFocusSwitcher = enabled
+        )
+    }
+
     fun requestSyncFromPhone() = coordinator.requestSyncFromPhone()
     fun requestPhoneAuthSignIn() = coordinator.requestPhoneAuthSignIn()
 
@@ -160,7 +176,10 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         deadlineHasTime: Boolean = false,
         recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
         recurrenceDaysMask: Long = 0L,
-        recurrenceIntervalDays: Long = 1L
+        recurrenceIntervalDays: Long = 1L,
+        recurrenceMaxCount: Long = existingItem?.recurrenceMaxCount ?: 0L,
+        recurrenceEndAfterDays: Long = existingItem?.recurrenceEndAfterDays ?: 0L,
+        recurrenceEndAnchorMillis: Long = existingItem?.recurrenceEndAnchorMillis ?: 0L
     ) = coordinator.saveWorkItem(
         existingItem = existingItem,
         projectId = projectId,
@@ -177,7 +196,10 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         deadlineHasTime = deadlineHasTime,
         recurrenceType = recurrenceType,
         recurrenceDaysMask = recurrenceDaysMask,
-        recurrenceIntervalDays = recurrenceIntervalDays
+        recurrenceIntervalDays = recurrenceIntervalDays,
+        recurrenceMaxCount = recurrenceMaxCount,
+        recurrenceEndAfterDays = recurrenceEndAfterDays,
+        recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
     )
 
     fun onSignedOut() = coordinator.onDirectSignOut()

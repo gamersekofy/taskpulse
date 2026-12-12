@@ -84,10 +84,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.PomodoroPhase
 import com.example.data.PomodoroSlot
@@ -270,6 +274,22 @@ fun LiveSessionHeroCard(
                         }
                         if (item.isRecurring) {
                             MetaPill(icon = Icons.Rounded.Repeat, text = item.recurrenceSummary())
+                            item.recurrenceBoundBadge()?.let { boundLabel ->
+                                MetaPill(
+                                    icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.EventRepeat,
+                                    text = boundLabel,
+                                    containerColor = if (item.recurrenceSeriesFinished) {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (item.recurrenceSeriesFinished) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                         }
                     }
                     Text(
@@ -309,6 +329,22 @@ fun LiveSessionHeroCard(
                     }
                     if (item.isRecurring) {
                         MetaPill(icon = Icons.Rounded.Repeat, text = item.recurrenceSummary())
+                        item.recurrenceBoundBadge()?.let { boundLabel ->
+                            MetaPill(
+                                icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.EventRepeat,
+                                text = boundLabel,
+                                containerColor = if (item.recurrenceSeriesFinished) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (item.recurrenceSeriesFinished) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                 }
                 Text(
@@ -959,6 +995,23 @@ fun WorkItemExpressiveCard(
                             icon = Icons.Rounded.Repeat,
                             text = item.recurrenceSummary()
                         )
+                        item.recurrenceBoundBadge()?.let { boundLabel ->
+                            MetaPill(
+                                icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.EventRepeat,
+                                text = boundLabel,
+                                containerColor = if (item.recurrenceSeriesFinished) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (item.recurrenceSeriesFinished) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.testTag("recurrence_bound_badge_${item.id}")
+                            )
+                        }
                     }
 
                     DeadlineBadge(
@@ -1139,16 +1192,18 @@ fun DeadlineBadge(
 }
 
 @Composable
-private fun MetaPill(
+fun MetaPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     text: String,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(50),
         color = containerColor,
-        contentColor = contentColor
+        contentColor = contentColor,
+        modifier = modifier
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1164,6 +1219,47 @@ private fun MetaPill(
                 text = text,
                 style = MaterialTheme.typography.labelSmall
             )
+        }
+    }
+}
+
+@Composable
+fun GoogleProfileAvatar(
+    photoUrl: String?,
+    initials: String,
+    size: Dp,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    textStyle: TextStyle = MaterialTheme.typography.titleSmall,
+    contentDescription: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier.size(size)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = initials,
+                style = textStyle
+            )
+            val normalizedUrl = photoUrl?.trim().orEmpty()
+            if (normalizedUrl.isNotEmpty()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(normalizedUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(size)
+                        .clip(CircleShape)
+                )
+            }
         }
     }
 }

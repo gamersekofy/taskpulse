@@ -101,11 +101,12 @@ fun WatchDateTimePicker(
     state: WatchDateTimePickerState,
     allowDateOnly: Boolean = false,
     dateOnly: Boolean = false,
+    minValidDate: LocalDate? = null,
     maxValidDate: LocalDate? = null,
     onPicked: (Long, Boolean) -> Unit
 ) {
     val zone = remember { ZoneId.systemDefault() }
-    val minDate = remember { LocalDate.now() }
+    val minDate = remember(minValidDate) { minValidDate ?: LocalDate.now() }
 
     when (state.step) {
         WatchDateTimeStep.DATE -> {

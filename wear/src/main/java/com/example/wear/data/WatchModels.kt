@@ -143,6 +143,11 @@ data class FirestoreWorkItemDoc(
     val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
     val recurrenceDaysMask: Long = 0L,
     val recurrenceIntervalDays: Long = 1L,
+    val recurrenceMaxCount: Long = 0L,
+    val recurrenceCompletedCount: Long = 0L,
+    val recurrenceEndAfterDays: Long = 0L,
+    val recurrenceEndAnchorMillis: Long = 0L,
+    val recurrenceSeriesFinished: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -172,6 +177,11 @@ data class FirestoreWorkItemDoc(
         recurrenceType = recurrenceType,
         recurrenceDaysMask = recurrenceDaysMask,
         recurrenceIntervalDays = recurrenceIntervalDays,
+        recurrenceMaxCount = recurrenceMaxCount,
+        recurrenceCompletedCount = recurrenceCompletedCount,
+        recurrenceEndAfterDays = recurrenceEndAfterDays,
+        recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
+        recurrenceSeriesFinished = recurrenceSeriesFinished,
         createdAtMillis = createdAt?.toDate()?.time ?: 0L,
         updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
     )
@@ -193,6 +203,9 @@ data class WatchDashboardData(
     val userId: String = "",
     val userName: String = "",
     val userEmail: String = "",
+    val userPhotoUrl: String = "",
+    val keepOverdueOnOriginalDate: Boolean = false,
+    val hideOverdueInFocusSwitcher: Boolean = false,
     val projects: List<SharedProject> = emptyList(),
     val workItems: List<SharedWorkItem> = emptyList(),
     val projectsWithStats: List<WatchProjectStats> = emptyList(),

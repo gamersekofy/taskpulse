@@ -163,6 +163,26 @@
           "type": "integer",
           "description": "Day interval (1-365) when recurrenceType is INTERVAL_DAYS."
         },
+        "recurrenceMaxCount": {
+          "type": "integer",
+          "description": "Optional max completions before recurring series finishes (0 if unlimited, 1-365)."
+        },
+        "recurrenceCompletedCount": {
+          "type": "integer",
+          "description": "Completed occurrences in the current recurring series (0-365)."
+        },
+        "recurrenceEndAfterDays": {
+          "type": "integer",
+          "description": "Optional day-span limit before recurring series finishes (0 if unlimited, 1-3650)."
+        },
+        "recurrenceEndAnchorMillis": {
+          "type": "integer",
+          "description": "Anchor day UTC epoch milliseconds for recurrenceEndAfterDays (0 if unset)."
+        },
+        "recurrenceSeriesFinished": {
+          "type": "boolean",
+          "description": "True when a bounded recurring task reached its deadline, count limit, or day-span limit."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

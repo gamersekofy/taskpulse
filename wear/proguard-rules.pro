@@ -12,5 +12,7 @@
 -keep class com.example.wear.WatchMainActivity { *; }
 -keep class com.example.wear.tiles.** { *; }
 -keep class com.example.wear.complications.** { *; }
-
+-keep class com.example.wear.TaskPulseWearApplication { *; }
+-keep class com.example.wear.appfunctions.** { *; }
+-keep class androidx.appfunctions.** { *; }
 

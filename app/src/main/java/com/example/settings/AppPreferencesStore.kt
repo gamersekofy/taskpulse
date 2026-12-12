@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -73,6 +74,9 @@ data class UserPreferences(
     val hapticsEnabled: Boolean = true,
     val smartCaptureAiEnabled: Boolean = true,
     val liveUpdateAlertsEnabled: Boolean = true,
+    val keepOverdueOnOriginalDate: Boolean = false,
+    val hideOverdueInFocusSwitcher: Boolean = false,
+    val overdueSettingsUpdatedAtMillis: Long = 0L,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val themeColorPreset: AppThemeColorPreset = AppThemeColorPreset.DYNAMIC,
     val spacingDensity: UiDensityMode = UiDensityMode.RELAXED,
@@ -89,6 +93,9 @@ class AppPreferencesStore(private val context: Context) {
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val SMART_CAPTURE_AI_ENABLED = booleanPreferencesKey("smart_capture_ai_enabled")
         val LIVE_UPDATE_ALERTS_ENABLED = booleanPreferencesKey("live_update_alerts_enabled")
+        val KEEP_OVERDUE_ON_ORIGINAL_DATE = booleanPreferencesKey("keep_overdue_on_original_date")
+        val HIDE_OVERDUE_IN_FOCUS_SWITCHER = booleanPreferencesKey("hide_overdue_in_focus_switcher")
+        val OVERDUE_SETTINGS_UPDATED_AT = longPreferencesKey("overdue_settings_updated_at")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_COLOR_PRESET = stringPreferencesKey("theme_color_preset")
         val SPACING_DENSITY = stringPreferencesKey("spacing_density")
@@ -133,6 +140,42 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.LIVE_UPDATE_ALERTS_ENABLED] = enabled }
     }
 
+    suspend fun setKeepOverdueOnOriginalDate(
+        enabled: Boolean,
+        updatedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        context.taskPulseDataStore.edit {
+            it[Keys.KEEP_OVERDUE_ON_ORIGINAL_DATE] = enabled
+            it[Keys.OVERDUE_SETTINGS_UPDATED_AT] = updatedAtMillis.coerceAtLeast(1L)
+        }
+    }
+
+    suspend fun setHideOverdueInFocusSwitcher(
+        enabled: Boolean,
+        updatedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        context.taskPulseDataStore.edit {
+            it[Keys.HIDE_OVERDUE_IN_FOCUS_SWITCHER] = enabled
+            it[Keys.OVERDUE_SETTINGS_UPDATED_AT] = updatedAtMillis.coerceAtLeast(1L)
+        }
+    }
+
+    suspend fun applySyncedOverdueSettings(
+        keepOverdueOnOriginalDate: Boolean,
+        hideOverdueInFocusSwitcher: Boolean,
+        updatedAtMillis: Long
+    ) {
+        if (updatedAtMillis <= 0L) return
+        context.taskPulseDataStore.edit { prefs ->
+            val currentUpdatedAt = prefs[Keys.OVERDUE_SETTINGS_UPDATED_AT] ?: 0L
+            if (updatedAtMillis > currentUpdatedAt) {
+                prefs[Keys.KEEP_OVERDUE_ON_ORIGINAL_DATE] = keepOverdueOnOriginalDate
+                prefs[Keys.HIDE_OVERDUE_IN_FOCUS_SWITCHER] = hideOverdueInFocusSwitcher
+                prefs[Keys.OVERDUE_SETTINGS_UPDATED_AT] = updatedAtMillis
+            }
+        }
+    }
+
     suspend fun setThemeMode(mode: AppThemeMode) {
         context.taskPulseDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
@@ -166,13 +209,14 @@ class AppPreferencesStore(private val context: Context) {
         internal fun mapPreferences(prefs: Preferences): UserPreferences {
             return UserPreferences(
                 defaultWorkMinutes = (prefs[Keys.DEFAULT_WORK_MINUTES] ?: 25).coerceIn(5, 90),
-                defaultBreakMinutes = (prefs[Keys.DEFAULT_WORK_MINUTES] ?: 5).let {
-                    (prefs[Keys.DEFAULT_BREAK_MINUTES] ?: 5).coerceIn(1, 30)
-                },
+                defaultBreakMinutes = (prefs[Keys.DEFAULT_BREAK_MINUTES] ?: 5).coerceIn(1, 30),
                 defaultWorkPeriods = (prefs[Keys.DEFAULT_WORK_PERIODS] ?: 2).coerceIn(1, 12),
                 hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
                 smartCaptureAiEnabled = prefs[Keys.SMART_CAPTURE_AI_ENABLED] ?: true,
                 liveUpdateAlertsEnabled = prefs[Keys.LIVE_UPDATE_ALERTS_ENABLED] ?: true,
+                keepOverdueOnOriginalDate = prefs[Keys.KEEP_OVERDUE_ON_ORIGINAL_DATE] ?: false,
+                hideOverdueInFocusSwitcher = prefs[Keys.HIDE_OVERDUE_IN_FOCUS_SWITCHER] ?: false,
+                overdueSettingsUpdatedAtMillis = prefs[Keys.OVERDUE_SETTINGS_UPDATED_AT] ?: 0L,
                 themeMode = AppThemeMode.safeValueOf(prefs[Keys.THEME_MODE]),
                 themeColorPreset = AppThemeColorPreset.safeValueOf(prefs[Keys.THEME_COLOR_PRESET]),
                 spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY]),

@@ -280,6 +280,11 @@ data class WorkItem(
     val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
     val recurrenceDaysMask: Long = 0L,
     val recurrenceIntervalDays: Long = 1L,
+    val recurrenceMaxCount: Long = 0L,
+    val recurrenceCompletedCount: Long = 0L,
+    val recurrenceEndAfterDays: Long = 0L,
+    val recurrenceEndAnchorMillis: Long = 0L,
+    val recurrenceSeriesFinished: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -298,6 +303,18 @@ data class WorkItem(
         recurrenceType = recurrenceType,
         recurrenceDaysMask = recurrenceDaysMask,
         recurrenceIntervalDays = recurrenceIntervalDays
+    )
+
+    fun recurrenceBoundBadge(): String? = SharedRecurrenceEngine.formatBoundBadgeLabel(
+        status = status,
+        recurrenceType = recurrenceType,
+        recurrenceDaysMask = recurrenceDaysMask,
+        recurrenceIntervalDays = recurrenceIntervalDays,
+        recurrenceMaxCount = recurrenceMaxCount,
+        recurrenceCompletedCount = recurrenceCompletedCount,
+        recurrenceEndAfterDays = recurrenceEndAfterDays,
+        recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
+        recurrenceSeriesFinished = recurrenceSeriesFinished
     )
 
     // All Pomodoro math lives in :shared (`SharedPomodoroEngine`) so the phone, the watch,
@@ -325,7 +342,12 @@ data class WorkItem(
             pomodoroBreakCount = pomodoroBreakCount,
             recurrenceType = recurrenceType,
             recurrenceDaysMask = recurrenceDaysMask,
-            recurrenceIntervalDays = recurrenceIntervalDays
+            recurrenceIntervalDays = recurrenceIntervalDays,
+            recurrenceMaxCount = recurrenceMaxCount,
+            recurrenceCompletedCount = recurrenceCompletedCount,
+            recurrenceEndAfterDays = recurrenceEndAfterDays,
+            recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
+            recurrenceSeriesFinished = recurrenceSeriesFinished
         )
 
     /** Projection carrying the live-session cursor fields needed to compute a snapshot. */
@@ -448,6 +470,11 @@ fun WorkItem.toShared(): SharedWorkItem = SharedWorkItem(
     recurrenceType = recurrenceType,
     recurrenceDaysMask = recurrenceDaysMask,
     recurrenceIntervalDays = recurrenceIntervalDays,
+    recurrenceMaxCount = recurrenceMaxCount,
+    recurrenceCompletedCount = recurrenceCompletedCount,
+    recurrenceEndAfterDays = recurrenceEndAfterDays,
+    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
+    recurrenceSeriesFinished = recurrenceSeriesFinished,
     createdAtMillis = createdAt?.toDate()?.time ?: 0L,
     updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
 )

@@ -3,6 +3,7 @@ import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesS
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.google.services)
 }
 
@@ -83,6 +84,10 @@ kotlin {
   }
 }
 
+ksp {
+  arg("appfunctions:aggregateAppFunctions", "true")
+}
+
 dependencies {
   implementation(project(":shared"))
   implementation(platform(libs.androidx.compose.bom))
@@ -112,6 +117,7 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
+  implementation(libs.coil.compose)
 
   // Opt-in Perfetto composition tracer (pass -PenableComposeTracing=true when profiling) so
   // day-to-day debug installs do not pay per-composable instrumentation overhead.
@@ -129,6 +135,9 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.coroutines.play.services)
   implementation(libs.play.services.wearable)
+  implementation(libs.androidx.appfunctions)
+  implementation(libs.androidx.appfunctions.service)
+  ksp(libs.androidx.appfunctions.compiler)
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

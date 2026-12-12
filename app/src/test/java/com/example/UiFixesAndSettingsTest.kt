@@ -11,6 +11,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -703,7 +704,7 @@ class UiFixesAndSettingsTest {
                     existingItem = null,
                     defaultProjectId = null,
                     onDismiss = {},
-                    onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                    onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
                 )
             }
         }
@@ -751,7 +752,7 @@ class UiFixesAndSettingsTest {
                     existingItem = null,
                     defaultProjectId = null,
                     onDismiss = {},
-                    onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                    onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
                 )
             }
         }
@@ -1138,4 +1139,286 @@ class UiFixesAndSettingsTest {
         val expectedText = SharedTimeFormatting.formatDateTime(eod, hasTime = false)
         composeRule.onNodeWithText(expectedText).performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp-port")
+    fun projectsScreen_preservesSinglePaneListScrollAfterOpeningAndClosingProject() {
+        val now = 1_796_000_000_000L
+        val projects = (1..14).map { idx ->
+            Project(
+                id = "proj_$idx",
+                name = "Project Number $idx",
+                colorKey = ProjectColor.INDIGO.name,
+                iconKey = ProjectIcon.CODE.name
+            )
+        }
+        val stats = projects.map { p ->
+            ProjectWithStats(p, emptyList(), 0, 0, 0L, 0L, 0f)
+        }
+        val data = DashboardData(
+            projects = projects,
+            workItems = emptyList(),
+            projectsWithStats = stats,
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                ProjectsScreen(
+                    data = data,
+                    nowMillis = now,
+                    onCreateProject = {},
+                    onEditProject = {},
+                    onDeleteProject = { _, _ -> },
+                    onAddWorkItemForProject = {},
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Scroll far down in single-pane projects list, open Project Number 11, then back out
+        composeRule.onNodeWithTag("projects_list")
+            .performScrollToNode(hasTestTag("project_card_proj_11"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project_card_proj_11").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Project Number 11").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_item_in_project_button").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("Back to projects").performClick()
+        composeRule.waitForIdle()
+
+        // Project Number 11 remains visible in the preserved list viewport (scroll position retained)
+        composeRule.onNodeWithTag("project_card_proj_11").assertIsDisplayed()
+    }
+
+    @Test
+    fun focusScreen_hidesOverdueInSwitcherAndOmitsVerboseSubtitle() {
+        val now = 1_796_000_000_000L
+        val pausedToday = WorkItem(
+            id = "today_paused",
+            title = "Active Today Task",
+            status = WorkStatus.PAUSED.name,
+            scheduledStartMillis = now,
+            updatedAt = com.google.firebase.Timestamp(now / 1000L, 0)
+        )
+        val overdueCandidate = WorkItem(
+            id = "old_overdue",
+            title = "Past Due Candidate",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = now - 3 * 86_400_000L,
+            deadlineMillis = now - 2 * 86_400_000L
+        )
+        val todayCandidate = WorkItem(
+            id = "today_candidate",
+            title = "Fresh Today Candidate",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = now + 3_600_000L
+        )
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = listOf(pausedToday, overdueCandidate, todayCandidate),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = pausedToday
+        )
+        var hideOverdue by mutableStateOf(false)
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                com.example.ui.screens.FocusScreen(
+                    data = data,
+                    nowMillis = now,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    isAndroid16OrAbove = false,
+                    hideOverdueInFocusSwitcher = hideOverdue,
+                    selectedFocusItemId = null,
+                    onSelectFocusItem = {},
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onCreateWorkItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("focus_switch_task_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Due Today first • Overdue last").assertDoesNotExist()
+        composeRule.onNodeWithTag("focus_candidate_old_overdue").performScrollTo().assertIsDisplayed()
+
+        hideOverdue = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focus_candidate_old_overdue").assertDoesNotExist()
+        composeRule.onNodeWithTag("focus_candidate_today_candidate").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp-port")
+    fun scheduleScreen_keepOverdueOnOriginalDateShowsHistoryAndPrefersToday() {
+        val now = 1_796_000_000_000L
+        val overdueTask = WorkItem(
+            id = "od_past",
+            title = "Missed Earlier Task",
+            scheduledStartMillis = now - 2 * 86_400_000L,
+            deadlineMillis = 0L
+        )
+        val todayTask = WorkItem(
+            id = "td_now",
+            title = "Scheduled For Today",
+            scheduledStartMillis = now,
+            deadlineMillis = 0L
+        )
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = listOf(overdueTask, todayTask),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                ScheduleScreen(
+                    data = data,
+                    nowMillis = now,
+                    keepOverdueOnOriginalDate = true,
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onAddWorkItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Today's item is centered on screen; overdue item is NOT pulled into Today's viewport
+        composeRule.onNodeWithTag("work_item_card_td_now").assertIsDisplayed()
+        composeRule.onNodeWithText("Missed Earlier Task").assertDoesNotExist()
+
+        // Scrolling back in continuous timeline reveals the overdue task on its original historical date
+        composeRule.onNodeWithTag("schedule_continuous_list")
+            .performScrollToNode(hasText("Missed Earlier Task"))
+        composeRule.onNodeWithText("Missed Earlier Task").assertIsDisplayed()
+    }
+
+    @Test
+    fun workItemEditorSheet_everyNDaysSwapsDeadlineForEndRecurrenceAndShowsInfoDialog() {
+        val futureDue = 1_796_500_000_000L
+        val existingWithDue = WorkItem(
+            id = "w_med",
+            title = "Take antibiotic",
+            deadlineMillis = futureDue,
+            deadlineHasTime = false
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                WorkItemEditorSheet(
+                    projects = emptyList(),
+                    existingItem = existingWithDue,
+                    defaultProjectId = null,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap info button to inspect concise Repeat & Deadlines explanation
+        composeRule.onNodeWithTag("repeat_deadline_info_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Repeat & Deadlines").assertIsDisplayed()
+        composeRule.onNodeWithText("Got it").performClick()
+        composeRule.waitForIdle()
+
+        // Switch to Every N days -> Deadline card swaps cleanly for End Recurrence + dismissible "Also due ..." chip
+        composeRule.onNodeWithTag("repeat_mode_interval_days").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("editor_end_recurrence_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("interval_also_due_chip").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_togglesSyncedOverdueSettingsAndRendersGoogleAvatarFallback() {
+        var currentPrefs = UserPreferences()
+        assertFalse(currentPrefs.keepOverdueOnOriginalDate)
+        assertFalse(currentPrefs.hideOverdueInFocusSwitcher)
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                SettingsScreen(
+                    userDisplayName = "Alex Tester",
+                    userEmail = "alex@example.com",
+                    userPhotoUrl = null,
+                    preferences = currentPrefs,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    onClose = {},
+                    onSetDefaultWorkMinutes = {},
+                    onSetDefaultBreakMinutes = {},
+                    onSetDefaultWorkPeriods = {},
+                    onResetFocusDefaults = {},
+                    onSetHapticsEnabled = {},
+                    onSetKeepOverdueOnOriginalDate = {
+                        currentPrefs = currentPrefs.copy(keepOverdueOnOriginalDate = it)
+                    },
+                    onSetHideOverdueInFocusSwitcher = {
+                        currentPrefs = currentPrefs.copy(hideOverdueInFocusSwitcher = it)
+                    },
+                    onSetSmartCaptureAiEnabled = {},
+                    onSetLiveUpdateAlertsEnabled = {},
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onSignOut = {},
+                    checkAiCoreSupport = {
+                        AiCoreDiagnosticInfo(
+                            status = AiCoreSupportStatus.UNAVAILABLE,
+                            headline = "Unavailable",
+                            summary = "Test",
+                            deviceModel = "Test",
+                            androidVersionLabel = "Android 16"
+                        )
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_keep_overdue_original_switch"))
+        composeRule.onNodeWithTag("settings_keep_overdue_original_switch").performClick()
+        assertTrue(currentPrefs.keepOverdueOnOriginalDate)
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_hide_overdue_switcher_switch"))
+        composeRule.onNodeWithTag("settings_hide_overdue_switcher_switch").performClick()
+        assertTrue(currentPrefs.hideOverdueInFocusSwitcher)
+    }
 }
+

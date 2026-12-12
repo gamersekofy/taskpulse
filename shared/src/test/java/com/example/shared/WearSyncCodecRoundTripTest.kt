@@ -78,6 +78,11 @@ class WearSyncCodecRoundTripTest {
         recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS,
         recurrenceDaysMask = 21L,
         recurrenceIntervalDays = 3L,
+        recurrenceMaxCount = 10L,
+        recurrenceCompletedCount = 4L,
+        recurrenceEndAfterDays = 14L,
+        recurrenceEndAnchorMillis = 8_000_000L,
+        recurrenceSeriesFinished = true,
         createdAtMillis = 8_888_888L,
         updatedAtMillis = 9_999_999L
     )
@@ -109,6 +114,11 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.recurrenceType", expected.recurrenceType, actual.recurrenceType)
         assertEquals("$label.recurrenceDaysMask", expected.recurrenceDaysMask, actual.recurrenceDaysMask)
         assertEquals("$label.recurrenceIntervalDays", expected.recurrenceIntervalDays, actual.recurrenceIntervalDays)
+        assertEquals("$label.recurrenceMaxCount", expected.recurrenceMaxCount, actual.recurrenceMaxCount)
+        assertEquals("$label.recurrenceCompletedCount", expected.recurrenceCompletedCount, actual.recurrenceCompletedCount)
+        assertEquals("$label.recurrenceEndAfterDays", expected.recurrenceEndAfterDays, actual.recurrenceEndAfterDays)
+        assertEquals("$label.recurrenceEndAnchorMillis", expected.recurrenceEndAnchorMillis, actual.recurrenceEndAnchorMillis)
+        assertEquals("$label.recurrenceSeriesFinished", expected.recurrenceSeriesFinished, actual.recurrenceSeriesFinished)
         assertEquals("$label.createdAtMillis", expected.createdAtMillis, actual.createdAtMillis)
         assertEquals("$label.updatedAtMillis", expected.updatedAtMillis, actual.updatedAtMillis)
     }
@@ -142,7 +152,13 @@ class WearSyncCodecRoundTripTest {
             recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS,
             recurrenceDaysMask = 12L,
             recurrenceIntervalDays = 4L,
-            archived = true
+            recurrenceMaxCount = 9L,
+            recurrenceEndAfterDays = 15L,
+            recurrenceEndAnchorMillis = 4_040_404L,
+            archived = true,
+            keepOverdueOnOriginalDate = true,
+            hideOverdueInFocusSwitcher = true,
+            settingsUpdatedAtMillis = 5_050_505L
         )
 
     /** Assertions for every [WearCommand] field. */
@@ -173,7 +189,13 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.recurrenceType", expected.recurrenceType, actual.recurrenceType)
         assertEquals("$label.recurrenceDaysMask", expected.recurrenceDaysMask, actual.recurrenceDaysMask)
         assertEquals("$label.recurrenceIntervalDays", expected.recurrenceIntervalDays, actual.recurrenceIntervalDays)
+        assertEquals("$label.recurrenceMaxCount", expected.recurrenceMaxCount, actual.recurrenceMaxCount)
+        assertEquals("$label.recurrenceEndAfterDays", expected.recurrenceEndAfterDays, actual.recurrenceEndAfterDays)
+        assertEquals("$label.recurrenceEndAnchorMillis", expected.recurrenceEndAnchorMillis, actual.recurrenceEndAnchorMillis)
         assertEquals("$label.archived", expected.archived, actual.archived)
+        assertEquals("$label.keepOverdueOnOriginalDate", expected.keepOverdueOnOriginalDate, actual.keepOverdueOnOriginalDate)
+        assertEquals("$label.hideOverdueInFocusSwitcher", expected.hideOverdueInFocusSwitcher, actual.hideOverdueInFocusSwitcher)
+        assertEquals("$label.settingsUpdatedAtMillis", expected.settingsUpdatedAtMillis, actual.settingsUpdatedAtMillis)
     }
 
     // ---- Coverage guards -----------------------------------------------------
@@ -186,7 +208,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "SharedWorkItem gained a field: extend sentinelWorkItem() AND assertWorkItemEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            27,
+            32,
             SharedWorkItem::class.java.declaredFields.count { it.name != "Companion" }
         )
         assertEquals(
@@ -198,7 +220,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "WearCommand gained a field: extend sentinelCommand() AND assertCommandEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            27,
+            33,
             WearCommand::class.java.declaredFields.count { it.name != "Companion" }
         )
     }
@@ -213,6 +235,10 @@ class WearSyncCodecRoundTripTest {
             userId = "user_sentinel",
             userName = "Name Sentinel",
             userEmail = "sentinel@example.com",
+            userPhotoUrl = "https://example.com/avatar.png",
+            keepOverdueOnOriginalDate = true,
+            hideOverdueInFocusSwitcher = true,
+            settingsUpdatedAtMillis = 987_654_321L,
             publishedAtMillis = 1_234_567_890L,
             projects = listOf(project),
             workItems = listOf(workItem)
@@ -223,6 +249,10 @@ class WearSyncCodecRoundTripTest {
         assertEquals(snapshot.userId, decoded.userId)
         assertEquals(snapshot.userName, decoded.userName)
         assertEquals(snapshot.userEmail, decoded.userEmail)
+        assertEquals(snapshot.userPhotoUrl, decoded.userPhotoUrl)
+        assertEquals(snapshot.keepOverdueOnOriginalDate, decoded.keepOverdueOnOriginalDate)
+        assertEquals(snapshot.hideOverdueInFocusSwitcher, decoded.hideOverdueInFocusSwitcher)
+        assertEquals(snapshot.settingsUpdatedAtMillis, decoded.settingsUpdatedAtMillis)
         assertEquals(snapshot.publishedAtMillis, decoded.publishedAtMillis)
         assertEquals("expected exactly one project", 1, decoded.projects.size)
         assertEquals("expected exactly one work item", 1, decoded.workItems.size)

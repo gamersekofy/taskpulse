@@ -59,6 +59,9 @@ import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.example.shared.ProjectItemSortOrder
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
+import com.example.shared.SharedWorkspaceFilter
+import java.time.Instant
+import java.time.ZoneId
 import com.example.wear.auth.WatchAuthHelper
 import com.example.wear.data.WatchWorkStatus
 import com.example.wear.data.statusEnum
@@ -417,6 +420,7 @@ private fun WatchAppRoot(
                                                 isAmbient = isAmbient,
                                                 hasNotificationPermission = hasNotificationPermission,
                                                 selectedFocusCandidateId = selectedFocusCandidateId,
+                                                hideOverdueInFocusSwitcher = userPreferences.hideOverdueInFocusSwitcher,
                                                 onRequestNotificationPermission = requestNotificationPermission,
                                                 onStartSession = startFocusWithPermission,
                                                 onPauseSession = { watchViewModel.pauseSession(it) },
@@ -441,6 +445,7 @@ private fun WatchAppRoot(
 
                                             2 -> WatchSchedulePage(
                                                 data = dashboardData,
+                                                keepOverdueOnOriginalDate = userPreferences.keepOverdueOnOriginalDate,
                                                 pickedDateMillis = pickedScheduleDateMillis,
                                                 onConsumePickedDate = {
                                                     homeEntry.savedStateHandle.remove<Long>(SCHEDULE_PICKED_DATE_KEY)
@@ -600,7 +605,7 @@ private fun WatchAppRoot(
                             projects = dashboardData.projects,
                             existingItems = dashboardData.workItems,
                             defaultProjectId = null,
-                            onSave = { projId, title, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays ->
+                            onSave = { projId, title, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays, recurrenceMaxCount, recurrenceEndAfterDays, recurrenceEndAnchorMillis ->
                                 watchViewModel.saveWorkItem(
                                     existingItem = null,
                                     projectId = projId,
@@ -617,7 +622,10 @@ private fun WatchAppRoot(
                                     deadlineHasTime = deadlineHasTime,
                                     recurrenceType = recurrenceType,
                                     recurrenceDaysMask = recurrenceDaysMask,
-                                    recurrenceIntervalDays = recurrenceIntervalDays
+                                    recurrenceIntervalDays = recurrenceIntervalDays,
+                                    recurrenceMaxCount = recurrenceMaxCount,
+                                    recurrenceEndAfterDays = recurrenceEndAfterDays,
+                                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
                                 )
                                 navController.popBackStack()
                             },
@@ -659,7 +667,7 @@ private fun WatchAppRoot(
                             initialProjectId = projectId,
                             allWorkItems = dashboardData.workItems,
                             initialDraft = if (existing == null) pendingQuickAddDraft else null,
-                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays ->
+                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays, recurrenceMaxCount, recurrenceEndAfterDays, recurrenceEndAnchorMillis ->
                                 watchViewModel.saveWorkItem(
                                     existingItem = existing,
                                     projectId = projId,
@@ -676,7 +684,10 @@ private fun WatchAppRoot(
                                     deadlineHasTime = deadlineHasTime,
                                     recurrenceType = recurrenceType,
                                     recurrenceDaysMask = recurrenceDaysMask,
-                                    recurrenceIntervalDays = recurrenceIntervalDays
+                                    recurrenceIntervalDays = recurrenceIntervalDays,
+                                    recurrenceMaxCount = recurrenceMaxCount,
+                                    recurrenceEndAfterDays = recurrenceEndAfterDays,
+                                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
                                 )
                                 watchViewModel.setPendingQuickAddDraft(null)
                                 navController.popBackStack()
@@ -692,6 +703,12 @@ private fun WatchAppRoot(
                             themeColorPreset = userPreferences.themeColorPreset,
                             fontSizePreset = userPreferences.fontSizePreset,
                             onOpenAppearance = { navController.navigate(WatchRoutes.APPEARANCE) },
+                            onSetKeepOverdueOnOriginalDate = { enabled ->
+                                watchViewModel.setKeepOverdueOnOriginalDate(enabled)
+                            },
+                            onSetHideOverdueInFocusSwitcher = { enabled ->
+                                watchViewModel.setHideOverdueInFocusSwitcher(enabled)
+                            },
                             onSelectFontSizePreset = { preset ->
                                 watchViewModel.setFontSizePreset(preset)
                             },
@@ -738,6 +755,7 @@ private fun WatchAppRoot(
                         WatchFocusSwitcherScreen(
                             data = dashboardData,
                             selectedCandidateId = selectedFocusCandidateId ?: dashboardData.pausedItem?.id,
+                            hideOverdueInFocusSwitcher = userPreferences.hideOverdueInFocusSwitcher,
                             onSelectCandidate = { item ->
                                 watchViewModel.selectFocusCandidate(item.id)
                                 navController.popBackStack()
@@ -758,10 +776,24 @@ private fun WatchAppRoot(
                         val pickerState = rememberWatchDateTimePickerState(
                             initialMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
                         )
+                        val minDate = remember(dashboardData.workItems, userPreferences.keepOverdueOnOriginalDate) {
+                            if (userPreferences.keepOverdueOnOriginalDate) {
+                                val timeline = SharedWorkspaceFilter.buildContinuousScheduleTimeline(
+                                    activeWorkItems = dashboardData.workItems,
+                                    keepOverdueOnOriginalDate = true,
+                                    horizonDays = 60
+                                )
+                                val earliestMs = timeline.days.firstOrNull()?.dayStartMillis ?: System.currentTimeMillis()
+                                Instant.ofEpochMilli(earliestMs).atZone(ZoneId.systemDefault()).toLocalDate()
+                            } else {
+                                LocalDate.now()
+                            }
+                        }
                         val maxDate = remember { LocalDate.now().plusDays(59) }
                         WatchDateTimePicker(
                             state = pickerState,
                             dateOnly = true,
+                            minValidDate = minDate,
                             maxValidDate = maxDate,
                             onPicked = { pickedMillis, _ ->
                                 navController.previousBackStackEntry

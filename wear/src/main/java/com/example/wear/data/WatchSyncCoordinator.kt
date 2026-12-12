@@ -3,6 +3,7 @@ package com.example.wear.data
 import android.content.Context
 import android.util.Log
 import com.example.shared.ProjectStatsCalculator
+import com.example.shared.ScopedEditValidationResult
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
@@ -48,6 +49,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val localStore = WatchLocalStore(appContext)
+    private val preferencesStore = WatchPreferencesStore.getInstance(appContext)
     private val firestoreRepo by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         WatchFirestoreRepository(appContext)
     }
@@ -114,6 +116,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                 startDirectFirestore(u.uid, u.displayName.orEmpty(), u.email.orEmpty())
             }
             initializeWearableListeners()
+            preferencesStore.preferences.collect {
+                recomputeDashboard()
+            }
         }
     }
 
@@ -219,6 +224,13 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     fun onPhoneSnapshotReceived(snapshot: WearSyncSnapshot) {
         lastPhoneSnapshot = snapshot
         localStore.saveSnapshot(snapshot)
+        if (snapshot.settingsUpdatedAtMillis > 0L) {
+            preferencesStore.applySyncedOverdueSettings(
+                keepOverdueOnOriginalDate = snapshot.keepOverdueOnOriginalDate,
+                hideOverdueInFocusSwitcher = snapshot.hideOverdueInFocusSwitcher,
+                updatedAtMillis = snapshot.settingsUpdatedAtMillis
+            )
+        }
         recomputeDashboard()
     }
 
@@ -279,6 +291,31 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         )
     }
 
+    suspend fun getFreshDashboardForAgent(): WatchDashboardData {
+        refreshPhoneNodes()
+        if (getOrInitAuth().currentUser != null && !isDirectCloudActive) {
+            val uid = getOrInitAuth().currentUser!!.uid
+            runCatching {
+                val projects = firestoreRepo.fetchProjectsOnce(uid)
+                val items = firestoreRepo.fetchWorkItemsOnce(uid)
+                val snap = WearSyncSnapshot(
+                    userId = uid,
+                    userName = getOrInitAuth().currentUser?.displayName.orEmpty(),
+                    userEmail = getOrInitAuth().currentUser?.email.orEmpty(),
+                    userPhotoUrl = getOrInitAuth().currentUser?.photoUrl?.toString().orEmpty(),
+                    publishedAtMillis = System.currentTimeMillis(),
+                    projects = projects,
+                    workItems = items
+                )
+                lastCloudSnapshot = snap
+                isDirectCloudActive = true
+                localStore.saveSnapshot(snap)
+                recomputeDashboard()
+            }
+        }
+        return getFreshDashboardForSurface()
+    }
+
     private fun startDirectFirestore(uid: String, displayName: String, email: String) {
         directFirestoreJob?.cancel()
         isDirectCloudActive = true
@@ -292,6 +329,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     userId = uid,
                     userName = displayName,
                     userEmail = email,
+                    userPhotoUrl = getOrInitAuth().currentUser?.photoUrl?.toString().orEmpty(),
                     publishedAtMillis = System.currentTimeMillis(),
                     projects = projects,
                     workItems = items
@@ -382,10 +420,18 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             else -> SyncConnectionMode.NEEDS_SETUP
         }
 
+        val prefs = preferencesStore.preferences.value
+        val resolvedPhotoUrl = currentUser?.photoUrl?.toString().orEmpty()
+            .ifBlank { snap.userPhotoUrl }
+            .ifBlank { lastPhoneSnapshot.userPhotoUrl }
+
         return WatchDashboardData(
             userId = currentUser?.uid ?: snap.userId,
             userName = currentUser?.displayName ?: snap.userName,
             userEmail = currentUser?.email ?: snap.userEmail,
+            userPhotoUrl = resolvedPhotoUrl,
+            keepOverdueOnOriginalDate = prefs.keepOverdueOnOriginalDate,
+            hideOverdueInFocusSwitcher = prefs.hideOverdueInFocusSwitcher,
             projects = activeProjects,
             workItems = activeItems,
             projectsWithStats = stats,
@@ -400,6 +446,29 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             isDirectCloudSignedIn = directSignedIn,
             isSyncing = false
         )
+    }
+
+    fun updateOverdueSettings(
+        keepOverdueOnOriginalDate: Boolean,
+        hideOverdueInFocusSwitcher: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        preferencesStore.setOverdueSettingsLocal(
+            keepOverdueOnOriginalDate = keepOverdueOnOriginalDate,
+            hideOverdueInFocusSwitcher = hideOverdueInFocusSwitcher,
+            updatedAtMillis = now
+        )
+        recomputeDashboard()
+        val cmd = WearCommand(
+            commandId = UUID.randomUUID().toString(),
+            type = WearCommandType.UPDATE_OVERDUE_SETTINGS,
+            keepOverdueOnOriginalDate = keepOverdueOnOriginalDate,
+            hideOverdueInFocusSwitcher = hideOverdueInFocusSwitcher,
+            settingsUpdatedAtMillis = now
+        )
+        scope.launch {
+            sendOrQueueCommand(cmd)
+        }
     }
 
     // ---- Hybrid Mutations (Direct Firestore when signed in on Watch, else Phone Data Layer + Optimistic Mirror) ----
@@ -532,10 +601,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             } else {
                 val baseStart = if (item.scheduledStartMillis > 0L) item.scheduledStartMillis else System.currentTimeMillis()
                 val newStart = baseStart + 86_400_000L
-                val newDeadline = if (item.deadlineMillis > 0L) item.deadlineMillis + 86_400_000L else 0L
                 updateLocalSnapshot { snap ->
                     snap.copy(workItems = snap.workItems.map {
-                        if (it.id == item.id) it.copy(scheduledStartMillis = newStart, deadlineMillis = newDeadline) else it
+                        if (it.id == item.id) it.copy(scheduledStartMillis = newStart) else it
                     })
                 }
                 sendOrQueueCommand(cmd)
@@ -600,23 +668,79 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     fun deleteWorkItem(item: SharedWorkItem) {
+        scope.launch { deleteWorkItemAwait(item) }
+    }
+
+    suspend fun deleteWorkItemAwait(item: SharedWorkItem): Result<Unit> {
         val cmd = WearCommand(
             commandId = UUID.randomUUID().toString(),
             type = WearCommandType.DELETE_ITEM,
             itemId = item.id
         )
-        scope.launch {
-            if (getOrInitAuth().currentUser != null) {
-                firestoreRepo.deleteWorkItem(item.id)
-                    .onSuccess { _events.tryEmit("Deleted") }
-                    .onFailure { enqueueOrWarn(cmd, it.message) }
-            } else {
-                updateLocalSnapshot { snap ->
-                    snap.copy(workItems = snap.workItems.filterNot { it.id == item.id })
-                }
-                sendOrQueueCommand(cmd)
-                _events.tryEmit("Deleted")
+        return if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.deleteWorkItem(item.id)
+                .onSuccess { _events.tryEmit("Deleted") }
+                .onFailure { enqueueOrWarn(cmd, it.message) }
+        } else {
+            updateLocalSnapshot { snap ->
+                snap.copy(workItems = snap.workItems.filterNot { it.id == item.id })
             }
+            sendOrQueueCommand(cmd)
+            _events.tryEmit("Deleted")
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun updateTaskScheduleAndFocusAwait(
+        item: SharedWorkItem,
+        valid: ScopedEditValidationResult.Valid
+    ): Result<Unit> {
+        val cmd = WearCommand(
+            commandId = UUID.randomUUID().toString(),
+            type = WearCommandType.UPDATE_TASK_SCHEDULE_AND_FOCUS,
+            itemId = item.id,
+            scheduledStartMillis = valid.scheduledStartMillis,
+            scheduleHasTime = valid.scheduleHasTime,
+            deadlineMillis = valid.deadlineMillis,
+            deadlineHasTime = valid.deadlineHasTime,
+            pomodoroWorkMinutes = valid.pomodoroWorkMinutes,
+            pomodoroBreakMinutes = valid.pomodoroBreakMinutes,
+            pomodoroWorkPeriods = valid.pomodoroWorkPeriods,
+            pomodoroBreakCount = valid.pomodoroBreakCount
+        )
+        return if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.updateTaskScheduleAndFocus(item, valid)
+                .onSuccess { _events.tryEmit("Task schedule updated") }
+                .onFailure { enqueueOrWarn(cmd, it.message) }
+        } else {
+            val clampedIndex = item.currentPeriodIndex.coerceIn(1L, valid.pomodoroWorkPeriods)
+            val clampedPhase = if (valid.pomodoroBreakCount == 0L && item.pomodoroPhase == "BREAK") {
+                "WORK"
+            } else {
+                item.pomodoroPhase
+            }
+            updateLocalSnapshot { snap ->
+                snap.copy(workItems = snap.workItems.map { current ->
+                    if (current.id == item.id) {
+                        current.copy(
+                            scheduledStartMillis = valid.scheduledStartMillis,
+                            scheduleHasTime = valid.scheduleHasTime,
+                            deadlineMillis = valid.deadlineMillis,
+                            deadlineHasTime = valid.deadlineHasTime,
+                            pomodoroWorkMinutes = valid.pomodoroWorkMinutes,
+                            pomodoroBreakMinutes = valid.pomodoroBreakMinutes,
+                            pomodoroWorkPeriods = valid.pomodoroWorkPeriods,
+                            pomodoroBreakCount = valid.pomodoroBreakCount,
+                            projectedDurationMinutes = valid.projectedDurationMinutes,
+                            pomodoroPhase = clampedPhase,
+                            currentPeriodIndex = clampedIndex
+                        )
+                    } else current
+                })
+            }
+            sendOrQueueCommand(cmd)
+            _events.tryEmit("Task schedule updated")
+            Result.success(Unit)
         }
     }
 
@@ -674,54 +798,60 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     fun setProjectArchived(project: SharedProject, archived: Boolean) {
+        scope.launch { setProjectArchivedAwait(project, archived) }
+    }
+
+    suspend fun setProjectArchivedAwait(project: SharedProject, archived: Boolean): Result<Unit> {
         val cmd = WearCommand(
             commandId = UUID.randomUUID().toString(),
             type = WearCommandType.SET_PROJECT_ARCHIVED,
             projectId = project.id,
             archived = archived
         )
-        scope.launch {
-            if (getOrInitAuth().currentUser != null) {
-                firestoreRepo.setProjectArchived(project.id, archived)
-                    .onSuccess {
-                        _events.tryEmit(if (archived) "Archived \"${project.name}\"" else "Unarchived \"${project.name}\"")
-                    }
-                    .onFailure { enqueueOrWarn(cmd, it.message) }
-            } else {
-                updateLocalSnapshot { snap ->
-                    snap.copy(
-                        projects = snap.projects.map {
-                            if (it.id == project.id) it.copy(archived = archived) else it
-                        }
-                    )
+        return if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.setProjectArchived(project.id, archived)
+                .onSuccess {
+                    _events.tryEmit(if (archived) "Archived \"${project.name}\"" else "Unarchived \"${project.name}\"")
                 }
-                sendOrQueueCommand(cmd)
-                _events.tryEmit(if (archived) "Archived \"${project.name}\"" else "Unarchived \"${project.name}\"")
+                .onFailure { enqueueOrWarn(cmd, it.message) }
+        } else {
+            updateLocalSnapshot { snap ->
+                snap.copy(
+                    projects = snap.projects.map {
+                        if (it.id == project.id) it.copy(archived = archived) else it
+                    }
+                )
             }
+            sendOrQueueCommand(cmd)
+            _events.tryEmit(if (archived) "Archived \"${project.name}\"" else "Unarchived \"${project.name}\"")
+            Result.success(Unit)
         }
     }
 
     fun deleteProject(project: SharedProject, childItems: List<SharedWorkItem>) {
+        scope.launch { deleteProjectAwait(project, childItems) }
+    }
+
+    suspend fun deleteProjectAwait(project: SharedProject, childItems: List<SharedWorkItem>): Result<Unit> {
         val cmd = WearCommand(
             commandId = UUID.randomUUID().toString(),
             type = WearCommandType.DELETE_PROJECT,
             projectId = project.id
         )
-        scope.launch {
-            if (getOrInitAuth().currentUser != null) {
-                firestoreRepo.deleteProjectAndWorkItems(project.id, childItems.map { it.id })
-                    .onSuccess { _events.tryEmit("Project deleted") }
-                    .onFailure { enqueueOrWarn(cmd, it.message) }
-            } else {
-                updateLocalSnapshot { snap ->
-                    snap.copy(
-                        projects = snap.projects.filterNot { it.id == project.id },
-                        workItems = snap.workItems.filterNot { it.projectId == project.id }
-                    )
-                }
-                sendOrQueueCommand(cmd)
-                _events.tryEmit("Project deleted")
+        return if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.deleteProjectAndWorkItems(project.id, childItems.map { it.id })
+                .onSuccess { _events.tryEmit("Project deleted") }
+                .onFailure { enqueueOrWarn(cmd, it.message) }
+        } else {
+            updateLocalSnapshot { snap ->
+                snap.copy(
+                    projects = snap.projects.filterNot { it.id == project.id },
+                    workItems = snap.workItems.filterNot { it.projectId == project.id }
+                )
             }
+            sendOrQueueCommand(cmd)
+            _events.tryEmit("Project deleted")
+            Result.success(Unit)
         }
     }
 
@@ -741,21 +871,38 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         deadlineHasTime: Boolean = false,
         recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
         recurrenceDaysMask: Long = 0L,
-        recurrenceIntervalDays: Long = 1L
+        recurrenceIntervalDays: Long = 1L,
+        recurrenceMaxCount: Long = 0L,
+        recurrenceEndAfterDays: Long = 0L,
+        recurrenceEndAnchorMillis: Long = 0L
     ) {
         scope.launch {
+            val isRecActive = SharedRecurrenceEngine.isRecurring(recurrenceType, recurrenceDaysMask, recurrenceIntervalDays)
+            val safeMaxCount = if (isRecActive) SharedRecurrenceEngine.sanitizeMaxCount(recurrenceMaxCount) else 0L
+            val safeEndAfterDays = if (isRecActive) SharedRecurrenceEngine.sanitizeEndAfterDays(recurrenceEndAfterDays) else 0L
+            val safeAnchor = if (isRecActive && safeEndAfterDays > 0L) {
+                val seed = if (existingItem?.recurrenceEndAfterDays == safeEndAfterDays && recurrenceEndAnchorMillis > 0L) {
+                    recurrenceEndAnchorMillis
+                } else {
+                    recurrenceEndAnchorMillis
+                }
+                SharedRecurrenceEngine.resolveEndAnchorMillis(seed, scheduledStartMillis, System.currentTimeMillis())
+            } else 0L
+
             if (getOrInitAuth().currentUser != null) {
                 val res = if (existingItem == null) {
                     firestoreRepo.createWorkItem(
                         projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
                         pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount,
-                        deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays
+                        deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays,
+                        safeMaxCount, safeEndAfterDays, safeAnchor
                     ).map { }
                 } else {
                     firestoreRepo.updateWorkItemDetails(
                         existingItem, projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
                         pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount,
-                        deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays
+                        deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays,
+                        safeMaxCount, safeEndAfterDays, safeAnchor
                     )
                 }
                 res.onSuccess { _events.tryEmit(if (existingItem == null) "Work item added" else "Work item updated") }
@@ -779,7 +926,10 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     pomodoroBreakCount = pomodoroBreakCount,
                     recurrenceType = recurrenceType,
                     recurrenceDaysMask = recurrenceDaysMask,
-                    recurrenceIntervalDays = recurrenceIntervalDays
+                    recurrenceIntervalDays = recurrenceIntervalDays,
+                    recurrenceMaxCount = safeMaxCount,
+                    recurrenceEndAfterDays = safeEndAfterDays,
+                    recurrenceEndAnchorMillis = safeAnchor
                 )
                 val safeDuration = (pomodoroWorkPeriods.coerceIn(1L, 12L) * pomodoroWorkMinutes.coerceIn(1L, 120L)).coerceIn(1L, 1440L)
                 if (existingItem == null) {
@@ -802,7 +952,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                         pomodoroBreakCount = pomodoroBreakCount,
                         recurrenceType = recurrenceType,
                         recurrenceDaysMask = recurrenceDaysMask,
-                        recurrenceIntervalDays = recurrenceIntervalDays
+                        recurrenceIntervalDays = recurrenceIntervalDays,
+                        recurrenceMaxCount = safeMaxCount,
+                        recurrenceCompletedCount = 0L,
+                        recurrenceEndAfterDays = safeEndAfterDays,
+                        recurrenceEndAnchorMillis = safeAnchor,
+                        recurrenceSeriesFinished = false
                     )
                     updateLocalSnapshot { it.copy(workItems = it.workItems + tempItem) }
                 } else {
@@ -825,7 +980,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                                     pomodoroBreakCount = pomodoroBreakCount,
                                     recurrenceType = recurrenceType,
                                     recurrenceDaysMask = recurrenceDaysMask,
-                                    recurrenceIntervalDays = recurrenceIntervalDays
+                                    recurrenceIntervalDays = recurrenceIntervalDays,
+                                    recurrenceMaxCount = safeMaxCount,
+                                    recurrenceCompletedCount = if (isRecActive) it.recurrenceCompletedCount else 0L,
+                                    recurrenceEndAfterDays = safeEndAfterDays,
+                                    recurrenceEndAnchorMillis = safeAnchor,
+                                    recurrenceSeriesFinished = false
                                 )
                             } else it
                         })

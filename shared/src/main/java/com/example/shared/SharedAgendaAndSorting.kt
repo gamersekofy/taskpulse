@@ -62,7 +62,8 @@ data class ContinuousScheduleTimeline(
     val beyondHorizonItems: List<SharedWorkItem>,
     val unscheduledBacklog: List<SharedWorkItem>,
     val totalPlannedItems: Int,
-    val totalPlannedMinutes: Long
+    val totalPlannedMinutes: Long,
+    val todayIndex: Int = 0
 )
 
 object SharedWorkspaceFilter {
@@ -280,44 +281,75 @@ object SharedWorkspaceFilter {
     fun buildContinuousScheduleTimeline(
         activeWorkItems: List<SharedWorkItem>,
         nowMillis: Long = System.currentTimeMillis(),
-        horizonDays: Int = 730
+        horizonDays: Int = 730,
+        keepOverdueOnOriginalDate: Boolean = false
     ): ContinuousScheduleTimeline {
         val safeHorizon = horizonDays.coerceAtLeast(1)
-        val cal = java.util.Calendar.getInstance().apply {
-            timeInMillis = nowMillis
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
+        val startOfToday = SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
+        val endOfToday = SharedTimeFormatting.endOfDayForMillis(startOfToday)
+        val openItems = activeWorkItems.filter { it.status != "DONE" }
+
+        var historyDays = 0
+        if (keepOverdueOnOriginalDate) {
+            var earliestDayStart = startOfToday
+            for (item in openItems) {
+                val truePastMillis = resolveTruePastDateMillis(item, nowMillis, startOfToday, endOfToday)
+                if (truePastMillis in 1L until startOfToday) {
+                    val dayStart = SharedTimeFormatting.startOfDayOffsetMillis(0, truePastMillis)
+                    if (dayStart < earliestDayStart) {
+                        earliestDayStart = dayStart
+                    }
+                }
+            }
+            if (earliestDayStart < startOfToday) {
+                historyDays = calendarDaysBetween(earliestDayStart, startOfToday).coerceIn(1, 3650)
+            }
         }
-        val dayStarts = LongArray(safeHorizon)
-        val dayStartIndexMap = HashMap<Long, Int>(safeHorizon * 2)
-        for (i in 0 until safeHorizon) {
+
+        val totalDays = historyDays + safeHorizon
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = startOfToday
+            if (historyDays > 0) {
+                add(java.util.Calendar.DAY_OF_YEAR, -historyDays)
+            }
+        }
+        val dayStarts = LongArray(totalDays)
+        val dayStartIndexMap = HashMap<Long, Int>(totalDays * 2)
+        for (i in 0 until totalDays) {
             val ms = cal.timeInMillis
             dayStarts[i] = ms
             dayStartIndexMap[ms] = i
             cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
         }
-        val startOfToday = dayStarts[0]
-        val endOfToday = SharedTimeFormatting.endOfDayForMillis(startOfToday)
+        val timelineStart = dayStarts[0]
         val horizonEndExclusive = cal.timeInMillis
 
-        val openItems = activeWorkItems.filter { it.status != "DONE" }
-        val bucketLists = Array(safeHorizon) { ArrayList<SharedWorkItem>() }
+        val bucketLists = Array(totalDays) { ArrayList<SharedWorkItem>() }
         val dottedDays = HashSet<Long>()
         val beyondHorizon = ArrayList<SharedWorkItem>()
         val backlog = ArrayList<SharedWorkItem>()
 
         for (item in openItems) {
-            val anchorMillis = when {
-                item.scheduledStartMillis >= startOfToday -> item.scheduledStartMillis
-                item.scheduledStartMillis <= 0L && item.deadlineMillis >= startOfToday -> item.deadlineMillis
-                item.scheduledStartMillis in 1L until startOfToday ||
-                    (item.deadlineMillis in 1L until endOfToday) -> {
-                    // Overdue items appear under Today in Schedule as well if not yet done
-                    startOfToday
+            val anchorMillis = if (keepOverdueOnOriginalDate) {
+                val truePastMillis = resolveTruePastDateMillis(item, nowMillis, startOfToday, endOfToday)
+                when {
+                    truePastMillis in 1L until startOfToday -> truePastMillis
+                    item.scheduledStartMillis >= startOfToday -> item.scheduledStartMillis
+                    item.scheduledStartMillis <= 0L && item.deadlineMillis >= startOfToday -> item.deadlineMillis
+                    item.deadlineMillis in startOfToday..endOfToday -> item.deadlineMillis
+                    else -> 0L
                 }
-                else -> 0L
+            } else {
+                when {
+                    item.scheduledStartMillis >= startOfToday -> item.scheduledStartMillis
+                    item.scheduledStartMillis <= 0L && item.deadlineMillis >= startOfToday -> item.deadlineMillis
+                    item.scheduledStartMillis in 1L until startOfToday ||
+                        (item.deadlineMillis in 1L until endOfToday) -> {
+                        // Overdue items appear under Today in Schedule when keeping overdue grouped in Today
+                        startOfToday
+                    }
+                    else -> 0L
+                }
             }
 
             if (anchorMillis <= 0L) {
@@ -330,13 +362,18 @@ object SharedWorkspaceFilter {
                 if (idx != null) {
                     bucketLists[idx] += item
                     dottedDays += dayStart
+                } else if (dayStart < timelineStart) {
+                    // Safety fallback if clamped beyond max historical window
+                    bucketLists[0] += item
+                    dottedDays += dayStarts[0]
                 } else {
                     beyondHorizon += item
                 }
             }
 
-            // Also mark a dot on the deadline day if it differs from scheduled day and falls inside horizon
-            if (item.deadlineMillis in startOfToday until horizonEndExclusive) {
+            // Also mark a dot on the deadline day if it falls inside the displayed timeline
+            val dotStartBound = if (keepOverdueOnOriginalDate) timelineStart else startOfToday
+            if (item.deadlineMillis in dotStartBound until horizonEndExclusive) {
                 dottedDays += SharedTimeFormatting.startOfDayOffsetMillis(0, item.deadlineMillis)
             }
         }
@@ -348,10 +385,10 @@ object SharedWorkspaceFilter {
             { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
         )
 
-        val days = ArrayList<ContinuousScheduleDay>(safeHorizon)
+        val days = ArrayList<ContinuousScheduleDay>(totalDays)
         var plannedCount = 0
         var plannedMinutes = 0L
-        for (i in 0 until safeHorizon) {
+        for (i in 0 until totalDays) {
             val sortedItems = if (bucketLists[i].isEmpty()) {
                 emptyList()
             } else {
@@ -362,7 +399,7 @@ object SharedWorkspaceFilter {
                 plannedMinutes += it.totalPomodoroMinutes
             }
             days += ContinuousScheduleDay(
-                dayOffset = i,
+                dayOffset = i - historyDays,
                 dayStartMillis = dayStarts[i],
                 items = sortedItems
             )
@@ -379,8 +416,37 @@ object SharedWorkspaceFilter {
             totalPlannedItems = plannedCount + beyondHorizon.size + backlog.size,
             totalPlannedMinutes = plannedMinutes +
                 beyondHorizon.sumOf { it.totalPomodoroMinutes } +
-                backlog.sumOf { it.totalPomodoroMinutes }
+                backlog.sumOf { it.totalPomodoroMinutes },
+            todayIndex = historyDays
         )
+    }
+
+    private fun resolveTruePastDateMillis(
+        item: SharedWorkItem,
+        nowMillis: Long,
+        startOfToday: Long,
+        endOfToday: Long
+    ): Long {
+        if (item.deadlineMillis in 1L until startOfToday) {
+            return item.deadlineMillis
+        }
+        if (item.scheduledStartMillis in 1L until startOfToday) {
+            return item.scheduledStartMillis
+        }
+        if (item.deadlineMillis in startOfToday until nowMillis && item.scheduledStartMillis <= 0L) {
+            return item.deadlineMillis
+        }
+        return 0L
+    }
+
+    private fun calendarDaysBetween(startDayMillis: Long, endDayMillis: Long): Int {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = startDayMillis }
+        var count = 0
+        while (cal.timeInMillis < endDayMillis && count < 3650) {
+            cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            count++
+        }
+        return count
     }
 
     private fun priorityRank(priority: String): Int = when (priority) {

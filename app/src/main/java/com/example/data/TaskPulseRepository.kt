@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.shared.ScopedEditValidationResult
 import com.example.shared.SharedRecurrenceEngine
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -216,7 +217,10 @@ class TaskPulseRepository(
         deadlineHasTime: Boolean = false,
         recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
         recurrenceDaysMask: Long = 0L,
-        recurrenceIntervalDays: Long = 1L
+        recurrenceIntervalDays: Long = 1L,
+        recurrenceMaxCount: Long = 0L,
+        recurrenceEndAfterDays: Long = 0L,
+        recurrenceEndAnchorMillis: Long = 0L
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems"
         return try {
@@ -240,6 +244,16 @@ class TaskPulseRepository(
                 rawRecType
             }
             val safeRecInterval = SharedRecurrenceEngine.sanitizeInterval(recurrenceIntervalDays)
+            val isRecActive = SharedRecurrenceEngine.isRecurring(safeRecType, cleanRecMask, safeRecInterval)
+            val safeMaxCount = if (isRecActive) SharedRecurrenceEngine.sanitizeMaxCount(recurrenceMaxCount) else 0L
+            val safeEndAfterDays = if (isRecActive) SharedRecurrenceEngine.sanitizeEndAfterDays(recurrenceEndAfterDays) else 0L
+            val safeAnchorMillis = if (isRecActive && safeEndAfterDays > 0L) {
+                SharedRecurrenceEngine.resolveEndAnchorMillis(
+                    explicitAnchorMillis = recurrenceEndAnchorMillis,
+                    scheduledStartMillis = scheduledStartMillis,
+                    nowMillis = System.currentTimeMillis()
+                )
+            } else 0L
 
             val docRef = db.collection("users").document(uid).collection("workItems").document()
             docPath = docRef.path
@@ -268,6 +282,11 @@ class TaskPulseRepository(
                 "recurrenceType" to safeRecType,
                 "recurrenceDaysMask" to cleanRecMask,
                 "recurrenceIntervalDays" to safeRecInterval,
+                "recurrenceMaxCount" to safeMaxCount,
+                "recurrenceCompletedCount" to 0L,
+                "recurrenceEndAfterDays" to safeEndAfterDays,
+                "recurrenceEndAnchorMillis" to safeAnchorMillis,
+                "recurrenceSeriesFinished" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -297,7 +316,10 @@ class TaskPulseRepository(
         deadlineHasTime: Boolean = false,
         recurrenceType: String = existingItem.recurrenceType,
         recurrenceDaysMask: Long = existingItem.recurrenceDaysMask,
-        recurrenceIntervalDays: Long = existingItem.recurrenceIntervalDays
+        recurrenceIntervalDays: Long = existingItem.recurrenceIntervalDays,
+        recurrenceMaxCount: Long = existingItem.recurrenceMaxCount,
+        recurrenceEndAfterDays: Long = existingItem.recurrenceEndAfterDays,
+        recurrenceEndAnchorMillis: Long = existingItem.recurrenceEndAnchorMillis
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${existingItem.id}"
         return try {
@@ -328,6 +350,22 @@ class TaskPulseRepository(
                 rawRecType
             }
             val safeRecInterval = SharedRecurrenceEngine.sanitizeInterval(recurrenceIntervalDays)
+            val isRecActive = SharedRecurrenceEngine.isRecurring(safeRecType, cleanRecMask, safeRecInterval)
+            val safeMaxCount = if (isRecActive) SharedRecurrenceEngine.sanitizeMaxCount(recurrenceMaxCount) else 0L
+            val safeEndAfterDays = if (isRecActive) SharedRecurrenceEngine.sanitizeEndAfterDays(recurrenceEndAfterDays) else 0L
+            val safeAnchorMillis = if (isRecActive && safeEndAfterDays > 0L) {
+                val seedAnchor = if (existingItem.recurrenceEndAfterDays == safeEndAfterDays && recurrenceEndAnchorMillis > 0L) {
+                    recurrenceEndAnchorMillis
+                } else 0L
+                SharedRecurrenceEngine.resolveEndAnchorMillis(
+                    explicitAnchorMillis = seedAnchor,
+                    scheduledStartMillis = scheduledStartMillis,
+                    nowMillis = System.currentTimeMillis()
+                )
+            } else 0L
+            val safeCompletedCount = if (isRecActive) {
+                SharedRecurrenceEngine.sanitizeCompletedCount(existingItem.recurrenceCompletedCount)
+            } else 0L
 
             val docRef = db.collection("users").document(uid).collection("workItems").document(existingItem.id)
             docPath = docRef.path
@@ -352,6 +390,55 @@ class TaskPulseRepository(
                     "recurrenceType" to safeRecType,
                     "recurrenceDaysMask" to cleanRecMask,
                     "recurrenceIntervalDays" to safeRecInterval,
+                    "recurrenceMaxCount" to safeMaxCount,
+                    "recurrenceCompletedCount" to safeCompletedCount,
+                    "recurrenceEndAfterDays" to safeEndAfterDays,
+                    "recurrenceEndAnchorMillis" to safeAnchorMillis,
+                    "recurrenceSeriesFinished" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTaskScheduleAndFocus(
+        existingItem: WorkItem,
+        valid: ScopedEditValidationResult.Valid
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${existingItem.id}"
+        return try {
+            val uid = requireUserId()
+            require(existingItem.id.isNotBlank()) { "Work item ID is required." }
+            require(existingItem.statusEnum != WorkStatus.DONE) { "Completed tasks cannot be edited." }
+
+            val clampedIndex = existingItem.currentPeriodIndex.coerceIn(1L, valid.pomodoroWorkPeriods)
+            val clampedPhase = if (valid.pomodoroBreakCount == 0L && existingItem.phaseEnum == PomodoroPhase.BREAK) {
+                PomodoroPhase.WORK.name
+            } else {
+                existingItem.phaseEnum.name
+            }
+
+            val docRef = db.collection("users").document(uid).collection("workItems").document(existingItem.id)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "scheduledStartMillis" to valid.scheduledStartMillis.coerceAtLeast(0L),
+                    "scheduleHasTime" to valid.scheduleHasTime,
+                    "deadlineMillis" to valid.deadlineMillis.coerceAtLeast(0L),
+                    "deadlineHasTime" to valid.deadlineHasTime,
+                    "pomodoroWorkMinutes" to valid.pomodoroWorkMinutes,
+                    "pomodoroBreakMinutes" to valid.pomodoroBreakMinutes,
+                    "pomodoroWorkPeriods" to valid.pomodoroWorkPeriods,
+                    "pomodoroBreakCount" to valid.pomodoroBreakCount,
+                    "projectedDurationMinutes" to valid.projectedDurationMinutes,
+                    "pomodoroPhase" to clampedPhase,
+                    "currentPeriodIndex" to clampedIndex,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -371,14 +458,12 @@ class TaskPulseRepository(
             require(item.id.isNotBlank()) { "Work item ID is required." }
             val baseStart = if (item.scheduledStartMillis > 0L) item.scheduledStartMillis else System.currentTimeMillis()
             val newStart = baseStart + plusMillis
-            val newDeadline = if (item.deadlineMillis > 0L) item.deadlineMillis + plusMillis else 0L
 
             val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
             docPath = docRef.path
             docRef.update(
                 mapOf(
                     "scheduledStartMillis" to newStart.coerceAtLeast(0L),
-                    "deadlineMillis" to newDeadline.coerceAtLeast(0L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -393,6 +478,9 @@ class TaskPulseRepository(
 
     suspend fun duplicateWorkItem(item: WorkItem): Result<String> {
         val copyTitle = if (item.title.length + 7 <= 100) "${item.title} (Copy)" else item.title.take(93) + " (Copy)"
+        val freshAnchor = if (item.recurrenceEndAfterDays > 0L) {
+            SharedRecurrenceEngine.resolveEndAnchorMillis(0L, item.scheduledStartMillis, System.currentTimeMillis())
+        } else 0L
         return createWorkItem(
             projectId = item.projectId,
             title = copyTitle,
@@ -408,7 +496,10 @@ class TaskPulseRepository(
             deadlineHasTime = item.deadlineHasTime,
             recurrenceType = item.recurrenceType,
             recurrenceDaysMask = item.recurrenceDaysMask,
-            recurrenceIntervalDays = item.recurrenceIntervalDays
+            recurrenceIntervalDays = item.recurrenceIntervalDays,
+            recurrenceMaxCount = item.recurrenceMaxCount,
+            recurrenceEndAfterDays = item.recurrenceEndAfterDays,
+            recurrenceEndAnchorMillis = freshAnchor
         )
     }
 
@@ -572,7 +663,11 @@ class TaskPulseRepository(
                 put("phaseElapsedSeconds", previousItem.phaseElapsedSeconds.coerceIn(0L, 86_400L))
                 if (previousItem.isRecurring) {
                     put("scheduledStartMillis", previousItem.scheduledStartMillis.coerceAtLeast(0L))
-                    put("deadlineMillis", previousItem.deadlineMillis.coerceAtLeast(0L))
+                    put(
+                        "recurrenceCompletedCount",
+                        SharedRecurrenceEngine.sanitizeCompletedCount(previousItem.recurrenceCompletedCount)
+                    )
+                    put("recurrenceSeriesFinished", previousItem.recurrenceSeriesFinished)
                 }
                 put("updatedAt", FieldValue.serverTimestamp())
             }

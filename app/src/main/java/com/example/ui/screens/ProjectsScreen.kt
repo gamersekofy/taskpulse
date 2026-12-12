@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -241,6 +242,9 @@ fun ProjectsScreen(
 
     val configuration = LocalConfiguration.current
     val adaptiveInfo = currentWindowAdaptiveInfo()
+    val activeProjectsListState = rememberLazyListState()
+    val archivedProjectsListState = rememberLazyListState()
+    val currentProjectsListState = if (activeViewingArchived) archivedProjectsListState else activeProjectsListState
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isTwoPane = computeFocusAdaptiveMetrics(
@@ -277,6 +281,7 @@ fun ProjectsScreen(
                         projectsWithStats = data.projectsWithStats,
                         archivedProjectsWithStats = data.archivedProjectsWithStats,
                         viewingArchived = activeViewingArchived,
+                        listState = currentProjectsListState,
                         selectedProjectId = selectedStats?.project?.id,
                         highlightSelection = true,
                         nowMillis = nowMillis,
@@ -418,6 +423,7 @@ fun ProjectsScreen(
                             projectsWithStats = data.projectsWithStats,
                             archivedProjectsWithStats = data.archivedProjectsWithStats,
                             viewingArchived = activeViewingArchived,
+                            listState = currentProjectsListState,
                             selectedProjectId = selectedStats?.project?.id,
                             highlightSelection = false,
                             nowMillis = nowMillis,
@@ -448,6 +454,7 @@ private fun ProjectsListPane(
     projectsWithStats: List<ProjectWithStats>,
     archivedProjectsWithStats: List<ProjectWithStats>,
     viewingArchived: Boolean,
+    listState: LazyListState,
     selectedProjectId: String?,
     highlightSelection: Boolean,
     nowMillis: Long,
@@ -468,15 +475,14 @@ private fun ProjectsListPane(
     val connectedCards = LocalConnectedListCards.current
     val itemSpacing = if (connectedCards) 2.dp else density.listSpacing
     val sectionGapExtra = if (connectedCards) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
-    val listState = rememberLazyListState()
     var pendingDeleteStats by remember { mutableStateOf<ProjectWithStats?>(null) }
 
-    val isAtTop by remember {
+    val isAtTop by remember(listState) {
         derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 120
         }
     }
-    LaunchedEffect(isAtTop) {
+    LaunchedEffect(isAtTop, viewingArchived) {
         onFabExpandedChange(isAtTop)
     }
 

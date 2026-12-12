@@ -33,7 +33,9 @@ enum class WearCommandType {
     DELETE_PROJECT,
     CREATE_WORK_ITEM,
     UPDATE_WORK_ITEM,
+    UPDATE_TASK_SCHEDULE_AND_FOCUS,
     SET_PROJECT_ARCHIVED,
+    UPDATE_OVERDUE_SETTINGS,
     REQUEST_SYNC
 }
 
@@ -41,6 +43,10 @@ data class WearSyncSnapshot(
     val userId: String = "",
     val userName: String = "",
     val userEmail: String = "",
+    val userPhotoUrl: String = "",
+    val keepOverdueOnOriginalDate: Boolean = false,
+    val hideOverdueInFocusSwitcher: Boolean = false,
+    val settingsUpdatedAtMillis: Long = 0L,
     val publishedAtMillis: Long = 0L,
     val projects: List<SharedProject> = emptyList(),
     val workItems: List<SharedWorkItem> = emptyList()
@@ -73,7 +79,13 @@ data class WearCommand(
     val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
     val recurrenceDaysMask: Long = 0L,
     val recurrenceIntervalDays: Long = 1L,
-    val archived: Boolean = false
+    val recurrenceMaxCount: Long = 0L,
+    val recurrenceEndAfterDays: Long = 0L,
+    val recurrenceEndAnchorMillis: Long = 0L,
+    val archived: Boolean = false,
+    val keepOverdueOnOriginalDate: Boolean = false,
+    val hideOverdueInFocusSwitcher: Boolean = false,
+    val settingsUpdatedAtMillis: Long = 0L
 )
 
 object WearSyncCodec {
@@ -83,6 +95,10 @@ object WearSyncCodec {
             put("userId", snapshot.userId)
             put("userName", snapshot.userName)
             put("userEmail", snapshot.userEmail)
+            put("userPhotoUrl", snapshot.userPhotoUrl)
+            put("keepOverdueOnOriginalDate", snapshot.keepOverdueOnOriginalDate)
+            put("hideOverdueInFocusSwitcher", snapshot.hideOverdueInFocusSwitcher)
+            put("settingsUpdatedAtMillis", snapshot.settingsUpdatedAtMillis)
             put("publishedAtMillis", snapshot.publishedAtMillis)
             put("projects", JSONArray().apply {
                 snapshot.projects.forEach { p ->
@@ -131,6 +147,11 @@ object WearSyncCodec {
                             put("recurrenceType", w.recurrenceType)
                             put("recurrenceDaysMask", w.recurrenceDaysMask)
                             put("recurrenceIntervalDays", w.recurrenceIntervalDays)
+                            put("recurrenceMaxCount", w.recurrenceMaxCount)
+                            put("recurrenceCompletedCount", w.recurrenceCompletedCount)
+                            put("recurrenceEndAfterDays", w.recurrenceEndAfterDays)
+                            put("recurrenceEndAnchorMillis", w.recurrenceEndAnchorMillis)
+                            put("recurrenceSeriesFinished", w.recurrenceSeriesFinished)
                             put("createdAtMillis", w.createdAtMillis)
                             put("updatedAtMillis", w.updatedAtMillis)
                         }
@@ -198,6 +219,11 @@ object WearSyncCodec {
                             recurrenceType = obj.optString("recurrenceType", SharedRecurrenceEngine.RECURRENCE_NONE),
                             recurrenceDaysMask = obj.optLong("recurrenceDaysMask", 0L),
                             recurrenceIntervalDays = obj.optLong("recurrenceIntervalDays", 1L),
+                            recurrenceMaxCount = obj.optLong("recurrenceMaxCount", 0L),
+                            recurrenceCompletedCount = obj.optLong("recurrenceCompletedCount", 0L),
+                            recurrenceEndAfterDays = obj.optLong("recurrenceEndAfterDays", 0L),
+                            recurrenceEndAnchorMillis = obj.optLong("recurrenceEndAnchorMillis", 0L),
+                            recurrenceSeriesFinished = obj.optBoolean("recurrenceSeriesFinished", false),
                             createdAtMillis = obj.optLong("createdAtMillis", 0L),
                             updatedAtMillis = obj.optLong("updatedAtMillis", 0L)
                         )
@@ -208,6 +234,10 @@ object WearSyncCodec {
                 userId = root.optString("userId"),
                 userName = root.optString("userName"),
                 userEmail = root.optString("userEmail"),
+                userPhotoUrl = root.optString("userPhotoUrl"),
+                keepOverdueOnOriginalDate = root.optBoolean("keepOverdueOnOriginalDate", false),
+                hideOverdueInFocusSwitcher = root.optBoolean("hideOverdueInFocusSwitcher", false),
+                settingsUpdatedAtMillis = root.optLong("settingsUpdatedAtMillis", 0L),
                 publishedAtMillis = root.optLong("publishedAtMillis", 0L),
                 projects = projects,
                 workItems = workItems
@@ -245,7 +275,13 @@ object WearSyncCodec {
             put("recurrenceType", cmd.recurrenceType)
             put("recurrenceDaysMask", cmd.recurrenceDaysMask)
             put("recurrenceIntervalDays", cmd.recurrenceIntervalDays)
+            put("recurrenceMaxCount", cmd.recurrenceMaxCount)
+            put("recurrenceEndAfterDays", cmd.recurrenceEndAfterDays)
+            put("recurrenceEndAnchorMillis", cmd.recurrenceEndAnchorMillis)
             put("archived", cmd.archived)
+            put("keepOverdueOnOriginalDate", cmd.keepOverdueOnOriginalDate)
+            put("hideOverdueInFocusSwitcher", cmd.hideOverdueInFocusSwitcher)
+            put("settingsUpdatedAtMillis", cmd.settingsUpdatedAtMillis)
         }.toString()
     }
 
@@ -284,7 +320,13 @@ object WearSyncCodec {
                 recurrenceType = obj.optString("recurrenceType", SharedRecurrenceEngine.RECURRENCE_NONE),
                 recurrenceDaysMask = obj.optLong("recurrenceDaysMask", 0L),
                 recurrenceIntervalDays = obj.optLong("recurrenceIntervalDays", 1L),
-                archived = obj.optBoolean("archived", false)
+                recurrenceMaxCount = obj.optLong("recurrenceMaxCount", 0L),
+                recurrenceEndAfterDays = obj.optLong("recurrenceEndAfterDays", 0L),
+                recurrenceEndAnchorMillis = obj.optLong("recurrenceEndAnchorMillis", 0L),
+                archived = obj.optBoolean("archived", false),
+                keepOverdueOnOriginalDate = obj.optBoolean("keepOverdueOnOriginalDate", false),
+                hideOverdueInFocusSwitcher = obj.optBoolean("hideOverdueInFocusSwitcher", false),
+                settingsUpdatedAtMillis = obj.optLong("settingsUpdatedAtMillis", 0L)
             )
         } catch (_: Exception) {
             null

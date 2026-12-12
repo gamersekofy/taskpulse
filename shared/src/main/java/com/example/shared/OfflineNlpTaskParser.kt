@@ -28,6 +28,9 @@ data class NlpParsedTask(
     val recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
     val recurrenceDaysMask: Long = 0L,
     val recurrenceIntervalDays: Long = 1L,
+    val recurrenceMaxCount: Long = 0L,
+    val recurrenceEndAfterDays: Long = 0L,
+    val recurrenceEndAnchorMillis: Long = 0L,
     val source: NlpParseSource = NlpParseSource.OFFLINE
 )
 
@@ -78,13 +81,13 @@ object OfflineNlpTaskParser {
         RegexOption.IGNORE_CASE
     )
     private val DEADLINE_REGEX = Regex(
-        """\b(?:due|by|deadline(?:\s+is)?|before)\s+(?:on\s+)?($DATE_EXPR_CORE(?:\s*(?:,|at)?\s*$TIME_EXPR_CORE)?|$TIME_EXPR_CORE(?:\s+$DATE_EXPR_CORE)?)""",
+        """\b(?:due|by|deadline(?:\s+is)?|before|until)\s+(?:on\s+)?($DATE_EXPR_CORE(?:\s*(?:,|at)?\s*$TIME_EXPR_CORE)?|$TIME_EXPR_CORE(?:\s+$DATE_EXPR_CORE)?)""",
         RegexOption.IGNORE_CASE
     )
     private val SCHEDULE_NOW_REGEX = Regex("""\b(?:right\s+now|now|immediately)\b""", RegexOption.IGNORE_CASE)
     private val SCHEDULE_REL_REGEX = Regex("""\bin\s+(\d+)\s+(minutes?|mins?|m|hours?|hrs?|h)\b""", RegexOption.IGNORE_CASE)
     private val SCHEDULE_DATE_TIME_REGEX = Regex(
-        """\b(?:on\s+)?($DATE_EXPR_CORE(?:\s*(?:,|at)?\s*$TIME_EXPR_CORE)?)\b""",
+        """\b(?:(?:starting|from)\s+(?:on\s+)?|on\s+)?($DATE_EXPR_CORE(?:\s*(?:,|at)?\s*$TIME_EXPR_CORE)?)\b""",
         RegexOption.IGNORE_CASE
     )
     private val STANDALONE_TIME_REGEX = Regex(
@@ -99,6 +102,10 @@ object OfflineNlpTaskParser {
     private val RECURRENCE_DAILY_REGEX = Regex("""\b(?:every\s+day|each\s+day|daily)\b""", RegexOption.IGNORE_CASE)
     private val RECURRENCE_EVERY_DAYS_LIST_REGEX = Regex(
         """\bevery\s+((?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat)(?:\s*(?:,|&|and|/)\s*(?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat))*)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val RECURRENCE_LIMIT_REGEX = Regex(
+        """\bfor\s+(\d{1,4})\s+(days?|weeks?|times?|repeats?|doses?|occurrences?|cycles?)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -281,6 +288,82 @@ object OfflineNlpTaskParser {
             }
         }
 
+        // 5b. Extract bounded recurrence limit ("for 10 days", "for 5 doses", "for 4 weeks", etc.)
+        var recurrenceMaxCount = 0L
+        var recurrenceEndAfterDays = 0L
+        val limitMatch = RECURRENCE_LIMIT_REGEX.find(working)
+        if (limitMatch != null) {
+            val rawCount = limitMatch.groupValues[1].toLongOrNull() ?: 0L
+            val unit = limitMatch.groupValues[2].lowercase(Locale.US)
+            if (rawCount > 0L) {
+                val isRecurringNow = SharedRecurrenceEngine.isRecurring(
+                    recurrenceType,
+                    recurrenceDaysMask,
+                    recurrenceIntervalDays
+                )
+                when {
+                    unit.startsWith("time") ||
+                        unit.startsWith("repeat") ||
+                        unit.startsWith("dose") ||
+                        unit.startsWith("occ") ||
+                        unit.startsWith("cycle") -> {
+                        if (!isRecurringNow) {
+                            recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                            recurrenceIntervalDays = 1L
+                        }
+                        recurrenceMaxCount = rawCount.coerceIn(1L, SharedRecurrenceEngine.MAX_REPEAT_COUNT)
+                    }
+                    unit.startsWith("week") -> {
+                        when {
+                            !isRecurringNow -> {
+                                recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                                recurrenceIntervalDays = 1L
+                                recurrenceMaxCount = (rawCount * 7L).coerceIn(1L, SharedRecurrenceEngine.MAX_REPEAT_COUNT)
+                            }
+                            recurrenceType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS -> {
+                                val daysPerWeek = java.lang.Long.bitCount(
+                                    SharedRecurrenceEngine.sanitizeMask(recurrenceDaysMask)
+                                ).toLong().coerceAtLeast(1L)
+                                recurrenceMaxCount = (rawCount * daysPerWeek).coerceIn(
+                                    1L,
+                                    SharedRecurrenceEngine.MAX_REPEAT_COUNT
+                                )
+                            }
+                            recurrenceIntervalDays == 1L -> {
+                                recurrenceMaxCount = (rawCount * 7L).coerceIn(1L, SharedRecurrenceEngine.MAX_REPEAT_COUNT)
+                            }
+                            else -> {
+                                recurrenceEndAfterDays = (rawCount * 7L).coerceIn(
+                                    1L,
+                                    SharedRecurrenceEngine.MAX_END_AFTER_DAYS
+                                )
+                            }
+                        }
+                    }
+                    unit.startsWith("day") -> {
+                        when {
+                            !isRecurringNow -> {
+                                recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                                recurrenceIntervalDays = 1L
+                                recurrenceMaxCount = rawCount.coerceIn(1L, SharedRecurrenceEngine.MAX_REPEAT_COUNT)
+                            }
+                            recurrenceType == SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS ||
+                                recurrenceIntervalDays == 1L -> {
+                                recurrenceMaxCount = rawCount.coerceIn(1L, SharedRecurrenceEngine.MAX_REPEAT_COUNT)
+                            }
+                            else -> {
+                                recurrenceEndAfterDays = rawCount.coerceIn(
+                                    1L,
+                                    SharedRecurrenceEngine.MAX_END_AFTER_DAYS
+                                )
+                            }
+                        }
+                    }
+                }
+                working = working.removeRange(limitMatch.range)
+            }
+        }
+
         // 6. Extract scheduled time/day ("When I Want to Work")
         var scheduledStartMillis = 0L
         var scheduleHasTime = true
@@ -355,6 +438,16 @@ object OfflineNlpTaskParser {
             scheduleHasTime = false
         }
 
+        val recurrenceEndAnchorMillis = if (recurrenceEndAfterDays > 0L) {
+            SharedRecurrenceEngine.resolveEndAnchorMillis(
+                explicitAnchorMillis = 0L,
+                scheduledStartMillis = scheduledStartMillis,
+                nowMillis = nowMillis
+            )
+        } else {
+            0L
+        }
+
         // Clean up punctuation, double spaces, and dangling connectors
         val cleanedTitle = cleanTitle(working).ifBlank { raw }
 
@@ -377,6 +470,9 @@ object OfflineNlpTaskParser {
             recurrenceType = recurrenceType,
             recurrenceDaysMask = recurrenceDaysMask,
             recurrenceIntervalDays = recurrenceIntervalDays,
+            recurrenceMaxCount = recurrenceMaxCount,
+            recurrenceEndAfterDays = recurrenceEndAfterDays,
+            recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
             source = NlpParseSource.OFFLINE
         )
     }

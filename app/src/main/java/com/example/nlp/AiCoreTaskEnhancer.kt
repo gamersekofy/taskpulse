@@ -335,6 +335,35 @@ object AiCoreTaskEnhancer {
             }
         }
 
+        var recurrenceMaxCount = offline.recurrenceMaxCount
+        var recurrenceEndAfterDays = offline.recurrenceEndAfterDays
+        var recurrenceEndAnchorMillis = offline.recurrenceEndAnchorMillis
+        if (recurrenceMaxCount == 0L && recurrenceEndAfterDays == 0L) {
+            val aiMaxCount = obj.optInt("recurrenceMaxCount", 0).toLong()
+            val aiEndDays = obj.optInt("recurrenceEndAfterDays", 0).toLong()
+            if (aiMaxCount in 1L..SharedRecurrenceEngine.MAX_REPEAT_COUNT) {
+                recurrenceMaxCount = aiMaxCount
+                if (!SharedRecurrenceEngine.isRecurring(recurrenceType, recurrenceDaysMask, recurrenceIntervalDays)) {
+                    recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                    recurrenceIntervalDays = 1L
+                }
+                changed = true
+            }
+            if (aiEndDays in 1L..SharedRecurrenceEngine.MAX_END_AFTER_DAYS) {
+                recurrenceEndAfterDays = aiEndDays
+                if (!SharedRecurrenceEngine.isRecurring(recurrenceType, recurrenceDaysMask, recurrenceIntervalDays)) {
+                    recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
+                    recurrenceIntervalDays = 1L
+                }
+                recurrenceEndAnchorMillis = SharedRecurrenceEngine.resolveEndAnchorMillis(
+                    explicitAnchorMillis = 0L,
+                    scheduledStartMillis = scheduledStartMillis,
+                    nowMillis = System.currentTimeMillis()
+                )
+                changed = true
+            }
+        }
+
         if (!changed) return offline
 
         return offline.copy(
@@ -354,6 +383,9 @@ object AiCoreTaskEnhancer {
             recurrenceType = recurrenceType,
             recurrenceDaysMask = recurrenceDaysMask,
             recurrenceIntervalDays = recurrenceIntervalDays,
+            recurrenceMaxCount = recurrenceMaxCount,
+            recurrenceEndAfterDays = recurrenceEndAfterDays,
+            recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
             source = NlpParseSource.AICORE
         )
     }
@@ -422,7 +454,7 @@ object AiCoreTaskEnhancer {
                     appendLine("2. Resolve relative dates and date math against Now (e.g. '18th of this month, two days before that' -> compute exact yyyy-MM-dd).")
                     appendLine("3. Write a crisp, short imperative 'title' (3-8 words) without dates/projects.")
                     appendLine("4. Output ONLY raw JSON, no markdown, no explanation.")
-                    appendLine("Keys: title (string), project (string|null), priority (LOW|MEDIUM|HIGH), scheduleDate (yyyy-MM-dd|null), scheduleTime (HH:mm|null), deadlineDate (yyyy-MM-dd|null), deadlineTime (HH:mm|null), durationMinutes (int|null), recurrenceType (NONE|WEEKLY_DAYS|INTERVAL_DAYS), recurrenceDays (string[] MON..SUN), recurrenceIntervalDays (int|null).")
+                    appendLine("Keys: title (string), project (string|null), priority (LOW|MEDIUM|HIGH), scheduleDate (yyyy-MM-dd|null), scheduleTime (HH:mm|null), deadlineDate (yyyy-MM-dd|null, also for 'until <date>'), deadlineTime (HH:mm|null), durationMinutes (int|null), recurrenceType (NONE|WEEKLY_DAYS|INTERVAL_DAYS), recurrenceDays (string[] MON..SUN), recurrenceIntervalDays (int|null), recurrenceMaxCount (int|null, e.g. 'for 10 days/times'), recurrenceEndAfterDays (int|null, day span for 'every N days for X days').")
                     append("Now: ").appendLine(nowStr)
                     if (projectNames.isNotBlank()) {
                         append("Existing projects: ").appendLine(projectNames)

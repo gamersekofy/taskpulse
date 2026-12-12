@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -125,6 +126,7 @@ fun WatchFocusPage(
     isAmbient: Boolean,
     hasNotificationPermission: Boolean,
     selectedFocusCandidateId: String? = null,
+    hideOverdueInFocusSwitcher: Boolean = false,
     onRequestNotificationPermission: () -> Unit,
     onStartSession: (SharedWorkItem) -> Unit,
     onPauseSession: (SharedWorkItem) -> Unit,
@@ -152,11 +154,12 @@ fun WatchFocusPage(
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     val nowForFocus by rememberNow(periodMillis = 60_000L)
-    val focusCandidates = remember(data.workItems, nowForFocus / 60_000L) {
+    val focusCandidates = remember(data.workItems, nowForFocus / 60_000L, hideOverdueInFocusSwitcher) {
         ProjectStatsCalculator.selectFocusCandidates(
             workItems = data.workItems,
             nowMillis = nowForFocus,
-            maxCount = 6
+            maxCount = 6,
+            includeOverdue = !hideOverdueInFocusSwitcher
         )
     }
     val completedItems = remember(data.workItems) {
@@ -213,62 +216,65 @@ fun WatchFocusPage(
             }
         }
     ) { contentPadding ->
-        TransformingLazyColumn(
-            state = listState,
-            contentPadding = if (activeItem != null) {
-                // Keep top=0 so the active ring centers in the bezel, while using tight bottom
-                // spacing right above the EdgeButton.
-                WatchListDefaults.edgeAwareContentPaddingForEdgeButton(
-                    base = PaddingValues(
-                        start = 10.dp,
-                        end = 10.dp,
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val viewportHeight = maxHeight.coerceAtLeast(210.dp)
+            val secondaryItemHorizontalPad = if (activeItem != null) 10.dp else 0.dp
+            TransformingLazyColumn(
+                state = listState,
+                contentPadding = if (activeItem != null) {
+                    // Use zero top/side inset so the active ring spans and centers in the round
+                    // display while keeping secondary items below the fold.
+                    PaddingValues(
+                        start = 0.dp,
+                        end = 0.dp,
                         top = 0.dp,
-                        bottom = contentPadding.calculateBottomPadding()
-                    ),
-                    extraTop = 0.dp
-                )
-            } else {
-                WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding)
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
-                .clipToBounds()
-                .rotaryScrollableList(listState, rotaryFocusRequester)
-        ) {
-            if (activeItem != null) {
-                item(key = "active_ring_hero") {
-                    ActivePomodoroHeroRing(
-                        item = activeItem,
-                        project = data.projectFor(activeItem.projectId),
-                        onPause = {
-                            haptics.confirm()
-                            onPauseSession(activeItem)
-                        },
-                        onNext = {
-                            haptics.confirm()
-                            onAdvancePhase(activeItem)
-                        },
-                        onComplete = {
-                            haptics.confirm()
-                            onCompleteSession(activeItem)
-                        },
-                        onInspect = {
-                            haptics.select()
-                            onInspectItem(activeItem)
-                        }
+                        bottom = contentPadding.calculateBottomPadding() + 54.dp
                     )
-                }
-
-                if (!hasNotificationPermission) {
-                    item(key = "notif_warning") {
-                        WatchNotificationAlertCard(
-                            transformation = rememberSurfaceTransformation(transformationSpec),
-                            modifier = Modifier.transformedHeight(this, transformationSpec),
-                            onEnable = onRequestNotificationPermission
+                } else {
+                    WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
+                    .clipToBounds()
+                    .rotaryScrollableList(listState, rotaryFocusRequester)
+            ) {
+                if (activeItem != null) {
+                    item(key = "active_ring_hero") {
+                        ActivePomodoroHeroRing(
+                            item = activeItem,
+                            project = data.projectFor(activeItem.projectId),
+                            ringHeight = viewportHeight,
+                            onPause = {
+                                haptics.confirm()
+                                onPauseSession(activeItem)
+                            },
+                            onNext = {
+                                haptics.confirm()
+                                onAdvancePhase(activeItem)
+                            },
+                            onComplete = {
+                                haptics.confirm()
+                                onCompleteSession(activeItem)
+                            },
+                            onInspect = {
+                                haptics.select()
+                                onInspectItem(activeItem)
+                            }
                         )
                     }
-                }
+
+                    if (!hasNotificationPermission) {
+                        item(key = "notif_warning") {
+                            WatchNotificationAlertCard(
+                                transformation = rememberSurfaceTransformation(transformationSpec),
+                                modifier = Modifier
+                                    .transformedHeight(this, transformationSpec)
+                                    .padding(horizontal = secondaryItemHorizontalPad),
+                                onEnable = onRequestNotificationPermission
+                            )
+                        }
+                    }
             } else {
                 if (data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
                     item(key = "setup_banner") {
@@ -349,14 +355,18 @@ fun WatchFocusPage(
 
             if (completedItems.isNotEmpty()) {
                 item(key = "completed_header") {
-                    WatchSectionLabel("Recently Completed")
+                    Box(modifier = Modifier.padding(horizontal = secondaryItemHorizontalPad)) {
+                        WatchSectionLabel("Recently Completed")
+                    }
                 }
                 items(completedItems, key = { "done_${it.id}" }) { item ->
                     WatchWorkItemCard(
                         item = item,
                         project = data.projectFor(item.projectId),
                         transformation = rememberSurfaceTransformation(transformationSpec),
-                        modifier = Modifier.transformedHeight(this, transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .padding(horizontal = secondaryItemHorizontalPad),
                         onInspect = {
                             haptics.select()
                             onInspectItem(item)
@@ -364,6 +374,7 @@ fun WatchFocusPage(
                         onToggleFocus = {}
                     )
                 }
+            }
             }
         }
     }
@@ -373,6 +384,7 @@ fun WatchFocusPage(
 private fun ActivePomodoroHeroRing(
     item: SharedWorkItem,
     project: SharedProject?,
+    ringHeight: Dp,
     onPause: () -> Unit,
     onNext: () -> Unit,
     onComplete: () -> Unit,
@@ -388,7 +400,7 @@ private fun ActivePomodoroHeroRing(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(228.dp)
+            .height(ringHeight)
             .testTag("watch_active_pomodoro_ring"),
         contentAlignment = Alignment.Center
     ) {
@@ -399,10 +411,10 @@ private fun ActivePomodoroHeroRing(
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 24.dp, start = 24.dp, end = 24.dp, bottom = 6.dp),
+                .fillMaxSize()
+                .padding(top = 32.dp, bottom = 24.dp, start = 24.dp, end = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
             Box(
                 modifier = Modifier
@@ -799,6 +811,24 @@ private fun IdleHeroFocusCard(
 
             WatchPomodoroSlotStrip(slots = snap.slots, accentColor = accent.accent)
 
+            val heroBoundBadge = remember(item) { item.recurrenceBoundBadge() }
+            if (heroBoundBadge != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = heroBoundBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             Button(
                 onClick = onStart,
                 colors = ButtonDefaults.buttonColors(
@@ -850,6 +880,7 @@ private fun IdleHeroFocusCard(
 fun WatchFocusSwitcherScreen(
     data: WatchDashboardData,
     selectedCandidateId: String?,
+    hideOverdueInFocusSwitcher: Boolean = false,
     onSelectCandidate: (SharedWorkItem) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
@@ -857,11 +888,12 @@ fun WatchFocusSwitcherScreen(
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
     val now by rememberNow(periodMillis = 60_000L)
-    val candidates = remember(data.workItems, now / 60_000L) {
+    val candidates = remember(data.workItems, now / 60_000L, hideOverdueInFocusSwitcher) {
         ProjectStatsCalculator.selectFocusCandidates(
             workItems = data.workItems,
             nowMillis = now,
-            maxCount = 6
+            maxCount = 6,
+            includeOverdue = !hideOverdueInFocusSwitcher
         )
     }
 
@@ -884,16 +916,6 @@ fun WatchFocusSwitcherScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
-
-            item(key = "fs_subtitle") {
-                Text(
-                    text = "Due Today first • Overdue last",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
@@ -1644,6 +1666,7 @@ private fun WatchProjectCard(
 @Composable
 fun WatchSchedulePage(
     data: WatchDashboardData,
+    keepOverdueOnOriginalDate: Boolean = false,
     pickedDateMillis: Long? = null,
     onConsumePickedDate: () -> Unit = {},
     onPickDateRequested: (Long) -> Unit = {},
@@ -1659,11 +1682,12 @@ fun WatchSchedulePage(
     val now by rememberNow(periodMillis = 60_000L)
     val todayBucket = remember(now) { now / 60_000L }
 
-    val timeline = remember(data.workItems, todayBucket) {
+    val timeline = remember(data.workItems, todayBucket, keepOverdueOnOriginalDate) {
         SharedWorkspaceFilter.buildContinuousScheduleTimeline(
             activeWorkItems = data.workItems,
             nowMillis = now,
-            horizonDays = 60
+            horizonDays = 60,
+            keepOverdueOnOriginalDate = keepOverdueOnOriginalDate
         )
     }
     val dayStartIndices = remember(timeline) {
@@ -1674,8 +1698,17 @@ fun WatchSchedulePage(
             start
         }
     }
+    val todayStartItemIndex = remember(dayStartIndices, timeline.todayIndex) {
+        dayStartIndices.getOrElse(timeline.todayIndex) { 0 }
+    }
 
     var selectedDateMillis by rememberSaveable { mutableLongStateOf(0L) }
+
+    LaunchedEffect(keepOverdueOnOriginalDate, timeline.todayIndex) {
+        if (keepOverdueOnOriginalDate && timeline.todayIndex > 0 && pickedDateMillis == null && selectedDateMillis <= 0L) {
+            listState.scrollToItem(todayStartItemIndex)
+        }
+    }
 
     LaunchedEffect(pickedDateMillis, timeline, dayStartIndices) {
         val picked = pickedDateMillis ?: return@LaunchedEffect
@@ -1683,15 +1716,24 @@ fun WatchSchedulePage(
             selectedDateMillis = picked
             val dayIdx = timeline.days.indexOfFirst { day ->
                 SharedTimeFormatting.isSameDay(day.dayStartMillis, picked)
-            }.let { if (it < 0) 0 else it }
-            val target = dayStartIndices.getOrElse(dayIdx) { 0 }
+            }.let { if (it < 0) timeline.todayIndex else it }
+            val target = dayStartIndices.getOrElse(dayIdx) { todayStartItemIndex }
             listState.scrollToItem(target)
         }
         onConsumePickedDate()
     }
 
-    val showBackToToday by remember {
-        derivedStateOf { listState.anchorItemIndex > 2 }
+    val showBackToToday by remember(todayStartItemIndex) {
+        derivedStateOf {
+            if (todayStartItemIndex <= 2) {
+                listState.anchorItemIndex > 2
+            } else {
+                kotlin.math.abs(listState.anchorItemIndex - todayStartItemIndex) > 1
+            }
+        }
+    }
+    val isScrolledAboveToday by remember(todayStartItemIndex) {
+        derivedStateOf { listState.anchorItemIndex < todayStartItemIndex }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1723,7 +1765,7 @@ fun WatchSchedulePage(
                     val selectedLabel = if (selectedDateMillis > 0L) {
                         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(selectedDateMillis))
                     } else {
-                        "Jump in 60-day timeline"
+                        "Jump to date"
                     }
                     FilledTonalButton(
                         onClick = {
@@ -1760,13 +1802,25 @@ fun WatchSchedulePage(
 
                 timeline.days.forEach { day ->
                     val dayLabel = when (day.dayOffset) {
+                        -1 -> "Yesterday"
                         0 -> "Today"
                         1 -> "Tomorrow"
                         else -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(day.dayStartMillis))
                     }
                     item(key = "sec_day_${day.dayOffset}") {
                         if (day.items.isNotEmpty()) {
-                            WatchSectionLabel("$dayLabel (${day.items.size})")
+                            if (day.dayOffset < 0) {
+                                Text(
+                                    text = "$dayLabel (${day.items.size})".uppercase(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = WatchUrgentCriticalColor,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            } else {
+                                WatchSectionLabel("$dayLabel (${day.items.size})")
+                            }
                         } else {
                             Text(
                                 text = dayLabel,
@@ -1837,7 +1891,7 @@ fun WatchSchedulePage(
             CompactButton(
                 onClick = {
                     haptics.select()
-                    coroutineScope.launch { listState.animateScrollToItem(0) }
+                    coroutineScope.launch { listState.animateScrollToItem(todayStartItemIndex) }
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1846,7 +1900,7 @@ fun WatchSchedulePage(
                 modifier = Modifier.testTag("watch_schedule_back_to_today_button")
             ) {
                 Text(
-                    text = "↑ Today",
+                    text = if (isScrolledAboveToday) "↓ Today" else "↑ Today",
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     softWrap = false

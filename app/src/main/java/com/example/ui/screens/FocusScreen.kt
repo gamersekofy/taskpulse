@@ -89,6 +89,7 @@ fun FocusScreen(
     hasNotificationPermission: Boolean,
     canPostPromotedLiveUpdates: Boolean,
     isAndroid16OrAbove: Boolean,
+    hideOverdueInFocusSwitcher: Boolean = false,
     selectedFocusItemId: String? = null,
     onSelectFocusItem: (String?) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
@@ -104,12 +105,13 @@ fun FocusScreen(
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val focusCandidates = remember(data.workItems, nowMillis) {
+    val focusCandidates = remember(data.workItems, nowMillis, hideOverdueInFocusSwitcher) {
         val itemsById = data.workItems.associateBy { it.id }
         ProjectStatsCalculator.selectFocusCandidates(
             workItems = data.workItems.map { it.toShared() },
             nowMillis = nowMillis,
-            maxCount = 6
+            maxCount = 6,
+            includeOverdue = !hideOverdueInFocusSwitcher
         ).mapNotNull { itemsById[it.id] }
     }
 
@@ -537,21 +539,10 @@ private fun FocusCandidateSwitcherCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Focus Queue",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Text(
-                    text = "Due Today first • Overdue last",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "Focus Queue",
+                style = MaterialTheme.typography.titleSmall
+            )
 
             candidates.forEach { candidate ->
                 val isSelected = candidate.id == selectedId

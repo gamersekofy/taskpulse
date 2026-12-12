@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -75,7 +76,10 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Stepper
 import androidx.wear.compose.material3.StepperDefaults
 import androidx.wear.compose.material3.StepperLevelIndicator
+import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.example.shared.ProjectItemSortOrder
@@ -765,6 +769,34 @@ fun WatchWorkItemDetailScreen(
                                 )
                             }
                         }
+                        val boundBadge = remember(item) { item.recurrenceBoundBadge() }
+                        if (boundBadge != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (item.recurrenceSeriesFinished || isDone) {
+                                            WatchBreakMintColor.copy(alpha = 0.2f)
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .testTag("watch_item_detail_bound_badge")
+                            ) {
+                                Text(
+                                    text = boundBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (item.recurrenceSeriesFinished || isDone) {
+                                        WatchBreakMintColor
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         WatchPomodoroSlotStrip(slots = snap.slots, accentColor = accent.accent)
                     }
                 }
@@ -1279,6 +1311,8 @@ fun WatchAccountSyncScreen(
     themeColorPreset: WatchThemeColorPreset = WatchThemeColorPreset.DYNAMIC,
     onSelectFontSizePreset: (WatchFontSizePreset) -> Unit = {},
     onOpenAppearance: () -> Unit = {},
+    onSetKeepOverdueOnOriginalDate: (Boolean) -> Unit = {},
+    onSetHideOverdueInFocusSwitcher: (Boolean) -> Unit = {},
     onSignInWithGoogle: () -> Unit,
     onSignInViaPhone: () -> Unit,
     onSignOut: () -> Unit,
@@ -1286,6 +1320,7 @@ fun WatchAccountSyncScreen(
     onOpenPhoneApp: () -> Unit,
     onRequestNotificationPermission: () -> Unit
 ) {
+    val context = LocalContext.current
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -1348,6 +1383,66 @@ fun WatchAccountSyncScreen(
                 )
             }
 
+            item(key = "acc_overdue_label") {
+                Text(
+                    text = "FOCUS & SCHEDULE",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+
+            item(key = "acc_keep_overdue_original") {
+                SwitchButton(
+                    checked = data.keepOverdueOnOriginalDate,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetKeepOverdueOnOriginalDate(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_keep_overdue_original"),
+                    label = {
+                        Text(
+                            text = "Overdue on true dates",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = "Schedule timeline",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+
+            item(key = "acc_hide_overdue_switcher") {
+                SwitchButton(
+                    checked = data.hideOverdueInFocusSwitcher,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetHideOverdueInFocusSwitcher(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_hide_overdue_switcher"),
+                    label = {
+                        Text(
+                            text = "Hide overdue in Switcher",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+
             item(key = "acc_status") {
                 Card(
                     onClick = onSyncFromPhone,
@@ -1356,21 +1451,72 @@ fun WatchAccountSyncScreen(
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = data.syncMode.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = buildString {
-                                append(if (data.userName.isNotBlank()) "${data.userName}\n" else "")
-                                append(if (data.userEmail.isNotBlank()) data.userEmail else "Not signed in on watch")
-                                if (data.pendingQueueCount > 0) append("\nPending edits: ${data.pendingQueueCount}")
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val avatarInitial = data.userName.trim().firstOrNull()
+                            ?: data.userEmail.trim().firstOrNull()
+                        when {
+                            data.userPhotoUrl.isNotBlank() -> {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(data.userPhotoUrl)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "Account avatar",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .testTag("watch_account_avatar_image")
+                                )
+                            }
+                            avatarInitial != null -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = avatarInitial.uppercaseChar().toString(),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountCircle,
+                                    contentDescription = "Account avatar",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = data.syncMode.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = buildString {
+                                    append(if (data.userName.isNotBlank()) "${data.userName}\n" else "")
+                                    append(if (data.userEmail.isNotBlank()) data.userEmail else "Not signed in on watch")
+                                    if (data.pendingQueueCount > 0) append("\nPending edits: ${data.pendingQueueCount}")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

@@ -18,9 +18,12 @@ import com.example.data.TaskPulseRepository
 import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
+import com.example.data.toShared
 import com.example.liveupdates.WorkSessionNotificationHelper
-import com.example.shared.SharedProject
-import com.example.shared.SharedWorkItem
+import com.example.settings.AppPreferencesStore
+import com.example.shared.ScopedEditValidationResult
+import com.example.shared.ScopedTaskScheduleAndFocusEdit
+import com.example.shared.SharedAppFunctionsSupport
 import com.example.shared.WearCommand
 import com.example.shared.WearCommandType
 import com.example.shared.WearSyncCodec
@@ -37,6 +40,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
 
 object PhoneWearSyncManager {
@@ -54,15 +58,24 @@ object PhoneWearSyncManager {
         userName: String,
         userEmail: String,
         projects: List<Project>,
-        workItems: List<WorkItem>
+        workItems: List<WorkItem>,
+        userPhotoUrl: String? = null
     ) {
         if (!isWearableApiAvailable(context)) return
         try {
             val now = System.currentTimeMillis()
+            val appContext = context.applicationContext
+            val prefs = runCatching { AppPreferencesStore(appContext).preferences.first() }.getOrNull()
+            val resolvedPhoto = userPhotoUrl
+                ?: Firebase.auth.currentUser?.photoUrl?.toString().orEmpty()
             val snapshot = WearSyncSnapshot(
                 userId = userId,
                 userName = userName,
                 userEmail = userEmail,
+                userPhotoUrl = resolvedPhoto,
+                keepOverdueOnOriginalDate = prefs?.keepOverdueOnOriginalDate ?: false,
+                hideOverdueInFocusSwitcher = prefs?.hideOverdueInFocusSwitcher ?: false,
+                settingsUpdatedAtMillis = prefs?.overdueSettingsUpdatedAtMillis ?: 0L,
                 publishedAtMillis = now,
                 projects = projects.map { it.toShared() },
                 workItems = workItems.map { it.toShared() }
@@ -73,7 +86,7 @@ object PhoneWearSyncManager {
                 dataMap.putLong(WearSyncContract.KEY_PUBLISHED_AT, now)
             }.asPutDataRequest().setUrgent()
 
-            Wearable.getDataClient(context.applicationContext).putDataItem(request).await()
+            Wearable.getDataClient(appContext).putDataItem(request).await()
         } catch (e: Exception) {
             Log.d(TAG, "Wear snapshot publish skipped/failed: ${e.message}")
         }
@@ -86,7 +99,8 @@ object PhoneWearSyncManager {
             userName = "",
             userEmail = "",
             projects = emptyList(),
-            workItems = emptyList()
+            workItems = emptyList(),
+            userPhotoUrl = ""
         )
     }
 
@@ -107,7 +121,8 @@ object PhoneWearSyncManager {
                 userName = user.displayName.orEmpty(),
                 userEmail = user.email.orEmpty(),
                 projects = projects,
-                workItems = workItems
+                workItems = workItems,
+                userPhotoUrl = user.photoUrl?.toString().orEmpty()
             )
         } catch (e: Exception) {
             Log.w(TAG, "Failed to publish Wear snapshot from repository: ${e.message}")
@@ -115,8 +130,18 @@ object PhoneWearSyncManager {
     }
 
     suspend fun handleIncomingCommand(context: Context, command: WearCommand) {
-        val user = Firebase.auth.currentUser ?: return
         val appContext = context.applicationContext
+        if (command.type == WearCommandType.UPDATE_OVERDUE_SETTINGS) {
+            AppPreferencesStore(appContext).applySyncedOverdueSettings(
+                keepOverdueOnOriginalDate = command.keepOverdueOnOriginalDate,
+                hideOverdueInFocusSwitcher = command.hideOverdueInFocusSwitcher,
+                updatedAtMillis = command.settingsUpdatedAtMillis
+            )
+            publishFromRepository(appContext)
+            return
+        }
+
+        val user = Firebase.auth.currentUser ?: return
         val dbId = appContext.getString(R.string.firestore_database_id)
         val repo = TaskPulseRepository(FirebaseFirestore.getInstance(dbId))
 
@@ -227,7 +252,10 @@ object PhoneWearSyncManager {
                     deadlineHasTime = command.deadlineHasTime,
                     recurrenceType = command.recurrenceType,
                     recurrenceDaysMask = command.recurrenceDaysMask,
-                    recurrenceIntervalDays = command.recurrenceIntervalDays
+                    recurrenceIntervalDays = command.recurrenceIntervalDays,
+                    recurrenceMaxCount = command.recurrenceMaxCount,
+                    recurrenceEndAfterDays = command.recurrenceEndAfterDays,
+                    recurrenceEndAnchorMillis = command.recurrenceEndAnchorMillis
                 )
             }
             WearCommandType.UPDATE_WORK_ITEM -> {
@@ -248,8 +276,31 @@ object PhoneWearSyncManager {
                         deadlineHasTime = command.deadlineHasTime,
                         recurrenceType = command.recurrenceType,
                         recurrenceDaysMask = command.recurrenceDaysMask,
-                        recurrenceIntervalDays = command.recurrenceIntervalDays
+                        recurrenceIntervalDays = command.recurrenceIntervalDays,
+                        recurrenceMaxCount = command.recurrenceMaxCount,
+                        recurrenceEndAfterDays = command.recurrenceEndAfterDays,
+                        recurrenceEndAnchorMillis = command.recurrenceEndAnchorMillis
                     )
+                }
+            }
+            WearCommandType.UPDATE_TASK_SCHEDULE_AND_FOCUS -> {
+                if (targetItem != null) {
+                    val validation = SharedAppFunctionsSupport.validateScopedEdit(
+                        existing = targetItem.toShared(),
+                        edit = ScopedTaskScheduleAndFocusEdit(
+                            scheduledStartMillis = command.scheduledStartMillis,
+                            scheduleHasTime = command.scheduleHasTime,
+                            deadlineMillis = command.deadlineMillis,
+                            deadlineHasTime = command.deadlineHasTime,
+                            pomodoroWorkMinutes = command.pomodoroWorkMinutes,
+                            pomodoroBreakMinutes = command.pomodoroBreakMinutes,
+                            pomodoroWorkPeriods = command.pomodoroWorkPeriods,
+                            pomodoroBreakCount = command.pomodoroBreakCount
+                        )
+                    )
+                    if (validation is ScopedEditValidationResult.Valid) {
+                        repo.updateTaskScheduleAndFocus(targetItem, validation)
+                    }
                 }
             }
             WearCommandType.SET_PROJECT_ARCHIVED -> {
@@ -257,6 +308,7 @@ object PhoneWearSyncManager {
                     repo.setProjectArchived(command.projectId, command.archived)
                 }
             }
+            WearCommandType.UPDATE_OVERDUE_SETTINGS,
             WearCommandType.REQUEST_SYNC -> Unit
         }
 
@@ -391,47 +443,4 @@ object PhoneWearSyncManager {
         }
         return anyOk
     }
-
-    private fun Project.toShared(): SharedProject = SharedProject(
-        id = id,
-        userId = userId,
-        name = name,
-        description = description,
-        colorKey = colorKey,
-        iconKey = iconKey,
-        deadlineMillis = deadlineMillis,
-        archived = archived,
-        createdAtMillis = createdAt?.toDate()?.time ?: 0L,
-        updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
-    )
-
-    private fun WorkItem.toShared(): SharedWorkItem = SharedWorkItem(
-        id = id,
-        userId = userId,
-        projectId = projectId,
-        title = title,
-        notes = notes,
-        priority = priority,
-        status = status,
-        scheduledStartMillis = scheduledStartMillis,
-        scheduleHasTime = scheduleHasTime,
-        projectedDurationMinutes = projectedDurationMinutes,
-        deadlineMillis = deadlineMillis,
-        deadlineHasTime = deadlineHasTime,
-        progressPercent = progressPercent,
-        elapsedSeconds = elapsedSeconds,
-        sessionStartedAtMillis = sessionStartedAtMillis,
-        pomodoroWorkMinutes = pomodoroWorkMinutes,
-        pomodoroBreakMinutes = pomodoroBreakMinutes,
-        pomodoroWorkPeriods = pomodoroWorkPeriods,
-        pomodoroBreakCount = pomodoroBreakCount,
-        pomodoroPhase = pomodoroPhase,
-        currentPeriodIndex = currentPeriodIndex,
-        phaseElapsedSeconds = phaseElapsedSeconds,
-        recurrenceType = recurrenceType,
-        recurrenceDaysMask = recurrenceDaysMask,
-        recurrenceIntervalDays = recurrenceIntervalDays,
-        createdAtMillis = createdAt?.toDate()?.time ?: 0L,
-        updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
-    )
 }

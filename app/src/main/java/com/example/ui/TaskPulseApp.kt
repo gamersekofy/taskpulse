@@ -132,6 +132,7 @@ import com.example.liveupdates.WorkSessionForegroundService
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.settings.AppPreferencesStore
 import com.example.settings.UserPreferences
+import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.LocalHapticsEnabled
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberExpressiveHaptics
@@ -386,7 +387,16 @@ private fun AuthenticatedTaskPulse(
     }
 
     val successData = (dashboardState as? UiState.Success<DashboardData>)?.data
-    LaunchedEffect(successData, user.uid) {
+    val userPhotoUrl = user.photoUrl?.toString().orEmpty()
+    LaunchedEffect(
+        successData,
+        user.uid,
+        user.displayName,
+        user.email,
+        userPhotoUrl,
+        userPrefs.keepOverdueOnOriginalDate,
+        userPrefs.hideOverdueInFocusSwitcher
+    ) {
         if (successData != null) {
             withContext(Dispatchers.IO) {
                 WidgetSnapshotStore.syncFromDashboard(
@@ -401,7 +411,8 @@ private fun AuthenticatedTaskPulse(
                     userName = user.displayName.orEmpty(),
                     userEmail = user.email.orEmpty(),
                     projects = successData.allProjectsForSync,
-                    workItems = successData.allWorkItemsForSync
+                    workItems = successData.allWorkItemsForSync,
+                    userPhotoUrl = userPhotoUrl
                 )
             }
         }
@@ -724,16 +735,12 @@ private fun AuthenticatedTaskPulse(
                                 .size(48.dp)
                                 .testTag("account_menu_button")
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(initials, style = MaterialTheme.typography.titleSmall)
-                                }
-                            }
+                            GoogleProfileAvatar(
+                                photoUrl = userPhotoUrl,
+                                initials = initials,
+                                size = 34.dp,
+                                contentDescription = "Account and settings"
+                            )
                         }
                     }
                 )
@@ -817,6 +824,7 @@ private fun AuthenticatedTaskPulse(
                                     canPostPromotedLiveUpdates = canPostPromoted,
                                     isAndroid16OrAbove = Build.VERSION.SDK_INT >= 36,
                                     selectedFocusItemId = selectedFocusItemId,
+                                    hideOverdueInFocusSwitcher = userPrefs.hideOverdueInFocusSwitcher,
                                     onSelectFocusItem = viewModel::selectFocusCandidate,
                                     onRequestNotificationPermission = requestNotificationPermission,
                                     onOpenLiveUpdateSettings = {
@@ -884,6 +892,7 @@ private fun AuthenticatedTaskPulse(
                                 PulseDestination.SCHEDULE -> ScheduleScreen(
                                     data = data,
                                     nowMillis = nowMillis,
+                                    keepOverdueOnOriginalDate = userPrefs.keepOverdueOnOriginalDate,
                                     onStartOrPauseItem = startOrPauseHandler,
                                     onAdvancePhase = { viewModel.advancePhase(it) },
                                     onCompleteItem = { viewModel.completeSession(it) },
@@ -1029,7 +1038,7 @@ private fun AuthenticatedTaskPulse(
                 showWorkItemEditor = false
                 pendingWorkItemDraft = null
             },
-            onSave = { projId, title, notes, priority, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadline, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays ->
+            onSave = { projId, title, notes, priority, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadline, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays, recurrenceMaxCount, recurrenceEndAfterDays, recurrenceEndAnchorMillis ->
                 viewModel.saveWorkItem(
                     existingItem = editingWorkItem,
                     projectId = projId,
@@ -1046,7 +1055,10 @@ private fun AuthenticatedTaskPulse(
                     deadlineHasTime = deadlineHasTime,
                     recurrenceType = recurrenceType,
                     recurrenceDaysMask = recurrenceDaysMask,
-                    recurrenceIntervalDays = recurrenceIntervalDays
+                    recurrenceIntervalDays = recurrenceIntervalDays,
+                    recurrenceMaxCount = recurrenceMaxCount,
+                    recurrenceEndAfterDays = recurrenceEndAfterDays,
+                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
                 ) { ok ->
                     if (ok) {
                         showWorkItemEditor = false
@@ -1124,6 +1136,7 @@ private fun AuthenticatedTaskPulse(
         SettingsScreen(
             userDisplayName = user.displayName,
             userEmail = user.email,
+            userPhotoUrl = userPhotoUrl,
             preferences = userPrefs,
             hasNotificationPermission = hasNotificationPermission,
             canPostPromotedLiveUpdates = canPostPromoted,
@@ -1133,6 +1146,8 @@ private fun AuthenticatedTaskPulse(
             onSetDefaultWorkPeriods = { count -> scope.launch { prefsStore.setDefaultWorkPeriods(count) } },
             onResetFocusDefaults = { scope.launch { prefsStore.resetFocusDefaults() } },
             onSetHapticsEnabled = { enabled -> scope.launch { prefsStore.setHapticsEnabled(enabled) } },
+            onSetKeepOverdueOnOriginalDate = { enabled -> scope.launch { prefsStore.setKeepOverdueOnOriginalDate(enabled) } },
+            onSetHideOverdueInFocusSwitcher = { enabled -> scope.launch { prefsStore.setHideOverdueInFocusSwitcher(enabled) } },
             onSetSmartCaptureAiEnabled = { enabled -> scope.launch { prefsStore.setSmartCaptureAiEnabled(enabled) } },
             onSetLiveUpdateAlertsEnabled = { enabled -> scope.launch { prefsStore.setLiveUpdateAlertsEnabled(enabled) } },
             onSetThemeMode = { mode -> scope.launch { prefsStore.setThemeMode(mode) } },

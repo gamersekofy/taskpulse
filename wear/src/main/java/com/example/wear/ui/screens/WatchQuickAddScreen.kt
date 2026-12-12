@@ -81,7 +81,10 @@ fun WatchQuickAddScreen(
         deadlineHasTime: Boolean,
         recurrenceType: String,
         recurrenceDaysMask: Long,
-        recurrenceIntervalDays: Long
+        recurrenceIntervalDays: Long,
+        recurrenceMaxCount: Long,
+        recurrenceEndAfterDays: Long,
+        recurrenceEndAnchorMillis: Long
     ) -> Unit,
     onEditDetails: (NlpParsedTask) -> Unit
 ) {
@@ -94,6 +97,7 @@ fun WatchQuickAddScreen(
     var rawText by remember { mutableStateOf("") }
     var overrideProjectId by remember { mutableStateOf<String?>(null) }
     var overrideRecurrence by remember { mutableStateOf<Triple<String, Long, Long>?>(null) }
+    var overrideEndBounds by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
     var showProjectPicker by remember { mutableStateOf(false) }
     var showRecurrencePicker by remember { mutableStateOf(false) }
     var autoLaunched by remember { mutableStateOf(false) }
@@ -105,6 +109,9 @@ fun WatchQuickAddScreen(
     val resolvedRecurrenceType = overrideRecurrence?.first ?: parsed.recurrenceType
     val resolvedRecurrenceMask = overrideRecurrence?.second ?: parsed.recurrenceDaysMask
     val resolvedRecurrenceInterval = overrideRecurrence?.third ?: parsed.recurrenceIntervalDays
+    val resolvedRecurrenceMaxCount = overrideEndBounds?.first ?: parsed.recurrenceMaxCount
+    val resolvedRecurrenceEndDays = overrideEndBounds?.second ?: parsed.recurrenceEndAfterDays
+    val resolvedRecurrenceEndAnchor = overrideEndBounds?.third ?: parsed.recurrenceEndAnchorMillis
 
     val resolvedProjectId = remember(overrideProjectId, parsed.matchedProjectId, defaultProjectId, projects) {
         val candidate = overrideProjectId ?: parsed.matchedProjectId ?: defaultProjectId
@@ -124,13 +131,19 @@ fun WatchQuickAddScreen(
         resolvedProjectId,
         resolvedRecurrenceType,
         resolvedRecurrenceMask,
-        resolvedRecurrenceInterval
+        resolvedRecurrenceInterval,
+        resolvedRecurrenceMaxCount,
+        resolvedRecurrenceEndDays,
+        resolvedRecurrenceEndAnchor
     ) {
         parsed.copy(
             matchedProjectId = resolvedProjectId,
             recurrenceType = resolvedRecurrenceType,
             recurrenceDaysMask = resolvedRecurrenceMask,
-            recurrenceIntervalDays = resolvedRecurrenceInterval
+            recurrenceIntervalDays = resolvedRecurrenceInterval,
+            recurrenceMaxCount = resolvedRecurrenceMaxCount,
+            recurrenceEndAfterDays = resolvedRecurrenceEndDays,
+            recurrenceEndAnchorMillis = resolvedRecurrenceEndAnchor
         )
     }
 
@@ -168,8 +181,13 @@ fun WatchQuickAddScreen(
             initialType = resolvedRecurrenceType,
             initialDaysMask = resolvedRecurrenceMask,
             initialIntervalDays = resolvedRecurrenceInterval,
-            onConfirm = { rType, rMask, rInterval ->
+            initialMaxCount = resolvedRecurrenceMaxCount,
+            initialEndAfterDays = resolvedRecurrenceEndDays,
+            initialEndAnchorMillis = resolvedRecurrenceEndAnchor,
+            scheduledStartMillis = parsed.scheduledStartMillis,
+            onConfirm = { rType, rMask, rInterval, rMaxCount, rEndDays, rEndAnchor ->
                 overrideRecurrence = Triple(rType, rMask, rInterval)
+                overrideEndBounds = Triple(rMaxCount, rEndDays, rEndAnchor)
                 showRecurrencePicker = false
             }
         )
@@ -237,7 +255,10 @@ fun WatchQuickAddScreen(
                             parsed.deadlineHasTime,
                             resolvedRecurrenceType,
                             resolvedRecurrenceMask,
-                            resolvedRecurrenceInterval
+                            resolvedRecurrenceInterval,
+                            resolvedRecurrenceMaxCount,
+                            resolvedRecurrenceEndDays,
+                            resolvedRecurrenceEndAnchor
                         )
                     }
                 },
@@ -348,14 +369,32 @@ fun WatchQuickAddScreen(
                                     resolvedRecurrenceInterval
                                 )
                             ) {
+                                val boundPreview = SharedRecurrenceEngine.formatBoundBadgeLabel(
+                                    status = "TODO",
+                                    recurrenceType = resolvedRecurrenceType,
+                                    recurrenceDaysMask = resolvedRecurrenceMask,
+                                    recurrenceIntervalDays = resolvedRecurrenceInterval,
+                                    recurrenceMaxCount = resolvedRecurrenceMaxCount,
+                                    recurrenceCompletedCount = 0L,
+                                    recurrenceEndAfterDays = resolvedRecurrenceEndDays,
+                                    recurrenceEndAnchorMillis = resolvedRecurrenceEndAnchor,
+                                    recurrenceSeriesFinished = false
+                                )
                                 Text(
-                                    text = "Repeat: ${
-                                        SharedRecurrenceEngine.formatSummaryLabel(
-                                            resolvedRecurrenceType,
-                                            resolvedRecurrenceMask,
-                                            resolvedRecurrenceInterval
+                                    text = buildString {
+                                        append("Repeat: ")
+                                        append(
+                                            SharedRecurrenceEngine.formatSummaryLabel(
+                                                resolvedRecurrenceType,
+                                                resolvedRecurrenceMask,
+                                                resolvedRecurrenceInterval
+                                            )
                                         )
-                                    }",
+                                        if (boundPreview != null) {
+                                            append(" • ")
+                                            append(boundPreview)
+                                        }
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = accent.accent
                                 )

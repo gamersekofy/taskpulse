@@ -602,6 +602,7 @@ internal fun QuickCaptureCard(
     var suppressDuration by remember { mutableStateOf(false) }
     var suppressPriority by remember { mutableStateOf(false) }
     var suppressRecurrence by remember { mutableStateOf(false) }
+    var suppressRecurrenceLimit by remember { mutableStateOf(false) }
 
     val blurQuickCapture: () -> Unit = {
         isBlurSinkActive = true
@@ -631,6 +632,7 @@ internal fun QuickCaptureCard(
             suppressDuration = false
             suppressPriority = false
             suppressRecurrence = false
+            suppressRecurrenceLimit = false
             aiEnhanced = null
             aiStateLabel = null
             aiStateIsProminent = false
@@ -705,7 +707,10 @@ internal fun QuickCaptureCard(
             priorityExplicit = if (suppressPriority) false else base.priorityExplicit,
             recurrenceType = if (suppressRecurrence) SharedRecurrenceEngine.RECURRENCE_NONE else base.recurrenceType,
             recurrenceDaysMask = if (suppressRecurrence) 0L else base.recurrenceDaysMask,
-            recurrenceIntervalDays = if (suppressRecurrence) 1L else base.recurrenceIntervalDays
+            recurrenceIntervalDays = if (suppressRecurrence) 1L else base.recurrenceIntervalDays,
+            recurrenceMaxCount = if (suppressRecurrence || suppressRecurrenceLimit) 0L else base.recurrenceMaxCount,
+            recurrenceEndAfterDays = if (suppressRecurrence || suppressRecurrenceLimit) 0L else base.recurrenceEndAfterDays,
+            recurrenceEndAnchorMillis = if (suppressRecurrence || suppressRecurrenceLimit) 0L else base.recurrenceEndAnchorMillis
         )
     }
 
@@ -885,12 +890,24 @@ internal fun QuickCaptureCard(
                     recurrenceDaysMask = activeParsed.recurrenceDaysMask,
                     recurrenceIntervalDays = activeParsed.recurrenceIntervalDays
                 )
+                val recurrenceBoundBadge = SharedRecurrenceEngine.formatBoundBadgeLabel(
+                    status = "TODO",
+                    recurrenceType = activeParsed.recurrenceType,
+                    recurrenceDaysMask = activeParsed.recurrenceDaysMask,
+                    recurrenceIntervalDays = activeParsed.recurrenceIntervalDays,
+                    recurrenceMaxCount = activeParsed.recurrenceMaxCount,
+                    recurrenceCompletedCount = 0L,
+                    recurrenceEndAfterDays = activeParsed.recurrenceEndAfterDays,
+                    recurrenceEndAnchorMillis = activeParsed.recurrenceEndAnchorMillis,
+                    recurrenceSeriesFinished = false
+                )
                 val hasChips = projectChipLabel != null ||
                     activeParsed.scheduledStartMillis > 0L ||
                     activeParsed.deadlineMillis > 0L ||
                     activeParsed.durationExplicit ||
                     activeParsed.priorityExplicit ||
-                    isRecurring
+                    isRecurring ||
+                    recurrenceBoundBadge != null
 
                 if (hasChips) {
                     Row(
@@ -932,6 +949,15 @@ internal fun QuickCaptureCard(
                                 },
                                 leadingIcon = { Icon(Icons.Rounded.Repeat, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove repeat schedule", modifier = Modifier.size(14.dp)) }
+                            )
+                        }
+                        if (recurrenceBoundBadge != null) {
+                            InputChip(
+                                selected = true,
+                                onClick = { suppressRecurrenceLimit = true },
+                                label = { Text(recurrenceBoundBadge, maxLines = 1) },
+                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove repeat limit", modifier = Modifier.size(14.dp)) },
+                                modifier = Modifier.testTag("quick_capture_recurrence_bound_chip")
                             )
                         }
                         if (activeParsed.deadlineMillis > 0L) {
@@ -1021,7 +1047,10 @@ internal fun QuickCaptureCard(
                                 breakMinutes = activeParsed.pomodoroBreakMinutes.toInt().coerceIn(1, 30),
                                 recurrenceType = activeParsed.recurrenceType,
                                 recurrenceDaysMask = activeParsed.recurrenceDaysMask,
-                                recurrenceIntervalDays = activeParsed.recurrenceIntervalDays
+                                recurrenceIntervalDays = activeParsed.recurrenceIntervalDays,
+                                recurrenceMaxCount = activeParsed.recurrenceMaxCount,
+                                recurrenceEndAfterDays = activeParsed.recurrenceEndAfterDays,
+                                recurrenceEndAnchorMillis = activeParsed.recurrenceEndAnchorMillis
                             )
                             rawInput = ""
                             onRefine(draft)

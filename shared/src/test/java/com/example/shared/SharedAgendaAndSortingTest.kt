@@ -196,4 +196,35 @@ class SharedAgendaAndSortingTest {
             )
         )
     }
+
+    @Test
+    fun buildContinuousScheduleTimeline_keepOverdueOnOriginalDatePlacesHistoryAndSetsTodayIndex() {
+        val now = calAt(2026, Calendar.DECEMBER, 10, 14, 0)
+        val threeDaysAgo = calAt(2026, Calendar.DECEMBER, 7, 10, 0)
+        val todayEvening = calAt(2026, Calendar.DECEMBER, 10, 18, 0)
+
+        val overdue = SharedWorkItem(id = "old", title = "Missed", scheduledStartMillis = threeDaysAgo)
+        val today = SharedWorkItem(id = "today", title = "Today", scheduledStartMillis = todayEvening)
+
+        val defaultTimeline = SharedWorkspaceFilter.buildContinuousScheduleTimeline(
+            activeWorkItems = listOf(overdue, today),
+            nowMillis = now,
+            horizonDays = 30,
+            keepOverdueOnOriginalDate = false
+        )
+        assertEquals(0, defaultTimeline.todayIndex)
+        assertEquals(setOf("today", "old"), defaultTimeline.days[0].items.map { it.id }.toSet())
+
+        val trueDateTimeline = SharedWorkspaceFilter.buildContinuousScheduleTimeline(
+            activeWorkItems = listOf(overdue, today),
+            nowMillis = now,
+            horizonDays = 30,
+            keepOverdueOnOriginalDate = true
+        )
+        assertEquals(3, trueDateTimeline.todayIndex)
+        assertEquals(-3, trueDateTimeline.days[0].dayOffset)
+        assertEquals(listOf("old"), trueDateTimeline.days[0].items.map { it.id })
+        assertEquals(0, trueDateTimeline.days[trueDateTimeline.todayIndex].dayOffset)
+        assertEquals(listOf("today"), trueDateTimeline.days[trueDateTimeline.todayIndex].items.map { it.id })
+    }
 }

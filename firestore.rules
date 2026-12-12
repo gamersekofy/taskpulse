@@ -91,6 +91,11 @@ service cloud.firestore {
              (!('recurrenceType' in data) || (data.recurrenceType is string && isValidRecurrenceType(data.recurrenceType))) &&
              (!('recurrenceDaysMask' in data) || (data.recurrenceDaysMask is int && data.recurrenceDaysMask >= 0 && data.recurrenceDaysMask <= 127)) &&
              (!('recurrenceIntervalDays' in data) || (data.recurrenceIntervalDays is int && data.recurrenceIntervalDays >= 1 && data.recurrenceIntervalDays <= 365)) &&
+             (!('recurrenceMaxCount' in data) || (data.recurrenceMaxCount is int && data.recurrenceMaxCount >= 0 && data.recurrenceMaxCount <= 365)) &&
+             (!('recurrenceCompletedCount' in data) || (data.recurrenceCompletedCount is int && data.recurrenceCompletedCount >= 0 && data.recurrenceCompletedCount <= 365)) &&
+             (!('recurrenceEndAfterDays' in data) || (data.recurrenceEndAfterDays is int && data.recurrenceEndAfterDays >= 0 && data.recurrenceEndAfterDays <= 3650)) &&
+             (!('recurrenceEndAnchorMillis' in data) || (data.recurrenceEndAnchorMillis is int && data.recurrenceEndAnchorMillis >= 0)) &&
+             (!('recurrenceSeriesFinished' in data) || data.recurrenceSeriesFinished is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -148,7 +153,10 @@ service cloud.firestore {
                          'pomodoroWorkMinutes', 'pomodoroBreakMinutes', 'pomodoroWorkPeriods',
                          'pomodoroBreakCount', 'pomodoroPhase', 'currentPeriodIndex',
                          'phaseElapsedSeconds', 'recurrenceType', 'recurrenceDaysMask',
-                         'recurrenceIntervalDays', 'createdAt', 'updatedAt'
+                         'recurrenceIntervalDays', 'recurrenceMaxCount',
+                         'recurrenceCompletedCount', 'recurrenceEndAfterDays',
+                         'recurrenceEndAnchorMillis', 'recurrenceSeriesFinished',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidWorkItem(incoming(), userId) &&
                        (incoming().projectId == '' || exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId)));
@@ -169,7 +177,10 @@ service cloud.firestore {
                              'pomodoroWorkMinutes', 'pomodoroBreakMinutes', 'pomodoroWorkPeriods',
                              'pomodoroBreakCount', 'pomodoroPhase', 'currentPeriodIndex',
                              'phaseElapsedSeconds', 'recurrenceType', 'recurrenceDaysMask',
-                             'recurrenceIntervalDays', 'updatedAt'
+                             'recurrenceIntervalDays', 'recurrenceMaxCount',
+                             'recurrenceCompletedCount', 'recurrenceEndAfterDays',
+                             'recurrenceEndAnchorMillis', 'recurrenceSeriesFinished',
+                             'updatedAt'
                            ]) &&
                            (incoming().projectId == '' || exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId)))
                          ) ||
@@ -181,17 +192,18 @@ service cloud.firestore {
                              'pomodoroPhase', 'currentPeriodIndex', 'phaseElapsedSeconds', 'updatedAt'
                            ])
                          ) ||
-                         // Action: Recurring work item completion rollover or undo restore
+                         // Action: Recurring work item completion rollover or series termination (fixed deadline stays untouched)
                          (
                            existing().status != 'DONE' &&
                            ('recurrenceType' in existing()) &&
                            existing().recurrenceType in ['WEEKLY_DAYS', 'INTERVAL_DAYS'] &&
-                           incoming().status in ['TODO', 'PAUSED'] &&
+                           incoming().status in ['TODO', 'PAUSED', 'DONE'] &&
                            incoming().sessionStartedAtMillis == 0 &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'progressPercent', 'elapsedSeconds', 'sessionStartedAtMillis',
                              'pomodoroPhase', 'currentPeriodIndex', 'phaseElapsedSeconds',
-                             'scheduledStartMillis', 'deadlineMillis', 'updatedAt'
+                             'scheduledStartMillis', 'recurrenceCompletedCount',
+                             'recurrenceSeriesFinished', 'updatedAt'
                            ])
                          ) ||
                          // Action: Reopen or undo a completed work item back to TODO or PAUSED
@@ -201,7 +213,9 @@ service cloud.firestore {
                            incoming().sessionStartedAtMillis == 0 &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'progressPercent', 'elapsedSeconds', 'sessionStartedAtMillis',
-                             'pomodoroPhase', 'currentPeriodIndex', 'phaseElapsedSeconds', 'updatedAt'
+                             'pomodoroPhase', 'currentPeriodIndex', 'phaseElapsedSeconds',
+                             'scheduledStartMillis', 'recurrenceCompletedCount',
+                             'recurrenceSeriesFinished', 'updatedAt'
                            ])
                          )
                        );

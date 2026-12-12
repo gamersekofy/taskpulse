@@ -2,6 +2,7 @@ package com.example.wear.data
 
 import android.content.Context
 import android.util.Log
+import com.example.shared.ScopedEditValidationResult
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
@@ -189,7 +190,10 @@ class WatchFirestoreRepository(
         deadlineHasTime: Boolean = false,
         recurrenceType: String = SharedRecurrenceEngine.RECURRENCE_NONE,
         recurrenceDaysMask: Long = 0L,
-        recurrenceIntervalDays: Long = 1L
+        recurrenceIntervalDays: Long = 1L,
+        recurrenceMaxCount: Long = 0L,
+        recurrenceEndAfterDays: Long = 0L,
+        recurrenceEndAnchorMillis: Long = 0L
     ): Result<String> = runCatching {
         val uid = requireUserId()
         val cleanProjectId = projectId.trim()
@@ -210,6 +214,16 @@ class WatchFirestoreRepository(
             rawRecType
         }
         val safeRecInterval = SharedRecurrenceEngine.sanitizeInterval(recurrenceIntervalDays)
+        val isRecActive = SharedRecurrenceEngine.isRecurring(safeRecType, cleanRecMask, safeRecInterval)
+        val safeMaxCount = if (isRecActive) SharedRecurrenceEngine.sanitizeMaxCount(recurrenceMaxCount) else 0L
+        val safeEndAfterDays = if (isRecActive) SharedRecurrenceEngine.sanitizeEndAfterDays(recurrenceEndAfterDays) else 0L
+        val safeAnchorMillis = if (isRecActive && safeEndAfterDays > 0L) {
+            SharedRecurrenceEngine.resolveEndAnchorMillis(
+                explicitAnchorMillis = recurrenceEndAnchorMillis,
+                scheduledStartMillis = scheduledStartMillis,
+                nowMillis = System.currentTimeMillis()
+            )
+        } else 0L
 
         val docRef = db.collection("users").document(uid).collection("workItems").document()
         docRef.set(
@@ -238,6 +252,11 @@ class WatchFirestoreRepository(
                 "recurrenceType" to safeRecType,
                 "recurrenceDaysMask" to cleanRecMask,
                 "recurrenceIntervalDays" to safeRecInterval,
+                "recurrenceMaxCount" to safeMaxCount,
+                "recurrenceCompletedCount" to 0L,
+                "recurrenceEndAfterDays" to safeEndAfterDays,
+                "recurrenceEndAnchorMillis" to safeAnchorMillis,
+                "recurrenceSeriesFinished" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -261,7 +280,10 @@ class WatchFirestoreRepository(
         deadlineHasTime: Boolean = false,
         recurrenceType: String = existingItem.recurrenceType,
         recurrenceDaysMask: Long = existingItem.recurrenceDaysMask,
-        recurrenceIntervalDays: Long = existingItem.recurrenceIntervalDays
+        recurrenceIntervalDays: Long = existingItem.recurrenceIntervalDays,
+        recurrenceMaxCount: Long = existingItem.recurrenceMaxCount,
+        recurrenceEndAfterDays: Long = existingItem.recurrenceEndAfterDays,
+        recurrenceEndAnchorMillis: Long = existingItem.recurrenceEndAnchorMillis
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val cleanProjectId = projectId.trim()
@@ -285,6 +307,22 @@ class WatchFirestoreRepository(
             rawRecType
         }
         val safeRecInterval = SharedRecurrenceEngine.sanitizeInterval(recurrenceIntervalDays)
+        val isRecActive = SharedRecurrenceEngine.isRecurring(safeRecType, cleanRecMask, safeRecInterval)
+        val safeMaxCount = if (isRecActive) SharedRecurrenceEngine.sanitizeMaxCount(recurrenceMaxCount) else 0L
+        val safeEndAfterDays = if (isRecActive) SharedRecurrenceEngine.sanitizeEndAfterDays(recurrenceEndAfterDays) else 0L
+        val safeAnchorMillis = if (isRecActive && safeEndAfterDays > 0L) {
+            val seedAnchor = if (existingItem.recurrenceEndAfterDays == safeEndAfterDays && recurrenceEndAnchorMillis > 0L) {
+                recurrenceEndAnchorMillis
+            } else 0L
+            SharedRecurrenceEngine.resolveEndAnchorMillis(
+                explicitAnchorMillis = seedAnchor,
+                scheduledStartMillis = scheduledStartMillis,
+                nowMillis = System.currentTimeMillis()
+            )
+        } else 0L
+        val safeCompletedCount = if (isRecActive) {
+            SharedRecurrenceEngine.sanitizeCompletedCount(existingItem.recurrenceCompletedCount)
+        } else 0L
 
         db.collection("users").document(uid).collection("workItems").document(existingItem.id)
             .update(
@@ -308,6 +346,46 @@ class WatchFirestoreRepository(
                     "recurrenceType" to safeRecType,
                     "recurrenceDaysMask" to cleanRecMask,
                     "recurrenceIntervalDays" to safeRecInterval,
+                    "recurrenceMaxCount" to safeMaxCount,
+                    "recurrenceCompletedCount" to safeCompletedCount,
+                    "recurrenceEndAfterDays" to safeEndAfterDays,
+                    "recurrenceEndAnchorMillis" to safeAnchorMillis,
+                    "recurrenceSeriesFinished" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Unit
+    }
+
+    suspend fun updateTaskScheduleAndFocus(
+        existingItem: SharedWorkItem,
+        valid: ScopedEditValidationResult.Valid
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        require(existingItem.id.isNotBlank()) { "Work item ID is required." }
+        require(existingItem.status != WatchWorkStatus.DONE.name) { "Completed tasks cannot be edited." }
+
+        val clampedIndex = existingItem.currentPeriodIndex.coerceIn(1L, valid.pomodoroWorkPeriods)
+        val clampedPhase = if (valid.pomodoroBreakCount == 0L && existingItem.pomodoroPhase == "BREAK") {
+            "WORK"
+        } else {
+            existingItem.pomodoroPhase
+        }
+
+        db.collection("users").document(uid).collection("workItems").document(existingItem.id)
+            .update(
+                mapOf(
+                    "scheduledStartMillis" to valid.scheduledStartMillis.coerceAtLeast(0L),
+                    "scheduleHasTime" to valid.scheduleHasTime,
+                    "deadlineMillis" to valid.deadlineMillis.coerceAtLeast(0L),
+                    "deadlineHasTime" to valid.deadlineHasTime,
+                    "pomodoroWorkMinutes" to valid.pomodoroWorkMinutes,
+                    "pomodoroBreakMinutes" to valid.pomodoroBreakMinutes,
+                    "pomodoroWorkPeriods" to valid.pomodoroWorkPeriods,
+                    "pomodoroBreakCount" to valid.pomodoroBreakCount,
+                    "projectedDurationMinutes" to valid.projectedDurationMinutes,
+                    "pomodoroPhase" to clampedPhase,
+                    "currentPeriodIndex" to clampedIndex,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -417,12 +495,10 @@ class WatchFirestoreRepository(
         require(item.id.isNotBlank())
         val baseStart = if (item.scheduledStartMillis > 0L) item.scheduledStartMillis else System.currentTimeMillis()
         val newStart = baseStart + plusMillis
-        val newDeadline = if (item.deadlineMillis > 0L) item.deadlineMillis + plusMillis else 0L
         db.collection("users").document(uid).collection("workItems").document(item.id)
             .update(
                 mapOf(
                     "scheduledStartMillis" to newStart.coerceAtLeast(0L),
-                    "deadlineMillis" to newDeadline.coerceAtLeast(0L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -431,6 +507,9 @@ class WatchFirestoreRepository(
 
     suspend fun duplicateWorkItem(item: SharedWorkItem): Result<String> {
         val copyTitle = if (item.title.length + 7 <= 100) "${item.title} (Copy)" else item.title.take(93) + " (Copy)"
+        val freshAnchor = if (item.recurrenceEndAfterDays > 0L) {
+            SharedRecurrenceEngine.resolveEndAnchorMillis(0L, item.scheduledStartMillis, System.currentTimeMillis())
+        } else 0L
         return createWorkItem(
             projectId = item.projectId,
             title = copyTitle,
@@ -446,7 +525,10 @@ class WatchFirestoreRepository(
             deadlineHasTime = item.deadlineHasTime,
             recurrenceType = item.recurrenceType,
             recurrenceDaysMask = item.recurrenceDaysMask,
-            recurrenceIntervalDays = item.recurrenceIntervalDays
+            recurrenceIntervalDays = item.recurrenceIntervalDays,
+            recurrenceMaxCount = item.recurrenceMaxCount,
+            recurrenceEndAfterDays = item.recurrenceEndAfterDays,
+            recurrenceEndAnchorMillis = freshAnchor
         )
     }
 

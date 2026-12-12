@@ -112,4 +112,66 @@ class OfflineNlpTaskParserTest {
         assertEquals(Calendar.DECEMBER, cal.get(Calendar.MONTH))
         assertEquals(18, cal.get(Calendar.DAY_OF_MONTH))
     }
+
+    @Test
+    fun parsesUntilDeadlineAndForNRepeatLimits() {
+        val now = mondayMorning() // Monday Nov 30, 2026
+
+        // 1. "Practice for final exams every day until Tuesday" -> Daily + deadline Dec 1 (Tuesday)
+        val untilExam = OfflineNlpTaskParser.parse(
+            input = "Practice for final exams every day until Tuesday",
+            nowMillis = now
+        )
+        assertEquals("Practice for final exams", untilExam.title)
+        assertEquals(SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS, untilExam.recurrenceType)
+        assertEquals(1L, untilExam.recurrenceIntervalDays)
+        assertTrue(untilExam.deadlineMillis > now)
+        val examDueCal = Calendar.getInstance().apply { timeInMillis = untilExam.deadlineMillis }
+        assertEquals(Calendar.TUESDAY, examDueCal.get(Calendar.DAY_OF_WEEK))
+        assertEquals(0L, untilExam.recurrenceMaxCount)
+
+        // 2. "Practice jumping for 10 days" -> Daily + 10 completions
+        val jumping = OfflineNlpTaskParser.parse(
+            input = "Practice jumping for 10 days",
+            nowMillis = now
+        )
+        assertEquals("Practice jumping", jumping.title)
+        assertEquals(SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS, jumping.recurrenceType)
+        assertEquals(1L, jumping.recurrenceIntervalDays)
+        assertEquals(10L, jumping.recurrenceMaxCount)
+        assertEquals(0L, jumping.recurrenceEndAfterDays)
+
+        // 3. "Eat an apple every Monday for 10 days" -> Weekly Monday + 10 Mondays
+        val mondayApples = OfflineNlpTaskParser.parse(
+            input = "Eat an apple every Monday for 10 days",
+            nowMillis = now
+        )
+        assertEquals("Eat an apple", mondayApples.title)
+        assertEquals(SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS, mondayApples.recurrenceType)
+        assertEquals(SharedRecurrenceEngine.BIT_MON, mondayApples.recurrenceDaysMask)
+        assertEquals(10L, mondayApples.recurrenceMaxCount)
+
+        // 4. "Take medicine every 3 days for 5 doses" -> Every 3 days + 5 completions
+        val medsDoses = OfflineNlpTaskParser.parse(
+            input = "Take medicine every 3 days for 5 doses",
+            nowMillis = now
+        )
+        assertEquals("Take medicine", medsDoses.title)
+        assertEquals(SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS, medsDoses.recurrenceType)
+        assertEquals(3L, medsDoses.recurrenceIntervalDays)
+        assertEquals(5L, medsDoses.recurrenceMaxCount)
+        assertEquals(0L, medsDoses.recurrenceEndAfterDays)
+
+        // 5. "Take medicine every 3 days for 12 days" -> Every 3 days + 12-day span
+        val medsDays = OfflineNlpTaskParser.parse(
+            input = "Take medicine every 3 days for 12 days",
+            nowMillis = now
+        )
+        assertEquals("Take medicine", medsDays.title)
+        assertEquals(SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS, medsDays.recurrenceType)
+        assertEquals(3L, medsDays.recurrenceIntervalDays)
+        assertEquals(0L, medsDays.recurrenceMaxCount)
+        assertEquals(12L, medsDays.recurrenceEndAfterDays)
+        assertTrue(medsDays.recurrenceEndAnchorMillis > 0L)
+    }
 }

@@ -272,4 +272,35 @@ class WatchUpdateFixesTest {
             .toSet()
         assertEquals(5, curatedPrimaries.size)
     }
+
+    @Test
+    fun watchUserPreferences_defaultsOverdueSettingsOffAndEnforcesSyncTimestamp() {
+        val defaults = com.example.wear.data.WatchUserPreferences()
+        assertFalse(defaults.keepOverdueOnOriginalDate)
+        assertFalse(defaults.hideOverdueInFocusSwitcher)
+        assertEquals(0L, defaults.overdueSettingsUpdatedAtMillis)
+    }
+
+    @Test
+    fun boundedRecurrence_stopsAtEarliestLimitAcrossCountDaysAndDeadline() {
+        val start = 1_796_000_000_000L
+        val medCourse = SharedWorkItem(
+            id = "med_course",
+            title = "Course Dose",
+            status = "TODO",
+            scheduledStartMillis = start,
+            recurrenceType = com.example.shared.SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS,
+            recurrenceIntervalDays = 3L,
+            recurrenceMaxCount = 2L,
+            recurrenceCompletedCount = 1L,
+            recurrenceEndAfterDays = 10L,
+            recurrenceEndAnchorMillis = start
+        )
+        val (upd, rolled) = medCourse.rolledOverOrCompletedAt(start + 1_000L)
+        assertFalse(rolled)
+        assertEquals("DONE", upd.status)
+        assertEquals(true, upd.recurrenceSeriesFinished)
+        assertEquals(2L, upd.recurrenceCompletedCount)
+    }
 }
+
