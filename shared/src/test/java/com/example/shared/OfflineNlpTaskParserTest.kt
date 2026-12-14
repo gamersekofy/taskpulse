@@ -208,4 +208,72 @@ class OfflineNlpTaskParserTest {
         val qNone = OfflineNlpTaskParser.detectHashtagQueryAtCursor("Fix bug #task done", 18)
         assertEquals(null, qNone)
     }
+
+    @Test
+    fun parsesNextWeekAsSundayPlus7OnSundayAndUpcomingMondayOtherwise() {
+        val sundayDec13 = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 13, 19, 45, 0) // Sunday Dec 13, 2026
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val parsedSunday = OfflineNlpTaskParser.parse(
+            input = "Plan sprint next week",
+            nowMillis = sundayDec13
+        )
+        val sunCal = Calendar.getInstance().apply { timeInMillis = parsedSunday.scheduledStartMillis }
+        assertEquals(Calendar.DECEMBER, sunCal.get(Calendar.MONTH))
+        assertEquals(20, sunCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(Calendar.SUNDAY, sunCal.get(Calendar.DAY_OF_WEEK))
+        assertEquals(7, OfflineNlpTaskParser.nextWeekOffsetDays(sundayDec13))
+        assertEquals(6, OfflineNlpTaskParser.nextWeekendOffsetDays(sundayDec13))
+
+        val wedDec16 = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 16, 10, 0, 0) // Wednesday Dec 16, 2026
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val parsedWed = OfflineNlpTaskParser.parse(
+            input = "Submit draft next week",
+            nowMillis = wedDec16
+        )
+        val wedCal = Calendar.getInstance().apply { timeInMillis = parsedWed.scheduledStartMillis }
+        assertEquals(Calendar.DECEMBER, wedCal.get(Calendar.MONTH))
+        assertEquals(21, wedCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(Calendar.MONDAY, wedCal.get(Calendar.DAY_OF_WEEK))
+    }
+
+    @Test
+    fun producesAccurateHighlightSpansForInlineTokenPills() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 13, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val mathProj = SharedProject(id = "p_math", name = "Math Class")
+        val input = "Finish math tomorrow due Friday !high 2x25m every day #Math_Class"
+
+        val parsed = OfflineNlpTaskParser.parse(
+            input = input,
+            projects = listOf(mathProj),
+            nowMillis = now
+        )
+
+        val spanByCategory = parsed.highlightSpans.associate {
+            it.category to input.substring(it.start, it.endExclusive)
+        }
+        assertEquals("#Math_Class", spanByCategory[NlpTokenCategory.PROJECT])
+        assertEquals("!high", spanByCategory[NlpTokenCategory.PRIORITY])
+        assertEquals("due Friday", spanByCategory[NlpTokenCategory.DEADLINE])
+        assertEquals("2x25m", spanByCategory[NlpTokenCategory.DURATION])
+        assertEquals("every day", spanByCategory[NlpTokenCategory.RECURRENCE])
+        assertEquals("tomorrow", spanByCategory[NlpTokenCategory.SCHEDULE])
+
+        // Compound UI phrase "Today view" must NOT highlight as a SCHEDULE span
+        val compound = OfflineNlpTaskParser.parse(
+            input = "Hide overdue in Today view #Math_Class",
+            projects = listOf(mathProj),
+            nowMillis = now
+        )
+        assertFalse(compound.highlightSpans.any { it.category == NlpTokenCategory.SCHEDULE })
+        assertTrue(compound.highlightSpans.any { it.category == NlpTokenCategory.PROJECT })
+    }
 }
+

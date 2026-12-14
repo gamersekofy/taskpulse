@@ -14,6 +14,9 @@ import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.nlp.AiCoreTaskEnhancer
+import com.example.nlp.AiFocusCoaching
+import com.example.nlp.AiWorkloadInsight
 import com.example.shared.NlpProjectHeuristics
 import com.example.shared.ProjectItemSortOrder
 import com.example.shared.ProjectStatsCalculator
@@ -25,6 +28,7 @@ import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +42,18 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class WorkloadInsightUiState(
+    val fingerprint: String = "",
+    val insight: AiWorkloadInsight? = null,
+    val isLoading: Boolean = false
+)
+
+data class FocusCoachingUiState(
+    val fingerprint: String = "",
+    val coaching: AiFocusCoaching? = null,
+    val isLoading: Boolean = false
+)
 
 data class UiFeedbackEvent(
     val message: String,
@@ -115,6 +131,15 @@ class TaskPulseViewModel(
     // Session-scoped user pick for Focus hero; survives tab navigation until app process exits.
     private val _selectedFocusItemId = MutableStateFlow<String?>(null)
     val selectedFocusItemId: StateFlow<String?> = _selectedFocusItemId.asStateFlow()
+
+    private val _workloadInsightState = MutableStateFlow(WorkloadInsightUiState())
+    val workloadInsightState: StateFlow<WorkloadInsightUiState> = _workloadInsightState.asStateFlow()
+
+    private val _focusCoachingState = MutableStateFlow(FocusCoachingUiState())
+    val focusCoachingState: StateFlow<FocusCoachingUiState> = _focusCoachingState.asStateFlow()
+
+    private var workloadJob: Job? = null
+    private var focusCoachingJob: Job? = null
 
     val tickerMillis: StateFlow<Long> = flow {
         while (true) {
@@ -267,6 +292,141 @@ class TaskPulseViewModel(
 
     fun selectFocusCandidate(itemId: String?) {
         _selectedFocusItemId.value = itemId
+    }
+
+    fun ensureWorkloadInsight(
+        data: DashboardData,
+        nowMillis: Long,
+        hideOverdue: Boolean,
+        suggestionsEnabled: Boolean,
+        aiCoreEnabled: Boolean,
+        forceRefresh: Boolean = false
+    ) {
+        if (!suggestionsEnabled) {
+            workloadJob?.cancel()
+            _workloadInsightState.value = WorkloadInsightUiState()
+            return
+        }
+        val dayKey = SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
+        val fingerprint = buildString {
+            append(dayKey).append('|').append(hideOverdue).append('|').append(aiCoreEnabled).append('|')
+            data.workItems.forEach {
+                append(it.id).append(':').append(it.status).append(':').append(it.priority)
+                    .append(':').append(it.scheduledStartMillis).append(':').append(it.deadlineMillis)
+                    .append(':').append(it.pomodoroWorkPeriods).append(':').append(it.pomodoroWorkMinutes)
+                    .append(';')
+            }
+        }
+        val current = _workloadInsightState.value
+        if (!forceRefresh && current.fingerprint == fingerprint && (current.insight != null || current.isLoading)) {
+            return
+        }
+        workloadJob?.cancel()
+        if (!aiCoreEnabled) {
+            val local = AiCoreTaskEnhancer.buildLocalWorkloadInsight(
+                workItems = data.workItems,
+                projects = data.projects,
+                nowMillis = nowMillis,
+                hideOverdue = hideOverdue
+            )
+            _workloadInsightState.value = WorkloadInsightUiState(
+                fingerprint = fingerprint,
+                insight = local,
+                isLoading = false
+            )
+            return
+        }
+
+        val validPrevious = current.insight?.takeIf { prev ->
+            prev.recommendedItemId == null || data.workItems.any {
+                it.id == prev.recommendedItemId && it.statusEnum != WorkStatus.DONE
+            }
+        }
+        _workloadInsightState.value = WorkloadInsightUiState(
+            fingerprint = fingerprint,
+            insight = if (forceRefresh) validPrevious else validPrevious,
+            isLoading = true
+        )
+        workloadJob = viewModelScope.launch {
+            val generated = AiCoreTaskEnhancer.generateWorkloadInsight(
+                workItems = data.workItems,
+                projects = data.projects,
+                nowMillis = nowMillis,
+                hideOverdue = hideOverdue,
+                aiEnabled = true
+            )
+            _workloadInsightState.value = WorkloadInsightUiState(
+                fingerprint = fingerprint,
+                insight = generated,
+                isLoading = false
+            )
+        }
+    }
+
+    fun ensureFocusCoaching(
+        activeOrTopItem: WorkItem?,
+        data: DashboardData,
+        nowMillis: Long,
+        openTodayCount: Int,
+        overdueCount: Int,
+        completedTodayCount: Int,
+        focusedTodayMinutes: Long,
+        suggestionsEnabled: Boolean,
+        aiCoreEnabled: Boolean
+    ) {
+        if (!suggestionsEnabled) {
+            focusCoachingJob?.cancel()
+            _focusCoachingState.value = FocusCoachingUiState()
+            return
+        }
+        val dayKey = SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
+        val projectName = activeOrTopItem?.let { data.projectFor(it.projectId)?.name }
+        val fingerprint = "${activeOrTopItem?.id}:${activeOrTopItem?.status}:${activeOrTopItem?.currentPeriodIndex}:${activeOrTopItem?.pomodoroPhase}:$openTodayCount:$overdueCount:$completedTodayCount:$dayKey:$aiCoreEnabled"
+        val current = _focusCoachingState.value
+        if (current.fingerprint == fingerprint && (current.coaching != null || current.isLoading)) {
+            return
+        }
+        focusCoachingJob?.cancel()
+        if (!aiCoreEnabled) {
+            val local = AiCoreTaskEnhancer.buildLocalFocusCoaching(
+                activeOrTopItem = activeOrTopItem,
+                openTodayCount = openTodayCount,
+                overdueCount = overdueCount,
+                completedTodayCount = completedTodayCount,
+                projectName = projectName,
+                focusedTodayMinutes = focusedTodayMinutes,
+                nowMillis = nowMillis
+            )
+            _focusCoachingState.value = FocusCoachingUiState(
+                fingerprint = fingerprint,
+                coaching = local,
+                isLoading = false
+            )
+            return
+        }
+
+        _focusCoachingState.value = FocusCoachingUiState(
+            fingerprint = fingerprint,
+            coaching = current.coaching,
+            isLoading = true
+        )
+        focusCoachingJob = viewModelScope.launch {
+            val generated = AiCoreTaskEnhancer.generateFocusCoaching(
+                activeOrTopItem = activeOrTopItem,
+                openTodayCount = openTodayCount,
+                overdueCount = overdueCount,
+                completedTodayCount = completedTodayCount,
+                aiEnabled = true,
+                projectName = projectName,
+                focusedTodayMinutes = focusedTodayMinutes,
+                nowMillis = nowMillis
+            )
+            _focusCoachingState.value = FocusCoachingUiState(
+                fingerprint = fingerprint,
+                coaching = generated,
+                isLoading = false
+            )
+        }
     }
 
     private fun emitMessage(message: String) {

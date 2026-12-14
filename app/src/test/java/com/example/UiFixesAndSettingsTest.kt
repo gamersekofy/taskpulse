@@ -18,7 +18,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +47,9 @@ import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
 import com.example.shared.NlpParseSource
 import com.example.shared.NlpParsedTask
+import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
+import java.util.Calendar
 import com.example.ui.DashboardData
 import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.components.WorkItemExpressiveCard
@@ -299,7 +303,7 @@ class UiFixesAndSettingsTest {
 
     @Test
     fun settingsScreen_navigatesSubpagesChecksAiCoreUpdatesPrefsAndSignsOut() {
-        var currentPrefs = UserPreferences()
+        var currentPrefs by mutableStateOf(UserPreferences())
         var signedOut = false
         var recheckCount = 0
 
@@ -343,52 +347,58 @@ class UiFixesAndSettingsTest {
         }
         composeRule.waitForIdle()
 
-        // Main Settings sections visible
+        // Main 5-category phone Settings hub visible
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
-        composeRule.onNodeWithText("Appearance").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Focus & Scheduling"))
-        composeRule.onNodeWithText("Focus & Scheduling").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Live Updates & Alerts"))
-        composeRule.onNodeWithText("Live Updates & Alerts").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Smart Capture"))
-        composeRule.onNodeWithText("Smart Capture").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Account & Sync"))
-        composeRule.onNodeWithText("Account & Sync").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_appearance").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_focus").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_live_updates").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_category_smart_capture"))
+        composeRule.onNodeWithTag("settings_category_smart_capture").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_category_account"))
+        composeRule.onNodeWithTag("settings_category_account").assertIsDisplayed()
 
-        // Navigate into On-Device AI Status subpage
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_aicore_status_row"))
-        composeRule.onNodeWithTag("settings_aicore_status_row").performClick()
+        // Navigate into Smart Capture & AI category (inline AICore status + two-part suggestions toggles)
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_category_smart_capture"))
+        composeRule.onNodeWithTag("settings_category_smart_capture").performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("settings_workload_suggestions_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_aicore_suggestions_switch").assertIsEnabled()
+
+        composeRule.onNodeWithTag("settings_detail_list").performScrollToNode(hasTestTag("aicore_status_card"))
         composeRule.onNodeWithText("On-Device AI Status").assertIsDisplayed()
         composeRule.onNodeWithText("Android AICore Ready").assertIsDisplayed()
         composeRule.onNodeWithText("Detected & Ready").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_detail_list").performScrollToNode(hasText("Pixel 9"))
         composeRule.onNodeWithText("Pixel 9").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("settings_detail_list").performScrollToNode(hasTestTag("recheck_aicore_button"))
         composeRule.onNodeWithTag("recheck_aicore_button").performClick()
         composeRule.waitForIdle()
         assertTrue(recheckCount >= 2)
 
-        // Back to Settings main
+        // Back to Settings hub
         composeRule.onNodeWithTag("settings_back_button").performClick()
         composeRule.waitForIdle()
 
-        // Navigate into Focus & Pomodoro subpage and tweak work minutes
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_focus_defaults_row"))
-        composeRule.onNodeWithTag("settings_focus_defaults_row").performClick()
+        // Navigate into Focus & Scheduling category and tweak work minutes
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_category_focus"))
+        composeRule.onNodeWithTag("settings_category_focus").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("work_minutes_plus").performClick()
         assertEquals(30, currentPrefs.defaultWorkMinutes)
-        composeRule.onNodeWithTag("focus_defaults_list").performScrollToNode(hasTestTag("reset_focus_defaults_button"))
+        composeRule.onNodeWithTag("settings_detail_list").performScrollToNode(hasTestTag("reset_focus_defaults_button"))
         composeRule.onNodeWithTag("reset_focus_defaults_button").performClick()
         assertEquals(25, currentPrefs.defaultWorkMinutes)
 
-        // Back to Settings main and sign out
+        // Back to Settings hub and navigate into Account & Sync -> sign out
         composeRule.onNodeWithTag("settings_back_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("sign_out_button"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_category_account"))
+        composeRule.onNodeWithTag("settings_category_account").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sign_out_button").performClick()
         assertTrue(signedOut)
     }
@@ -448,7 +458,7 @@ class UiFixesAndSettingsTest {
                     onDeleteItem = {},
                     onCreateWorkItem = {},
                     onOpenQuickCapture = {},
-                    smartCaptureAiEnabled = false
+                    aiCoreSuggestionsEnabled = false
                 )
             }
         }
@@ -608,6 +618,9 @@ class UiFixesAndSettingsTest {
                 )
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_category_appearance").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_theme_light").performScrollTo().performClick()
@@ -1129,6 +1142,9 @@ class UiFixesAndSettingsTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("settings_category_appearance").performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("settings_color_preset_teal").performScrollTo().performClick()
         assertEquals(com.example.settings.AppThemeColorPreset.TEAL, currentPrefs.themeColorPreset)
     }
@@ -1376,8 +1392,9 @@ class UiFixesAndSettingsTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp-port")
     fun settingsScreen_togglesSyncedOverdueSettingsAndRendersGoogleAvatarFallback() {
-        var currentPrefs = UserPreferences()
+        var currentPrefs by mutableStateOf(UserPreferences())
         assertFalse(currentPrefs.keepOverdueOnOriginalDate)
         assertFalse(currentPrefs.hideOverdueInFocusSwitcher)
 
@@ -1405,6 +1422,12 @@ class UiFixesAndSettingsTest {
                     onSetUseQuickCaptureFab = {
                         currentPrefs = currentPrefs.copy(useQuickCaptureFab = it)
                     },
+                    onSetWorkloadSuggestionsEnabled = {
+                        currentPrefs = currentPrefs.copy(workloadSuggestionsEnabled = it)
+                    },
+                    onSetAiCoreSuggestionsEnabled = {
+                        currentPrefs = currentPrefs.copy(aiCoreSuggestionsEnabled = it)
+                    },
                     onSetSmartCaptureAiEnabled = {},
                     onSetLiveUpdateAlertsEnabled = {},
                     onRequestNotificationPermission = {},
@@ -1424,20 +1447,35 @@ class UiFixesAndSettingsTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_list")
+        // Focus & Scheduling category -> overdue toggles
+        composeRule.onNodeWithTag("settings_category_focus").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_detail_list")
             .performScrollToNode(hasTestTag("settings_keep_overdue_original_switch"))
         composeRule.onNodeWithTag("settings_keep_overdue_original_switch").performClick()
         assertTrue(currentPrefs.keepOverdueOnOriginalDate)
 
-        composeRule.onNodeWithTag("settings_list")
+        composeRule.onNodeWithTag("settings_detail_list")
             .performScrollToNode(hasTestTag("settings_hide_overdue_switcher_switch"))
         composeRule.onNodeWithTag("settings_hide_overdue_switcher_switch").performClick()
         assertTrue(currentPrefs.hideOverdueInFocusSwitcher)
 
-        composeRule.onNodeWithTag("settings_list")
-            .performScrollToNode(hasTestTag("settings_quick_capture_fab_switch"))
+        // Return to hub -> Smart Capture & AI -> Quick Capture FAB + Two-part Suggestion toggles
+        composeRule.onNodeWithTag("settings_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_category_smart_capture").performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithTag("settings_quick_capture_fab_switch").performClick()
         assertTrue(currentPrefs.useQuickCaptureFab)
+
+        assertTrue(currentPrefs.workloadSuggestionsEnabled)
+        composeRule.onNodeWithTag("settings_aicore_suggestions_switch").assertIsEnabled()
+        composeRule.onNodeWithTag("settings_workload_suggestions_switch").performClick()
+        composeRule.waitForIdle()
+        assertFalse(currentPrefs.workloadSuggestionsEnabled)
+        composeRule.onNodeWithTag("settings_aicore_suggestions_switch").assertIsNotEnabled()
     }
 
     @Test
@@ -1469,6 +1507,7 @@ class UiFixesAndSettingsTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp-port")
     fun quickCaptureFlyout_dateChipShowsNaturalPresetsAndCustomPicker() {
         val now = 1_796_000_000_000L
         val data = DashboardData(
@@ -1497,8 +1536,9 @@ class UiFixesAndSettingsTest {
         composeRule.onNodeWithTag("quick_capture_date_preset_today").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_capture_date_preset_tomorrow").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_capture_date_preset_weekend").assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_capture_date_preset_custom").performClick()
+        composeRule.onNodeWithTag("quick_capture_date_preset_custom").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("Day Only").assertExists()
         composeRule.onNodeWithText("Day Only").assertIsDisplayed()
     }
 
@@ -1527,7 +1567,7 @@ class UiFixesAndSettingsTest {
                     hasNotificationPermission = true,
                     canPostPromotedLiveUpdates = false,
                     isAndroid16OrAbove = false,
-                    smartCaptureAiEnabled = false,
+                    aiCoreSuggestionsEnabled = false,
                     onRequestNotificationPermission = {},
                     onOpenLiveUpdateSettings = {},
                     onStartOrPauseItem = {},
@@ -1544,4 +1584,330 @@ class UiFixesAndSettingsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("focus_coaching_banner").assertIsDisplayed()
     }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1000dp-h700dp-land")
+    fun settingsScreen_largeScreenShowsTwoPaneListDetailLayout() {
+        var currentPrefs = UserPreferences()
+        composeRule.setContent {
+            TaskPulseTheme {
+                SettingsScreen(
+                    userDisplayName = "Uzair",
+                    userEmail = "uzair@example.com",
+                    preferences = currentPrefs,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    onClose = {},
+                    onSetDefaultWorkMinutes = {},
+                    onSetDefaultBreakMinutes = {},
+                    onSetDefaultWorkPeriods = {},
+                    onResetFocusDefaults = {},
+                    onSetHapticsEnabled = {},
+                    onSetSmartCaptureAiEnabled = {},
+                    onSetWorkloadSuggestionsEnabled = { currentPrefs = currentPrefs.copy(workloadSuggestionsEnabled = it) },
+                    onSetAiCoreSuggestionsEnabled = { currentPrefs = currentPrefs.copy(aiCoreSuggestionsEnabled = it) },
+                    onSetLiveUpdateAlertsEnabled = {},
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onSignOut = {},
+                    checkAiCoreSupport = {
+                        AiCoreDiagnosticInfo(
+                            status = AiCoreSupportStatus.AVAILABLE,
+                            headline = "Android AICore Ready",
+                            summary = "Gemini Nano detected on device.",
+                            deviceModel = "Pixel Tablet",
+                            androidVersionLabel = "Android 16"
+                        )
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_two_pane_layout").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_detail_pane").assertIsDisplayed()
+
+        // Default selection is Appearance
+        composeRule.onNodeWithTag("settings_theme_light").assertIsDisplayed()
+
+        // Switch category directly in the left rail without leaving the two-pane view
+        composeRule.onNodeWithTag("settings_category_smart_capture").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_workload_suggestions_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_aicore_suggestions_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_rail").assertIsDisplayed()
+    }
+
+    @Test
+    fun todayAndFocus_hideSuggestionsWhenDisabledAndExcludeFutureRecurringTasks() {
+        val sundayDec13 = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 13, 19, 48, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val mondayDec14 = sundayDec13 + 86_400_000L
+
+        val mathFinal = WorkItem(
+            id = "math_final",
+            title = "Practice Math Final",
+            priority = "HIGH",
+            scheduledStartMillis = sundayDec13,
+            status = WorkStatus.TODO.name
+        )
+        val dataCamp = WorkItem(
+            id = "datacamp",
+            title = "DataCamp Extra Credit",
+            priority = "MEDIUM",
+            scheduledStartMillis = sundayDec13,
+            status = WorkStatus.TODO.name
+        )
+        val tomorrowRecurring = WorkItem(
+            id = "genshin_weekly",
+            title = "Cook 20 Dishes",
+            priority = "HIGH",
+            scheduledStartMillis = mondayDec14,
+            recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS,
+            recurrenceDaysMask = SharedRecurrenceEngine.BIT_MON,
+            status = WorkStatus.TODO.name
+        )
+
+        val candidates = AiCoreTaskEnhancer.selectTodayScopedCandidates(
+            workItems = listOf(tomorrowRecurring, dataCamp, mathFinal),
+            nowMillis = sundayDec13
+        )
+        assertEquals(2, candidates.rankedItems.size)
+        assertFalse(candidates.rankedItems.any { it.id == "genshin_weekly" })
+
+        val localInsight = AiCoreTaskEnhancer.buildLocalWorkloadInsight(
+            workItems = listOf(tomorrowRecurring, dataCamp, mathFinal),
+            projects = emptyList(),
+            nowMillis = sundayDec13
+        )
+        assertNotEquals("genshin_weekly", localInsight.recommendedItemId)
+        assertTrue(
+            localInsight.recommendedTitle == "Practice Math Final" ||
+                localInsight.recommendedTitle == "DataCamp Extra Credit"
+        )
+
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = listOf(mathFinal, dataCamp, tomorrowRecurring),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        var showSuggestions by mutableStateOf(false)
+        composeRule.setContent {
+            TaskPulseTheme {
+                androidx.compose.foundation.layout.Column {
+                    TodayScreen(
+                        data = data,
+                        nowMillis = sundayDec13,
+                        hideOverdue = false,
+                        onSetHideOverdue = {},
+                        onStartOrPauseItem = {},
+                        onAdvancePhase = {},
+                        onCompleteItem = {},
+                        onInspectItem = {},
+                        onEditItem = {},
+                        onPostponeItem = {},
+                        onDuplicateItem = {},
+                        onDeleteItem = {},
+                        onCreateWorkItem = {},
+                        onOpenQuickCapture = {},
+                        workloadSuggestionsEnabled = showSuggestions,
+                        aiCoreSuggestionsEnabled = false
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("today_workload_briefing_card").assertDoesNotExist()
+
+        showSuggestions = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("today_workload_briefing_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Cook 20 Dishes").assertDoesNotExist()
+    }
+
+    @Test
+    fun focusScreen_hidesCoachingBannerWhenWorkloadSuggestionsDisabled() {
+        val now = 1_796_000_000_000L
+        val active = WorkItem(
+            id = "focus_off",
+            title = "Finish Lab",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = now
+        )
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = listOf(active),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+        composeRule.setContent {
+            TaskPulseTheme {
+                FocusScreen(
+                    data = data,
+                    nowMillis = now,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    isAndroid16OrAbove = false,
+                    workloadSuggestionsEnabled = false,
+                    aiCoreSuggestionsEnabled = false,
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onCreateWorkItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focus_coaching_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun quickCaptureContent_defaultsToInboxAppliesNextWeekSundayPlus7AndSyncsInlineTokens() {
+        val sundayDec13 = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 13, 19, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val mathProj = Project(id = "math_1", name = "Math Class")
+        val data = DashboardData(
+            projects = listOf(mathProj),
+            workItems = emptyList(),
+            projectsWithStats = listOf(ProjectWithStats(mathProj, emptyList(), 0, 0, 0L, 0L, 0f)),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+        var captured: NlpParsedTask? = null
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                QuickCaptureFlyoutContent(
+                    data = data,
+                    nowMillis = sundayDec13,
+                    autoFocus = false,
+                    smartCaptureAiEnabled = false,
+                    onQuickCreate = { parsed, _ -> captured = parsed },
+                    onRefine = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Project chip immediately defaults to #Inbox
+        composeRule.onNodeWithTag("quick_capture_project_chip").assertTextContains("#Inbox")
+
+        val input = composeRule.onNodeWithTag("quick_capture_input")
+        input.performClick()
+        input.performTextInput("Practice final")
+        composeRule.waitForIdle()
+
+        // Pick Date -> Next week (on Sunday Dec 13 -> Sunday Dec 20, NOT Tomorrow Dec 14)
+        composeRule.onNodeWithTag("quick_capture_date_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_capture_date_preset_next_week").performClick()
+        composeRule.waitForIdle()
+        input.assertTextContains("next week", substring = true)
+        input.assertIsFocused()
+
+        // Pick Priority, Due, Duration, Repeat, Project and verify keyboard focus remains active
+        composeRule.onNodeWithTag("quick_capture_priority_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_capture_priority_high").performClick()
+        composeRule.waitForIdle()
+        input.assertTextContains("!high", substring = true)
+        input.assertIsFocused()
+
+        composeRule.onNodeWithTag("quick_capture_duration_chip").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_capture_duration_2x25").performClick()
+        composeRule.waitForIdle()
+        input.assertTextContains("2x25m", substring = true)
+        input.assertIsFocused()
+
+        // Replace text cleanly removing inline date token resets Date chip back to "Date"
+        input.performTextReplacement("Practice final")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_capture_date_chip").assertTextContains("Date")
+
+        // Re-select Next week and submit to verify Dec 20 Sunday date
+        composeRule.onNodeWithTag("quick_capture_date_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_capture_date_preset_next_week").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_capture_add_button").performClick()
+        composeRule.waitForIdle()
+
+        val result = requireNotNull(captured)
+        val cal = Calendar.getInstance().apply { timeInMillis = result.scheduledStartMillis }
+        assertEquals(Calendar.DECEMBER, cal.get(Calendar.MONTH))
+        assertEquals(20, cal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(SharedRecurrenceEngine.INBOX_PROJECT_ID, result.matchedProjectId)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w891dp-h411dp-land")
+    fun scheduleScreen_phoneLandscapeUsesTwoPaneWithCompactMetadata() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 13, 19, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val mathProj = Project(id = "math_1", name = "Hidden Full Project Label")
+        val todayItem = WorkItem(
+            id = "land_1",
+            projectId = "math_1",
+            title = "DataCamp Extra Credit",
+            scheduledStartMillis = now,
+            pomodoroWorkPeriods = 2,
+            pomodoroWorkMinutes = 25,
+            recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS,
+            recurrenceIntervalDays = 1
+        )
+        val data = DashboardData(
+            projects = listOf(mathProj),
+            workItems = listOf(todayItem),
+            projectsWithStats = listOf(ProjectWithStats(mathProj, listOf(todayItem), 1, 0, 0L, 0L, 0f)),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                ScheduleScreen(
+                    data = data,
+                    nowMillis = now,
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onAddWorkItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("schedule_phone_landscape_split").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_calendar_container").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_continuous_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("compact_schedule_pill_land_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("compact_repeat_pill_land_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2×25m", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Hidden Full Project Label").assertDoesNotExist()
+    }
 }
+

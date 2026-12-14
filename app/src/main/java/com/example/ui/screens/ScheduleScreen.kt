@@ -337,14 +337,16 @@ fun ScheduleScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isTabletSplit = computeFocusAdaptiveMetrics(
+        val adaptiveMetrics = computeFocusAdaptiveMetrics(
             containerMaxWidthDp = maxWidth.value.toInt(),
             windowWidthAtLeastExpanded = adaptiveInfo.windowSizeClass.isFocusWidthExpandedOrLarger(),
             windowHeightAtLeastMedium = adaptiveInfo.windowSizeClass.isFocusHeightMediumOrLarger(),
             screenHeightDp = configuration.screenHeightDp,
             orientation = configuration.orientation,
             smallestScreenWidthDp = configuration.smallestScreenWidthDp
-        ).isTabletSplit
+        )
+        val isTabletSplit = adaptiveMetrics.isTabletSplit
+        val isPhoneLandscape = adaptiveMetrics.isPhoneLandscape
 
         var isCalendarExpanded by rememberSaveable(isTabletSplit) { mutableStateOf(isTabletSplit) }
         val timelineSpacing = if (connectedCards) 2.dp else if (density.isCompact) 6.dp else 8.dp
@@ -545,6 +547,116 @@ fun ScheduleScreen(
                                     onPostpone = { onPostponeItem(row.workItem) },
                                     onDuplicate = { onDuplicateItem(row.workItem) },
                                     onDelete = { onDeleteItem(row.workItem) },
+                                    cardPosition = row.cardPosition
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (isPhoneLandscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp)
+                    .testTag("schedule_phone_landscape_split"),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.44f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 4.dp, bottom = 80.dp)
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(density.cardCornerRadius),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        IntegratedScheduleCalendar(
+                            displayedMonthStartMillis = displayedMonthStartMillis,
+                            selectedDayMillis = selectedDayMillis,
+                            startOfTodayMillis = startOfTodayMillis,
+                            minDayMillis = timelineStartMillis,
+                            horizonEndMillis = horizonEndMillis,
+                            dottedDayStarts = timeline.dottedDayStarts,
+                            isExpanded = isCalendarExpanded,
+                            unscheduledCount = attentionCount,
+                            showDivider = false,
+                            showBacklogBadge = true,
+                            onToggleExpanded = {
+                                haptics.select()
+                                isCalendarExpanded = !isCalendarExpanded
+                            },
+                            onSetExpanded = { next ->
+                                if (isCalendarExpanded != next) {
+                                    haptics.select()
+                                    isCalendarExpanded = next
+                                }
+                            },
+                            onStepMonth = stepMonth,
+                            onStepWeek = stepWeek,
+                            onSelectDay = { dayStart ->
+                                haptics.select()
+                                scrollToDay(dayStart)
+                            },
+                            onJumpToday = {
+                                haptics.confirm()
+                                scrollToDay(startOfTodayMillis)
+                            },
+                            onOpenUnscheduled = {
+                                haptics.select()
+                                showUnscheduledSheet = true
+                            }
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(0.56f)
+                        .fillMaxHeight()
+                        .testTag("schedule_continuous_list"),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(timelineSpacing)
+                ) {
+                    items(
+                        items = feedRows,
+                        key = { it.key },
+                        contentType = { row ->
+                            when (row) {
+                                is ScheduleFeedRow.DayHeader -> if (row.itemCount > 0) 0 else 1
+                                is ScheduleFeedRow.ItemCard -> 2
+                            }
+                        }
+                    ) { row ->
+                        when (row) {
+                            is ScheduleFeedRow.DayHeader -> {
+                                ContinuousDayHeader(
+                                    dayOffset = row.dayOffset,
+                                    dayStartMillis = row.dayStartMillis,
+                                    itemCount = row.itemCount,
+                                    totalMinutes = row.totalMinutes,
+                                    isSelected = row.dayStartMillis == selectedDayMillis
+                                )
+                            }
+                            is ScheduleFeedRow.ItemCard -> {
+                                WorkItemExpressiveCard(
+                                    item = row.workItem,
+                                    project = data.projectFor(row.workItem.projectId),
+                                    nowMillis = nowMillis,
+                                    onStartOrPause = { onStartOrPauseItem(row.workItem) },
+                                    onToggleComplete = { onCompleteItem(row.workItem) },
+                                    onClick = { onInspectItem(row.workItem) },
+                                    onEdit = { onEditItem(row.workItem) },
+                                    onAdvancePhase = { onAdvancePhase(row.workItem) },
+                                    onPostpone = { onPostponeItem(row.workItem) },
+                                    onDuplicate = { onDuplicateItem(row.workItem) },
+                                    onDelete = { onDeleteItem(row.workItem) },
+                                    compactMetadata = true,
                                     cardPosition = row.cardPosition
                                 )
                             }

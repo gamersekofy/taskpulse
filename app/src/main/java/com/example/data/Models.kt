@@ -384,6 +384,9 @@ data class WorkItem(
     fun remainingSessionSeconds(nowMillis: Long): Long =
         computePomodoroSnapshot(nowMillis).phaseRemainingSeconds
 
+    fun remainingPomodoroMinutes(nowMillis: Long): Long =
+        ((projectedSeconds - liveElapsedSeconds(nowMillis)).coerceAtLeast(0L) + 59L) / 60L
+
     fun overtimeSeconds(nowMillis: Long): Long =
         computePomodoroSnapshot(nowMillis).overtimeSeconds
 

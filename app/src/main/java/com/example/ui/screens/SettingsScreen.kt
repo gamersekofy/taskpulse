@@ -7,16 +7,19 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,12 +29,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -46,11 +52,13 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TipsAndUpdates
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewStream
@@ -83,6 +91,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -102,10 +111,42 @@ import com.example.settings.UserPreferences
 import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.rememberExpressiveHaptics
 
-private enum class SettingsPage {
-    MAIN,
-    FOCUS_DEFAULTS,
-    AICORE_STATUS
+internal enum class SettingsCategory(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val testTag: String
+) {
+    APPEARANCE(
+        title = "Appearance",
+        subtitle = "Theme, color palette, typography & density",
+        icon = Icons.Rounded.Palette,
+        testTag = "settings_category_appearance"
+    ),
+    FOCUS_SCHEDULING(
+        title = "Focus & Scheduling",
+        subtitle = "Pomodoro defaults, overdue items & haptics",
+        icon = Icons.Rounded.Timer,
+        testTag = "settings_category_focus"
+    ),
+    LIVE_UPDATES(
+        title = "Live Updates & Alerts",
+        subtitle = "Ongoing notifications & phase alerts",
+        icon = Icons.Rounded.NotificationsActive,
+        testTag = "settings_category_live_updates"
+    ),
+    SMART_CAPTURE_AI(
+        title = "Smart Capture & AI",
+        subtitle = "Quick Capture FAB, suggestions & AICore status",
+        icon = Icons.Rounded.AutoAwesome,
+        testTag = "settings_category_smart_capture"
+    ),
+    ACCOUNT_SYNC(
+        title = "Account & Sync",
+        subtitle = "Google account profile & cloud sync",
+        icon = Icons.Rounded.AccountCircle,
+        testTag = "settings_category_account"
+    )
 }
 
 private enum class SegmentPosition {
@@ -140,6 +181,8 @@ fun SettingsScreen(
     onSetKeepOverdueOnOriginalDate: (Boolean) -> Unit = {},
     onSetHideOverdueInFocusSwitcher: (Boolean) -> Unit = {},
     onSetSmartCaptureAiEnabled: (Boolean) -> Unit,
+    onSetWorkloadSuggestionsEnabled: (Boolean) -> Unit = {},
+    onSetAiCoreSuggestionsEnabled: (Boolean) -> Unit = {},
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit = {},
     onSetThemeColorPreset: (AppThemeColorPreset) -> Unit = {},
@@ -154,7 +197,9 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
-    var currentPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.APPEARANCE) }
+    var phoneOpenCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+
     var aiCoreInfo by remember { mutableStateOf<AiCoreDiagnosticInfo?>(null) }
     var isCheckingAiCore by remember { mutableStateOf(false) }
     var recheckNonce by remember { mutableIntStateOf(0) }
@@ -165,167 +210,518 @@ fun SettingsScreen(
         isCheckingAiCore = false
     }
 
-    BackHandler {
-        haptics.select()
-        if (currentPage != SettingsPage.MAIN) {
-            currentPage = SettingsPage.MAIN
-        } else {
-            onClose()
-        }
-    }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isTwoPane = maxWidth >= 720.dp
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.select()
-                            if (currentPage != SettingsPage.MAIN) {
-                                currentPage = SettingsPage.MAIN
-                            } else {
-                                onClose()
-                            }
-                        },
+        BackHandler {
+            haptics.select()
+            if (!isTwoPane && phoneOpenCategory != null) {
+                phoneOpenCategory = null
+            } else {
+                onClose()
+            }
+        }
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                haptics.select()
+                                if (!isTwoPane && phoneOpenCategory != null) {
+                                    phoneOpenCategory = null
+                                } else {
+                                    onClose()
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("settings_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = if (!isTwoPane && phoneOpenCategory != null) {
+                                    "Back to Settings"
+                                } else {
+                                    "Back to TaskPulse"
+                                }
+                            )
+                        }
+                    },
+                    title = {
+                        val barTitle = when {
+                            isTwoPane -> "Settings"
+                            phoneOpenCategory != null -> phoneOpenCategory!!.title
+                            else -> ""
+                        }
+                        if (barTitle.isNotEmpty()) {
+                            Text(
+                                text = barTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                )
+            }
+        ) { innerPadding ->
+            val categorySummaries = remember(
+                preferences,
+                hasNotificationPermission,
+                canPostPromotedLiveUpdates,
+                aiCoreInfo,
+                isCheckingAiCore,
+                userDisplayName,
+                userEmail
+            ) {
+                buildCategorySummaries(
+                    preferences = preferences,
+                    hasNotificationPermission = hasNotificationPermission,
+                    canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+                    aiCoreInfo = aiCoreInfo,
+                    isCheckingAiCore = isCheckingAiCore,
+                    userDisplayName = userDisplayName,
+                    userEmail = userEmail
+                )
+            }
+
+            if (isTwoPane) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(horizontal = 24.dp, vertical = 8.dp)
+                        .testTag("settings_two_pane_layout"),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp)
+                ) {
+                    // Left Pane: Category Rail
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                         modifier = Modifier
-                            .size(48.dp)
-                            .testTag("settings_back_button")
+                            .width(304.dp)
+                            .fillMaxHeight()
+                            .padding(bottom = 16.dp)
+                            .testTag("settings_category_rail")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (currentPage == SettingsPage.MAIN) "Back to TaskPulse" else "Back to Settings"
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Categories",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                            SettingsCategory.entries.forEach { category ->
+                                val isSelected = category == selectedCategory
+                                SettingsRailItem(
+                                    category = category,
+                                    summary = categorySummaries[category].orEmpty(),
+                                    selected = isSelected,
+                                    onClick = {
+                                        haptics.select()
+                                        selectedCategory = category
+                                    }
+                                )
+                            }
+                        }
                     }
-                },
-                title = {
-                    val titleText = when (currentPage) {
-                        SettingsPage.MAIN -> ""
-                        SettingsPage.FOCUS_DEFAULTS -> "Focus & Pomodoro"
-                        SettingsPage.AICORE_STATUS -> "On-Device AI Status"
-                    }
-                    if (titleText.isNotEmpty()) {
-                        Text(
-                            text = titleText,
-                            style = MaterialTheme.typography.titleLarge
-                        )
+
+                    // Right Pane: Selected Category Detail View
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("settings_detail_pane"),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        AnimatedContent(
+                            targetState = selectedCategory,
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                            label = "tablet_settings_detail"
+                        ) { activeCategory ->
+                            SettingsCategoryDetailView(
+                                category = activeCategory,
+                                showHeader = true,
+                                userDisplayName = userDisplayName,
+                                userEmail = userEmail,
+                                userPhotoUrl = userPhotoUrl,
+                                preferences = preferences,
+                                hasNotificationPermission = hasNotificationPermission,
+                                canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+                                aiCoreInfo = aiCoreInfo,
+                                isCheckingAiCore = isCheckingAiCore,
+                                onRecheckAiCore = {
+                                    haptics.select()
+                                    recheckNonce++
+                                },
+                                onSetDefaultWorkMinutes = onSetDefaultWorkMinutes,
+                                onSetDefaultBreakMinutes = onSetDefaultBreakMinutes,
+                                onSetDefaultWorkPeriods = onSetDefaultWorkPeriods,
+                                onResetFocusDefaults = onResetFocusDefaults,
+                                onSetHapticsEnabled = {
+                                    haptics.select()
+                                    onSetHapticsEnabled(it)
+                                },
+                                onSetKeepOverdueOnOriginalDate = {
+                                    haptics.select()
+                                    onSetKeepOverdueOnOriginalDate(it)
+                                },
+                                onSetHideOverdueInFocusSwitcher = {
+                                    haptics.select()
+                                    onSetHideOverdueInFocusSwitcher(it)
+                                },
+                                onSetSmartCaptureAiEnabled = {
+                                    haptics.select()
+                                    onSetSmartCaptureAiEnabled(it)
+                                },
+                                onSetWorkloadSuggestionsEnabled = {
+                                    haptics.select()
+                                    onSetWorkloadSuggestionsEnabled(it)
+                                },
+                                onSetAiCoreSuggestionsEnabled = {
+                                    haptics.select()
+                                    onSetAiCoreSuggestionsEnabled(it)
+                                },
+                                onSetLiveUpdateAlertsEnabled = {
+                                    haptics.select()
+                                    onSetLiveUpdateAlertsEnabled(it)
+                                },
+                                onSetThemeMode = {
+                                    haptics.select()
+                                    onSetThemeMode(it)
+                                },
+                                onSetThemeColorPreset = {
+                                    haptics.select()
+                                    onSetThemeColorPreset(it)
+                                },
+                                onSetSpacingDensity = {
+                                    haptics.select()
+                                    onSetSpacingDensity(it)
+                                },
+                                onSetGroupedListCards = {
+                                    haptics.select()
+                                    onSetGroupedListCards(it)
+                                },
+                                onSetFontSizePreset = {
+                                    haptics.select()
+                                    onSetFontSizePreset(it)
+                                },
+                                onSetUseQuickCaptureFab = {
+                                    haptics.select()
+                                    onSetUseQuickCaptureFab(it)
+                                },
+                                onRequestNotificationPermission = onRequestNotificationPermission,
+                                onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+                                onSignOut = {
+                                    haptics.reject()
+                                    onSignOut()
+                                }
+                            )
+                        }
                     }
                 }
-            )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            AnimatedContent(
-                targetState = currentPage,
-                transitionSpec = {
-                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                },
-                label = "settings_page_transition"
-            ) { page ->
-                when (page) {
-                    SettingsPage.MAIN -> MainSettingsContent(
-                        userDisplayName = userDisplayName,
-                        userEmail = userEmail,
-                        userPhotoUrl = userPhotoUrl,
-                        preferences = preferences,
-                        hasNotificationPermission = hasNotificationPermission,
-                        canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
-                        aiCoreInfo = aiCoreInfo,
-                        isCheckingAiCore = isCheckingAiCore,
-                        onOpenFocusDefaults = {
-                            haptics.select()
-                            currentPage = SettingsPage.FOCUS_DEFAULTS
-                        },
-                        onOpenAiCoreStatus = {
-                            haptics.select()
-                            currentPage = SettingsPage.AICORE_STATUS
-                        },
-                        onSetHapticsEnabled = {
-                            haptics.select()
-                            onSetHapticsEnabled(it)
-                        },
-                        onSetKeepOverdueOnOriginalDate = {
-                            haptics.select()
-                            onSetKeepOverdueOnOriginalDate(it)
-                        },
-                        onSetHideOverdueInFocusSwitcher = {
-                            haptics.select()
-                            onSetHideOverdueInFocusSwitcher(it)
-                        },
-                        onSetSmartCaptureAiEnabled = {
-                            haptics.select()
-                            onSetSmartCaptureAiEnabled(it)
-                        },
-                        onSetLiveUpdateAlertsEnabled = {
-                            haptics.select()
-                            onSetLiveUpdateAlertsEnabled(it)
-                        },
-                        onSetThemeMode = {
-                            haptics.select()
-                            onSetThemeMode(it)
-                        },
-                        onSetThemeColorPreset = {
-                            haptics.select()
-                            onSetThemeColorPreset(it)
-                        },
-                        onSetSpacingDensity = {
-                            haptics.select()
-                            onSetSpacingDensity(it)
-                        },
-                        onSetGroupedListCards = {
-                            haptics.select()
-                            onSetGroupedListCards(it)
-                        },
-                        onSetFontSizePreset = {
-                            haptics.select()
-                            onSetFontSizePreset(it)
-                        },
-                        onSetUseQuickCaptureFab = {
-                            haptics.select()
-                            onSetUseQuickCaptureFab(it)
-                        },
-                        onRequestNotificationPermission = onRequestNotificationPermission,
-                        onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
-                        onSignOut = {
-                            haptics.reject()
-                            onSignOut()
+            } else {
+                // Single-Pane Phone Mode: Hub -> Category Detail Subviews
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    AnimatedContent(
+                        targetState = phoneOpenCategory,
+                        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(130)) },
+                        label = "phone_settings_nav"
+                    ) { openCat ->
+                        if (openCat == null) {
+                            PhoneSettingsHubList(
+                                categorySummaries = categorySummaries,
+                                onSelectCategory = { cat ->
+                                    haptics.select()
+                                    phoneOpenCategory = cat
+                                    selectedCategory = cat
+                                }
+                            )
+                        } else {
+                            SettingsCategoryDetailView(
+                                category = openCat,
+                                showHeader = false,
+                                userDisplayName = userDisplayName,
+                                userEmail = userEmail,
+                                userPhotoUrl = userPhotoUrl,
+                                preferences = preferences,
+                                hasNotificationPermission = hasNotificationPermission,
+                                canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+                                aiCoreInfo = aiCoreInfo,
+                                isCheckingAiCore = isCheckingAiCore,
+                                onRecheckAiCore = {
+                                    haptics.select()
+                                    recheckNonce++
+                                },
+                                onSetDefaultWorkMinutes = onSetDefaultWorkMinutes,
+                                onSetDefaultBreakMinutes = onSetDefaultBreakMinutes,
+                                onSetDefaultWorkPeriods = onSetDefaultWorkPeriods,
+                                onResetFocusDefaults = onResetFocusDefaults,
+                                onSetHapticsEnabled = {
+                                    haptics.select()
+                                    onSetHapticsEnabled(it)
+                                },
+                                onSetKeepOverdueOnOriginalDate = {
+                                    haptics.select()
+                                    onSetKeepOverdueOnOriginalDate(it)
+                                },
+                                onSetHideOverdueInFocusSwitcher = {
+                                    haptics.select()
+                                    onSetHideOverdueInFocusSwitcher(it)
+                                },
+                                onSetSmartCaptureAiEnabled = {
+                                    haptics.select()
+                                    onSetSmartCaptureAiEnabled(it)
+                                },
+                                onSetWorkloadSuggestionsEnabled = {
+                                    haptics.select()
+                                    onSetWorkloadSuggestionsEnabled(it)
+                                },
+                                onSetAiCoreSuggestionsEnabled = {
+                                    haptics.select()
+                                    onSetAiCoreSuggestionsEnabled(it)
+                                },
+                                onSetLiveUpdateAlertsEnabled = {
+                                    haptics.select()
+                                    onSetLiveUpdateAlertsEnabled(it)
+                                },
+                                onSetThemeMode = {
+                                    haptics.select()
+                                    onSetThemeMode(it)
+                                },
+                                onSetThemeColorPreset = {
+                                    haptics.select()
+                                    onSetThemeColorPreset(it)
+                                },
+                                onSetSpacingDensity = {
+                                    haptics.select()
+                                    onSetSpacingDensity(it)
+                                },
+                                onSetGroupedListCards = {
+                                    haptics.select()
+                                    onSetGroupedListCards(it)
+                                },
+                                onSetFontSizePreset = {
+                                    haptics.select()
+                                    onSetFontSizePreset(it)
+                                },
+                                onSetUseQuickCaptureFab = {
+                                    haptics.select()
+                                    onSetUseQuickCaptureFab(it)
+                                },
+                                onRequestNotificationPermission = onRequestNotificationPermission,
+                                onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+                                onSignOut = {
+                                    haptics.reject()
+                                    onSignOut()
+                                }
+                            )
                         }
-                    )
-
-                    SettingsPage.FOCUS_DEFAULTS -> FocusDefaultsSubpage(
-                        preferences = preferences,
-                        onSetDefaultWorkMinutes = onSetDefaultWorkMinutes,
-                        onSetDefaultBreakMinutes = onSetDefaultBreakMinutes,
-                        onSetDefaultWorkPeriods = onSetDefaultWorkPeriods,
-                        onResetFocusDefaults = onResetFocusDefaults
-                    )
-
-                    SettingsPage.AICORE_STATUS -> AiCoreStatusSubpage(
-                        diagnosticInfo = aiCoreInfo,
-                        isChecking = isCheckingAiCore,
-                        onRecheck = {
-                            haptics.select()
-                            recheckNonce++
-                        }
-                    )
+                    }
                 }
             }
         }
     }
 }
 
+private fun buildCategorySummaries(
+    preferences: UserPreferences,
+    hasNotificationPermission: Boolean,
+    canPostPromotedLiveUpdates: Boolean,
+    aiCoreInfo: AiCoreDiagnosticInfo?,
+    isCheckingAiCore: Boolean,
+    userDisplayName: String?,
+    userEmail: String?
+): Map<SettingsCategory, String> {
+    val appearance = "${preferences.themeMode.label} • ${preferences.themeColorPreset.label} • ${preferences.fontSizePreset.label}"
+    val focus = "${preferences.defaultWorkPeriods}×${preferences.defaultWorkMinutes}m work • ${preferences.defaultBreakMinutes}m break"
+    val live = when {
+        !hasNotificationPermission -> "Permission needed"
+        Build.VERSION.SDK_INT >= 36 && canPostPromotedLiveUpdates -> "Promoted Live Updates active"
+        preferences.liveUpdateAlertsEnabled -> "Live notifications & alerts on"
+        else -> "Live notifications on"
+    }
+    val smartCapture = when {
+        !preferences.workloadSuggestionsEnabled -> "Suggestions off"
+        preferences.aiCoreSuggestionsEnabled -> "Suggestions + AICore"
+        else -> "Smart Plan & Coach"
+    } + if (preferences.useQuickCaptureFab) " • Quick FAB" else ""
+    val aiSuffix = if (isCheckingAiCore) "Checking AI…" else aiCoreInfo?.status?.let {
+        if (it == AiCoreSupportStatus.AVAILABLE) " • AICore ready" else ""
+    }.orEmpty()
+    val account = userDisplayName?.takeIf { it.isNotBlank() }
+        ?: userEmail?.takeIf { it.isNotBlank() }
+        ?: "Signed in"
+
+    return mapOf(
+        SettingsCategory.APPEARANCE to appearance,
+        SettingsCategory.FOCUS_SCHEDULING to focus,
+        SettingsCategory.LIVE_UPDATES to live,
+        SettingsCategory.SMART_CAPTURE_AI to "$smartCapture$aiSuffix",
+        SettingsCategory.ACCOUNT_SYNC to account
+    )
+}
+
 @Composable
-private fun MainSettingsContent(
+private fun SettingsRailItem(
+    category: SettingsCategory,
+    summary: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        shape = shape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            Color.Transparent
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .testTag(category.testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = category.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = category.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneSettingsHubList(
+    categorySummaries: Map<SettingsCategory, String>,
+    onSelectCategory: (SettingsCategory) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxSize()
+            .testTag("settings_list"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        item {
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+            )
+        }
+
+        val entries = SettingsCategory.entries
+        items(entries.size) { index ->
+            val category = entries[index]
+            val pos = when {
+                entries.size == 1 -> SegmentPosition.SINGLE
+                index == 0 -> SegmentPosition.TOP
+                index == entries.lastIndex -> SegmentPosition.BOTTOM
+                else -> SegmentPosition.MIDDLE
+            }
+            val (containerColor, tintColor) = when (category) {
+                SettingsCategory.APPEARANCE ->
+                    MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                SettingsCategory.FOCUS_SCHEDULING ->
+                    MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                SettingsCategory.LIVE_UPDATES ->
+                    MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                SettingsCategory.SMART_CAPTURE_AI ->
+                    MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                SettingsCategory.ACCOUNT_SYNC ->
+                    MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+            }
+            SettingsNavigationRow(
+                title = category.title,
+                subtitle = categorySummaries[category] ?: category.subtitle,
+                icon = category.icon,
+                iconContainerColor = containerColor,
+                iconTint = tintColor,
+                position = pos,
+                onClick = { onSelectCategory(category) },
+                modifier = Modifier.testTag(category.testTag)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SettingsCategoryDetailView(
+    category: SettingsCategory,
+    showHeader: Boolean,
     userDisplayName: String?,
     userEmail: String?,
     userPhotoUrl: String?,
@@ -334,12 +730,17 @@ private fun MainSettingsContent(
     canPostPromotedLiveUpdates: Boolean,
     aiCoreInfo: AiCoreDiagnosticInfo?,
     isCheckingAiCore: Boolean,
-    onOpenFocusDefaults: () -> Unit,
-    onOpenAiCoreStatus: () -> Unit,
+    onRecheckAiCore: () -> Unit,
+    onSetDefaultWorkMinutes: (Int) -> Unit,
+    onSetDefaultBreakMinutes: (Int) -> Unit,
+    onSetDefaultWorkPeriods: (Int) -> Unit,
+    onResetFocusDefaults: () -> Unit,
     onSetHapticsEnabled: (Boolean) -> Unit,
     onSetKeepOverdueOnOriginalDate: (Boolean) -> Unit,
     onSetHideOverdueInFocusSwitcher: (Boolean) -> Unit,
     onSetSmartCaptureAiEnabled: (Boolean) -> Unit,
+    onSetWorkloadSuggestionsEnabled: (Boolean) -> Unit,
+    onSetAiCoreSuggestionsEnabled: (Boolean) -> Unit,
     onSetLiveUpdateAlertsEnabled: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetThemeColorPreset: (AppThemeColorPreset) -> Unit,
@@ -351,392 +752,386 @@ private fun MainSettingsContent(
     onOpenLiveUpdateSettings: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    val initials = (userDisplayName?.firstOrNull()
-        ?: userEmail?.firstOrNull()
-        ?: 'T').uppercaseChar().toString()
-
-    val liveUpdatesSubtitle = when {
-        !hasNotificationPermission -> "Notifications off • Tap to allow Live Updates"
-        Build.VERSION.SDK_INT >= 36 && canPostPromotedLiveUpdates -> "Android 16 Promoted Live Updates active"
-        Build.VERSION.SDK_INT >= 36 -> "Tap to promote Live Updates on lock screen"
-        else -> "Live ongoing Pomodoro notifications enabled"
-    }
-
-    val aiStatusSubtitle = when {
-        isCheckingAiCore -> "Checking Android AICore availability..."
-        aiCoreInfo != null -> aiCoreInfo.headline
-        else -> "Check Android AICore support"
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .widthIn(max = 680.dp)
-            .fillMaxSize()
-            .testTag("settings_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        item {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-        }
-
-        // Appearance (Theme, Font Size, Layout Density & Connected List Boxes)
-        item {
-            SettingsGroupSection(title = "Appearance") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SettingsSegmentedChoiceRow(
-                        title = "Theme",
-                        subtitle = "Choose light, dark, or match device settings",
-                        icon = Icons.Rounded.Contrast,
-                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        options = AppThemeMode.entries,
-                        selected = preferences.themeMode,
-                        labelFor = { it.label },
-                        onSelect = onSetThemeMode,
-                        position = SegmentPosition.TOP,
-                        rowTagPrefix = "settings_theme"
-                    )
-                    SettingsColorPresetRow(
-                        selected = preferences.themeColorPreset,
-                        onSelect = onSetThemeColorPreset,
-                        position = SegmentPosition.MIDDLE
-                    )
-                    SettingsSegmentedChoiceRow(
-                        title = "Font Size",
-                        subtitle = "Scale typography across lists, titles, and pills",
-                        icon = Icons.Rounded.FormatSize,
-                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        options = AppFontSizePreset.entries,
-                        selected = preferences.fontSizePreset,
-                        labelFor = { it.label },
-                        onSelect = onSetFontSizePreset,
-                        position = SegmentPosition.MIDDLE,
-                        rowTagPrefix = "settings_font_size"
-                    )
-                    SettingsSegmentedChoiceRow(
-                        title = "Layout Density",
-                        subtitle = if (preferences.spacingDensity == UiDensityMode.COMPACT) {
-                            "Compact spacing for denser lists & cards"
-                        } else {
-                            "Relaxed expressive spacing (default)"
-                        },
-                        icon = Icons.Rounded.ViewAgenda,
-                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        options = UiDensityMode.entries,
-                        selected = preferences.spacingDensity,
-                        labelFor = { it.label },
-                        onSelect = onSetSpacingDensity,
-                        position = SegmentPosition.MIDDLE,
-                        rowTagPrefix = "settings_density"
-                    )
-                    SettingsToggleRow(
-                        title = "Connected List Boxes",
-                        subtitle = "Join adjacent task cards tightly with rounded outer corners",
-                        icon = Icons.Rounded.ViewStream,
-                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        checked = preferences.groupedListCards,
-                        onCheckedChange = onSetGroupedListCards,
-                        position = SegmentPosition.BOTTOM,
-                        switchTag = "settings_connected_cards_switch"
-                    )
-                }
-            }
-        }
-
-        // Focus & Scheduling
-        item {
-            SettingsGroupSection(title = "Focus & Scheduling") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SettingsNavigationRow(
-                        title = "Default Pomodoro Plan",
-                        subtitle = "${preferences.defaultWorkPeriods}x ${preferences.defaultWorkMinutes}m work • ${preferences.defaultBreakMinutes}m break",
-                        icon = Icons.Rounded.Timer,
-                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        position = SegmentPosition.TOP,
-                        onClick = onOpenFocusDefaults,
-                        modifier = Modifier.testTag("settings_focus_defaults_row")
-                    )
-                    SettingsToggleRow(
-                        title = "Keep overdue on original dates",
-                        subtitle = "Show overdue items under past dates in Schedule",
-                        icon = Icons.Rounded.History,
-                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        checked = preferences.keepOverdueOnOriginalDate,
-                        onCheckedChange = onSetKeepOverdueOnOriginalDate,
-                        position = SegmentPosition.MIDDLE,
-                        switchTag = "settings_keep_overdue_original_switch"
-                    )
-                    SettingsToggleRow(
-                        title = "Hide overdue in Focus Switcher",
-                        subtitle = "Omit overdue tasks from Focus quick switch",
-                        icon = Icons.Rounded.VisibilityOff,
-                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        checked = preferences.hideOverdueInFocusSwitcher,
-                        onCheckedChange = onSetHideOverdueInFocusSwitcher,
-                        position = SegmentPosition.MIDDLE,
-                        switchTag = "settings_hide_overdue_switcher_switch"
-                    )
-                    SettingsToggleRow(
-                        title = "Haptic Feedback",
-                        subtitle = "Tactile response on buttons, timers, and sliders",
-                        icon = Icons.Rounded.Vibration,
-                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        checked = preferences.hapticsEnabled,
-                        onCheckedChange = onSetHapticsEnabled,
-                        position = SegmentPosition.BOTTOM,
-                        switchTag = "settings_haptics_switch"
-                    )
-                }
-            }
-        }
-
-        // Live Updates & Alerts
-        item {
-            SettingsGroupSection(title = "Live Updates & Alerts") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SettingsNavigationRow(
-                        title = if (hasNotificationPermission) "Live Session Notifications" else "Enable Notifications",
-                        subtitle = liveUpdatesSubtitle,
-                        icon = Icons.Rounded.NotificationsActive,
-                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        position = SegmentPosition.TOP,
-                        onClick = {
-                            if (!hasNotificationPermission) {
-                                onRequestNotificationPermission()
-                            } else {
-                                onOpenLiveUpdateSettings()
-                            }
-                        },
-                        modifier = Modifier.testTag("settings_live_updates_row")
-                    )
-                    SettingsToggleRow(
-                        title = "Session Transition Alerts",
-                        subtitle = "Alert 1 minute before work or break periods end",
-                        icon = Icons.Rounded.Alarm,
-                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        checked = preferences.liveUpdateAlertsEnabled,
-                        onCheckedChange = onSetLiveUpdateAlertsEnabled,
-                        position = SegmentPosition.BOTTOM,
-                        switchTag = "settings_live_alerts_switch"
-                    )
-                }
-            }
-        }
-
-        // Smart Capture & AICore
-        item {
-            SettingsGroupSection(title = "Smart Capture") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SettingsToggleRow(
-                        title = "Quick Capture FAB",
-                        subtitle = "Open Quick Capture from the main floating button",
-                        icon = Icons.Rounded.Bolt,
-                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        checked = preferences.useQuickCaptureFab,
-                        onCheckedChange = onSetUseQuickCaptureFab,
-                        position = SegmentPosition.TOP,
-                        switchTag = "settings_quick_capture_fab_switch"
-                    )
-                    SettingsToggleRow(
-                        title = "On-Device Task Enhancement",
-                        subtitle = "Refine quick-captured tasks locally when supported",
-                        icon = Icons.Rounded.AutoAwesome,
-                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        checked = preferences.smartCaptureAiEnabled,
-                        onCheckedChange = onSetSmartCaptureAiEnabled,
-                        position = SegmentPosition.MIDDLE,
-                        switchTag = "settings_smart_capture_switch"
-                    )
-                    SettingsNavigationRow(
-                        title = "On-Device AI Status",
-                        subtitle = aiStatusSubtitle,
-                        icon = Icons.Rounded.Memory,
-                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        position = SegmentPosition.BOTTOM,
-                        onClick = onOpenAiCoreStatus,
-                        modifier = Modifier.testTag("settings_aicore_status_row")
-                    )
-                }
-            }
-        }
-
-        // Account & Cloud Sync
-        item {
-            SettingsGroupSection(title = "Account & Sync") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SettingsProfileRow(
-                        initials = initials,
-                        photoUrl = userPhotoUrl,
-                        displayName = userDisplayName?.takeIf { it.isNotBlank() } ?: "TaskPulse Account",
-                        email = userEmail?.takeIf { it.isNotBlank() } ?: "Signed in",
-                        position = SegmentPosition.TOP
-                    )
-                    SettingsActionRow(
-                        title = "Sign out",
-                        subtitle = "Clear local widget snapshot and sign out of this device",
-                        icon = Icons.AutoMirrored.Rounded.Logout,
-                        iconContainerColor = MaterialTheme.colorScheme.errorContainer,
-                        iconTint = MaterialTheme.colorScheme.onErrorContainer,
-                        titleColor = MaterialTheme.colorScheme.error,
-                        position = SegmentPosition.BOTTOM,
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag("sign_out_button")
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun FocusDefaultsSubpage(
-    preferences: UserPreferences,
-    onSetDefaultWorkMinutes: (Int) -> Unit,
-    onSetDefaultBreakMinutes: (Int) -> Unit,
-    onSetDefaultWorkPeriods: (Int) -> Unit,
-    onResetFocusDefaults: () -> Unit
-) {
     val haptics = rememberExpressiveHaptics()
 
     LazyColumn(
         modifier = Modifier
-            .widthIn(max = 680.dp)
+            .widthIn(max = 760.dp)
             .fillMaxSize()
-            .testTag("focus_defaults_list"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .testTag("settings_detail_list"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        item {
-            Text(
-                text = "These defaults apply to new work items and Quick Capture tasks when no explicit duration is typed.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                StepperSettingRow(
-                    title = "Work Period Length",
-                    subtitle = "Focus block duration (5 – 90 min)",
-                    valueLabel = "${preferences.defaultWorkMinutes}m",
-                    icon = Icons.Rounded.Timer,
-                    iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    canDecrement = preferences.defaultWorkMinutes > 5,
-                    canIncrement = preferences.defaultWorkMinutes < 90,
-                    onDecrement = {
-                        haptics.sliderStep()
-                        onSetDefaultWorkMinutes((preferences.defaultWorkMinutes - 5).coerceIn(5, 90))
-                    },
-                    onIncrement = {
-                        haptics.sliderStep()
-                        onSetDefaultWorkMinutes((preferences.defaultWorkMinutes + 5).coerceIn(5, 90))
-                    },
-                    position = SegmentPosition.TOP,
-                    minusTag = "work_minutes_minus",
-                    plusTag = "work_minutes_plus"
-                )
-                StepperSettingRow(
-                    title = "Break Length",
-                    subtitle = "Rest interval between work blocks (1 – 30 min)",
-                    valueLabel = "${preferences.defaultBreakMinutes}m",
-                    icon = Icons.Rounded.Bolt,
-                    iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    canDecrement = preferences.defaultBreakMinutes > 1,
-                    canIncrement = preferences.defaultBreakMinutes < 30,
-                    onDecrement = {
-                        haptics.sliderStep()
-                        onSetDefaultBreakMinutes((preferences.defaultBreakMinutes - 1).coerceIn(1, 30))
-                    },
-                    onIncrement = {
-                        haptics.sliderStep()
-                        onSetDefaultBreakMinutes((preferences.defaultBreakMinutes + 1).coerceIn(1, 30))
-                    },
-                    position = SegmentPosition.MIDDLE,
-                    minusTag = "break_minutes_minus",
-                    plusTag = "break_minutes_plus"
-                )
-                StepperSettingRow(
-                    title = "Work Periods",
-                    subtitle = "Default focus cycles per work item (1 – 12)",
-                    valueLabel = "${preferences.defaultWorkPeriods}",
-                    icon = Icons.Rounded.Refresh,
-                    iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    canDecrement = preferences.defaultWorkPeriods > 1,
-                    canIncrement = preferences.defaultWorkPeriods < 12,
-                    onDecrement = {
-                        haptics.sliderStep()
-                        onSetDefaultWorkPeriods((preferences.defaultWorkPeriods - 1).coerceIn(1, 12))
-                    },
-                    onIncrement = {
-                        haptics.sliderStep()
-                        onSetDefaultWorkPeriods((preferences.defaultWorkPeriods + 1).coerceIn(1, 12))
-                    },
-                    position = SegmentPosition.BOTTOM,
-                    minusTag = "work_periods_minus",
-                    plusTag = "work_periods_plus"
-                )
-            }
-        }
-
-        item {
-            val totalMinutes = preferences.defaultWorkPeriods * preferences.defaultWorkMinutes +
-                (preferences.defaultWorkPeriods - 1).coerceAtLeast(0) * preferences.defaultBreakMinutes
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+        if (showHeader) {
+            item {
                 Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Session Preview • ${totalMinutes}m total",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        text = category.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${preferences.defaultWorkPeriods} work period(s) of ${preferences.defaultWorkMinutes}m with ${preferences.defaultBreakMinutes}m breaks between periods.",
+                        text = category.subtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.select()
-                            onResetFocusDefaults()
-                        },
-                        shapes = ButtonDefaults.shapes(),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("reset_focus_defaults_button")
+                }
+            }
+        }
+
+        when (category) {
+            SettingsCategory.APPEARANCE -> {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SettingsSegmentedChoiceRow(
+                            title = "Theme",
+                            subtitle = "Choose light, dark, or match device settings",
+                            icon = Icons.Rounded.Contrast,
+                            iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            options = AppThemeMode.entries,
+                            selected = preferences.themeMode,
+                            labelFor = { it.label },
+                            onSelect = onSetThemeMode,
+                            position = SegmentPosition.TOP,
+                            rowTagPrefix = "settings_theme"
+                        )
+                        SettingsColorPresetRow(
+                            selected = preferences.themeColorPreset,
+                            onSelect = onSetThemeColorPreset,
+                            position = SegmentPosition.MIDDLE
+                        )
+                        SettingsSegmentedChoiceRow(
+                            title = "Font Size",
+                            subtitle = "Scale typography across lists, titles, and pills",
+                            icon = Icons.Rounded.FormatSize,
+                            iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            options = AppFontSizePreset.entries,
+                            selected = preferences.fontSizePreset,
+                            labelFor = { it.label },
+                            onSelect = onSetFontSizePreset,
+                            position = SegmentPosition.MIDDLE,
+                            rowTagPrefix = "settings_font_size"
+                        )
+                        SettingsSegmentedChoiceRow(
+                            title = "Layout Density",
+                            subtitle = if (preferences.spacingDensity == UiDensityMode.COMPACT) {
+                                "Compact spacing for denser lists & cards"
+                            } else {
+                                "Relaxed expressive spacing (default)"
+                            },
+                            icon = Icons.Rounded.ViewAgenda,
+                            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            options = UiDensityMode.entries,
+                            selected = preferences.spacingDensity,
+                            labelFor = { it.label },
+                            onSelect = onSetSpacingDensity,
+                            position = SegmentPosition.MIDDLE,
+                            rowTagPrefix = "settings_density"
+                        )
+                        SettingsToggleRow(
+                            title = "Connected List Boxes",
+                            subtitle = "Join adjacent task cards tightly with rounded outer corners",
+                            icon = Icons.Rounded.ViewStream,
+                            iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            checked = preferences.groupedListCards,
+                            onCheckedChange = onSetGroupedListCards,
+                            position = SegmentPosition.BOTTOM,
+                            switchTag = "settings_connected_cards_switch"
+                        )
+                    }
+                }
+            }
+
+            SettingsCategory.FOCUS_SCHEDULING -> {
+                item {
+                    SettingsGroupSection(title = "Default Pomodoro Plan") {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            StepperSettingRow(
+                                title = "Work Period Length",
+                                subtitle = "Focus block duration (5 – 90 min)",
+                                valueLabel = "${preferences.defaultWorkMinutes}m",
+                                icon = Icons.Rounded.Timer,
+                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                canDecrement = preferences.defaultWorkMinutes > 5,
+                                canIncrement = preferences.defaultWorkMinutes < 90,
+                                onDecrement = {
+                                    haptics.sliderStep()
+                                    onSetDefaultWorkMinutes((preferences.defaultWorkMinutes - 5).coerceIn(5, 90))
+                                },
+                                onIncrement = {
+                                    haptics.sliderStep()
+                                    onSetDefaultWorkMinutes((preferences.defaultWorkMinutes + 5).coerceIn(5, 90))
+                                },
+                                position = SegmentPosition.TOP,
+                                minusTag = "work_minutes_minus",
+                                plusTag = "work_minutes_plus"
+                            )
+                            StepperSettingRow(
+                                title = "Break Length",
+                                subtitle = "Rest interval between work blocks (1 – 30 min)",
+                                valueLabel = "${preferences.defaultBreakMinutes}m",
+                                icon = Icons.Rounded.Bolt,
+                                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                canDecrement = preferences.defaultBreakMinutes > 1,
+                                canIncrement = preferences.defaultBreakMinutes < 30,
+                                onDecrement = {
+                                    haptics.sliderStep()
+                                    onSetDefaultBreakMinutes((preferences.defaultBreakMinutes - 1).coerceIn(1, 30))
+                                },
+                                onIncrement = {
+                                    haptics.sliderStep()
+                                    onSetDefaultBreakMinutes((preferences.defaultBreakMinutes + 1).coerceIn(1, 30))
+                                },
+                                position = SegmentPosition.MIDDLE,
+                                minusTag = "break_minutes_minus",
+                                plusTag = "break_minutes_plus"
+                            )
+                            StepperSettingRow(
+                                title = "Work Periods",
+                                subtitle = "Default focus cycles per work item (1 – 12)",
+                                valueLabel = "${preferences.defaultWorkPeriods}",
+                                icon = Icons.Rounded.Refresh,
+                                iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                canDecrement = preferences.defaultWorkPeriods > 1,
+                                canIncrement = preferences.defaultWorkPeriods < 12,
+                                onDecrement = {
+                                    haptics.sliderStep()
+                                    onSetDefaultWorkPeriods((preferences.defaultWorkPeriods - 1).coerceIn(1, 12))
+                                },
+                                onIncrement = {
+                                    haptics.sliderStep()
+                                    onSetDefaultWorkPeriods((preferences.defaultWorkPeriods + 1).coerceIn(1, 12))
+                                },
+                                position = SegmentPosition.BOTTOM,
+                                minusTag = "work_periods_minus",
+                                plusTag = "work_periods_plus"
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    val totalMinutes = preferences.defaultWorkPeriods * preferences.defaultWorkMinutes +
+                        (preferences.defaultWorkPeriods - 1).coerceAtLeast(0) * preferences.defaultBreakMinutes
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Reset to 25m / 5m • 2 periods")
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Session Preview • ${totalMinutes}m total",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${preferences.defaultWorkPeriods} work period(s) of ${preferences.defaultWorkMinutes}m with ${preferences.defaultBreakMinutes}m breaks between periods.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.select()
+                                    onResetFocusDefaults()
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("reset_focus_defaults_button")
+                            ) {
+                                Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Reset to 25m / 5m • 2 periods")
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    SettingsGroupSection(title = "Schedule & Feedback") {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            SettingsToggleRow(
+                                title = "Keep overdue on original dates",
+                                subtitle = "Show overdue items under past dates in Schedule",
+                                icon = Icons.Rounded.History,
+                                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                checked = preferences.keepOverdueOnOriginalDate,
+                                onCheckedChange = onSetKeepOverdueOnOriginalDate,
+                                position = SegmentPosition.TOP,
+                                switchTag = "settings_keep_overdue_original_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "Hide overdue in Focus Switcher",
+                                subtitle = "Omit overdue tasks from Focus quick switch",
+                                icon = Icons.Rounded.VisibilityOff,
+                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                checked = preferences.hideOverdueInFocusSwitcher,
+                                onCheckedChange = onSetHideOverdueInFocusSwitcher,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_hide_overdue_switcher_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "Haptic Feedback",
+                                subtitle = "Tactile response on buttons, timers, and sliders",
+                                icon = Icons.Rounded.Vibration,
+                                iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                checked = preferences.hapticsEnabled,
+                                onCheckedChange = onSetHapticsEnabled,
+                                position = SegmentPosition.BOTTOM,
+                                switchTag = "settings_haptics_switch"
+                            )
+                        }
+                    }
+                }
+            }
+
+            SettingsCategory.LIVE_UPDATES -> {
+                val liveUpdatesSubtitle = when {
+                    !hasNotificationPermission -> "Notifications off • Tap to allow Live Updates"
+                    Build.VERSION.SDK_INT >= 36 && canPostPromotedLiveUpdates -> "Android 16 Promoted Live Updates active"
+                    Build.VERSION.SDK_INT >= 36 -> "Tap to promote Live Updates on lock screen"
+                    else -> "Live ongoing Pomodoro notifications enabled"
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SettingsNavigationRow(
+                            title = if (hasNotificationPermission) "Live Session Notifications" else "Enable Notifications",
+                            subtitle = liveUpdatesSubtitle,
+                            icon = Icons.Rounded.NotificationsActive,
+                            iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            position = SegmentPosition.TOP,
+                            onClick = {
+                                if (!hasNotificationPermission) {
+                                    onRequestNotificationPermission()
+                                } else {
+                                    onOpenLiveUpdateSettings()
+                                }
+                            },
+                            modifier = Modifier.testTag("settings_live_updates_row")
+                        )
+                        SettingsToggleRow(
+                            title = "Session Transition Alerts",
+                            subtitle = "Alert 1 minute before work or break periods end",
+                            icon = Icons.Rounded.Alarm,
+                            iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            checked = preferences.liveUpdateAlertsEnabled,
+                            onCheckedChange = onSetLiveUpdateAlertsEnabled,
+                            position = SegmentPosition.BOTTOM,
+                            switchTag = "settings_live_alerts_switch"
+                        )
+                    }
+                }
+            }
+
+            SettingsCategory.SMART_CAPTURE_AI -> {
+                item {
+                    SettingsGroupSection(title = "Quick Capture & Suggestions") {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            SettingsToggleRow(
+                                title = "Quick Capture FAB",
+                                subtitle = "Open Quick Capture from the main floating button",
+                                icon = Icons.Rounded.Bolt,
+                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                checked = preferences.useQuickCaptureFab,
+                                onCheckedChange = onSetUseQuickCaptureFab,
+                                position = SegmentPosition.TOP,
+                                switchTag = "settings_quick_capture_fab_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "Workload & Focus Suggestions",
+                                subtitle = "Show daily work order briefing on Today & coaching banner on Focus",
+                                icon = Icons.Rounded.TipsAndUpdates,
+                                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                checked = preferences.workloadSuggestionsEnabled,
+                                onCheckedChange = onSetWorkloadSuggestionsEnabled,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_workload_suggestions_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "AICore-Powered Suggestions",
+                                subtitle = if (preferences.workloadSuggestionsEnabled) {
+                                    "Use on-device AICore when available; turn off for local Smart Plan & Coach"
+                                } else {
+                                    "Enable Workload & Focus Suggestions above to configure AICore"
+                                },
+                                icon = Icons.Rounded.Psychology,
+                                iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                checked = preferences.aiCoreSuggestionsEnabled,
+                                onCheckedChange = onSetAiCoreSuggestionsEnabled,
+                                enabled = preferences.workloadSuggestionsEnabled,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_aicore_suggestions_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "On-Device Task Enhancement",
+                                subtitle = "Refine quick-captured tasks locally when supported",
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                checked = preferences.smartCaptureAiEnabled,
+                                onCheckedChange = onSetSmartCaptureAiEnabled,
+                                position = SegmentPosition.BOTTOM,
+                                switchTag = "settings_smart_capture_switch"
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    AiCoreStatusSection(
+                        diagnosticInfo = aiCoreInfo,
+                        isChecking = isCheckingAiCore,
+                        onRecheck = onRecheckAiCore
+                    )
+                }
+            }
+
+            SettingsCategory.ACCOUNT_SYNC -> {
+                val initials = (userDisplayName?.firstOrNull()
+                    ?: userEmail?.firstOrNull()
+                    ?: 'T').uppercaseChar().toString()
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SettingsProfileRow(
+                            initials = initials,
+                            photoUrl = userPhotoUrl,
+                            displayName = userDisplayName?.takeIf { it.isNotBlank() } ?: "TaskPulse Account",
+                            email = userEmail?.takeIf { it.isNotBlank() } ?: "Signed in",
+                            position = SegmentPosition.TOP
+                        )
+                        SettingsActionRow(
+                            title = "Sign out",
+                            subtitle = "Clear local widget snapshot and sign out of this device",
+                            icon = Icons.AutoMirrored.Rounded.Logout,
+                            iconContainerColor = MaterialTheme.colorScheme.errorContainer,
+                            iconTint = MaterialTheme.colorScheme.onErrorContainer,
+                            titleColor = MaterialTheme.colorScheme.error,
+                            position = SegmentPosition.BOTTOM,
+                            onClick = onSignOut,
+                            modifier = Modifier.testTag("sign_out_button")
+                        )
                     }
                 }
             }
@@ -746,7 +1141,7 @@ private fun FocusDefaultsSubpage(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AiCoreStatusSubpage(
+private fun AiCoreStatusSection(
     diagnosticInfo: AiCoreDiagnosticInfo?,
     isChecking: Boolean,
     onRecheck: () -> Unit
@@ -775,14 +1170,8 @@ private fun AiCoreStatusSubpage(
         else -> Icons.Rounded.Memory
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .widthIn(max = 680.dp)
-            .fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        item {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SettingsGroupSection(title = "On-Device AI Status") {
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -865,35 +1254,33 @@ private fun AiCoreStatusSubpage(
             }
         }
 
-        item {
-            SettingsGroupSection(title = "Environment Details") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SettingsInfoRow(
-                        title = "Device Hardware",
-                        subtitle = diagnosticInfo?.deviceModel ?: Build.MODEL.orEmpty().ifBlank { "Android Device" },
-                        icon = Icons.Rounded.Smartphone,
-                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        position = SegmentPosition.TOP
-                    )
-                    SettingsInfoRow(
-                        title = "Operating System",
-                        subtitle = diagnosticInfo?.androidVersionLabel
-                            ?: "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT} (API ${Build.VERSION.SDK_INT})",
-                        icon = Icons.Rounded.Info,
-                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        position = SegmentPosition.MIDDLE
-                    )
-                    SettingsInfoRow(
-                        title = "Local Rule Parser",
-                        subtitle = "Always ready — parses #projects, dates, deadlines, and durations offline",
-                        icon = Icons.Rounded.Bolt,
-                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        position = SegmentPosition.BOTTOM
-                    )
-                }
+        SettingsGroupSection(title = "Environment Details") {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SettingsInfoRow(
+                    title = "Device Hardware",
+                    subtitle = diagnosticInfo?.deviceModel ?: Build.MODEL.orEmpty().ifBlank { "Android Device" },
+                    icon = Icons.Rounded.Smartphone,
+                    iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    position = SegmentPosition.TOP
+                )
+                SettingsInfoRow(
+                    title = "Operating System",
+                    subtitle = diagnosticInfo?.androidVersionLabel
+                        ?: "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT} (API ${Build.VERSION.SDK_INT})",
+                    icon = Icons.Rounded.Info,
+                    iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    position = SegmentPosition.MIDDLE
+                )
+                SettingsInfoRow(
+                    title = "Local Rule Parser",
+                    subtitle = "Always ready — parses #projects, dates, deadlines, and durations offline",
+                    icon = Icons.Rounded.Bolt,
+                    iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                    position = SegmentPosition.BOTTOM
+                )
             }
         }
     }
@@ -1095,7 +1482,8 @@ private fun SettingsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     position: SegmentPosition,
-    switchTag: String
+    switchTag: String,
+    enabled: Boolean = true
 ) {
     val shape = segmentShape(position)
     Surface(
@@ -1104,7 +1492,8 @@ private fun SettingsToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .alpha(if (enabled) 1f else 0.52f)
     ) {
         Row(
             modifier = Modifier
@@ -1135,6 +1524,7 @@ private fun SettingsToggleRow(
             }
             Switch(
                 checked = checked,
+                enabled = enabled,
                 onCheckedChange = onCheckedChange,
                 modifier = Modifier.testTag(switchTag)
             )

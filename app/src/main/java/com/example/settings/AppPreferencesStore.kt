@@ -82,7 +82,9 @@ data class UserPreferences(
     val spacingDensity: UiDensityMode = UiDensityMode.RELAXED,
     val groupedListCards: Boolean = false,
     val fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM,
-    val useQuickCaptureFab: Boolean = false
+    val useQuickCaptureFab: Boolean = false,
+    val workloadSuggestionsEnabled: Boolean = true,
+    val aiCoreSuggestionsEnabled: Boolean = true
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -103,6 +105,8 @@ class AppPreferencesStore(private val context: Context) {
         val GROUPED_LIST_CARDS = booleanPreferencesKey("grouped_list_cards")
         val FONT_SIZE_PRESET = stringPreferencesKey("font_size_preset")
         val USE_QUICK_CAPTURE_FAB = booleanPreferencesKey("use_quick_capture_fab")
+        val WORKLOAD_SUGGESTIONS_ENABLED = booleanPreferencesKey("workload_suggestions_enabled")
+        val AICORE_SUGGESTIONS_ENABLED = booleanPreferencesKey("aicore_suggestions_enabled")
     }
 
     val preferences: Flow<UserPreferences> = context.taskPulseDataStore.data
@@ -202,6 +206,14 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.USE_QUICK_CAPTURE_FAB] = enabled }
     }
 
+    suspend fun setWorkloadSuggestionsEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.WORKLOAD_SUGGESTIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setAiCoreSuggestionsEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.AICORE_SUGGESTIONS_ENABLED] = enabled }
+    }
+
     suspend fun resetFocusDefaults() {
         context.taskPulseDataStore.edit {
             it[Keys.DEFAULT_WORK_MINUTES] = 25
@@ -228,7 +240,9 @@ class AppPreferencesStore(private val context: Context) {
                 spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY]),
                 groupedListCards = prefs[Keys.GROUPED_LIST_CARDS] ?: false,
                 fontSizePreset = AppFontSizePreset.safeValueOf(prefs[Keys.FONT_SIZE_PRESET]),
-                useQuickCaptureFab = prefs[Keys.USE_QUICK_CAPTURE_FAB] ?: false
+                useQuickCaptureFab = prefs[Keys.USE_QUICK_CAPTURE_FAB] ?: false,
+                workloadSuggestionsEnabled = prefs[Keys.WORKLOAD_SUGGESTIONS_ENABLED] ?: true,
+                aiCoreSuggestionsEnabled = prefs[Keys.AICORE_SUGGESTIONS_ENABLED] ?: true
             )
         }
     }

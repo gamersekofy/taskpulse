@@ -610,6 +610,7 @@ fun WorkItemExpressiveCard(
     onDuplicate: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     readOnly: Boolean = false,
+    compactMetadata: Boolean = false,
     cardPosition: CardGroupPosition = CardGroupPosition.SINGLE,
     modifier: Modifier = Modifier
 ) {
@@ -747,13 +748,15 @@ fun WorkItemExpressiveCard(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (project != null) accent else MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (!compactMetadata) {
+                                Text(
+                                    text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (project != null) accent else MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -955,31 +958,48 @@ fun WorkItemExpressiveCard(
                     if (item.scheduledStartMillis > 0L) {
                         val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
                         val scheduleMissed = isOverdue && item.scheduledStartMillis < startOfTodayMillis
-                        MetaPill(
-                            icon = Icons.Rounded.Schedule,
-                            text = TimeFormatting.formatScheduleWindow(
-                                startMillis = item.scheduledStartMillis,
-                                durationMinutes = item.totalPomodoroMinutes,
-                                nowMillis = nowMillis,
-                                scheduleHasTime = item.scheduleHasTime,
-                                is24Hour = is24Hour
-                            ),
-                            containerColor = if (scheduleMissed) {
-                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (scheduleMissed) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                        val formattedSchedule = TimeFormatting.formatScheduleWindow(
+                            startMillis = item.scheduledStartMillis,
+                            durationMinutes = item.totalPomodoroMinutes,
+                            nowMillis = nowMillis,
+                            scheduleHasTime = item.scheduleHasTime,
+                            is24Hour = is24Hour
                         )
+                        val scheduleBg = if (scheduleMissed) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                        val scheduleFg = if (scheduleMissed) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        if (compactMetadata) {
+                            CompactIconMetaPill(
+                                icon = Icons.Rounded.Schedule,
+                                contentDescription = formattedSchedule,
+                                containerColor = scheduleBg,
+                                contentColor = scheduleFg,
+                                modifier = Modifier.testTag("compact_schedule_pill_${item.id}")
+                            )
+                        } else {
+                            MetaPill(
+                                icon = Icons.Rounded.Schedule,
+                                text = formattedSchedule,
+                                containerColor = scheduleBg,
+                                contentColor = scheduleFg
+                            )
+                        }
                     }
 
                     MetaPill(
                         icon = if (isRunning && isBreak) Icons.Rounded.Coffee else Icons.Rounded.Timer,
                         text = when {
+                            compactMetadata && (isRunning || item.phaseElapsedSeconds > 0L || item.elapsedSeconds > 0L) ->
+                                TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
+                            compactMetadata ->
+                                "${snap.totalWorkPeriods}×${item.effectiveWorkMinutes}m"
                             isRunning && isBreak ->
                                 "Break ${snap.currentPeriodIndex} • ${TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)} left"
                             isRunning || item.phaseElapsedSeconds > 0L || item.elapsedSeconds > 0L ->
@@ -991,26 +1011,34 @@ fun WorkItemExpressiveCard(
                     )
 
                     if (item.isRecurring) {
-                        MetaPill(
-                            icon = Icons.Rounded.Repeat,
-                            text = item.recurrenceSummary()
-                        )
-                        item.recurrenceBoundBadge()?.let { boundLabel ->
-                            MetaPill(
-                                icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.EventRepeat,
-                                text = boundLabel,
-                                containerColor = if (item.recurrenceSeriesFinished) {
-                                    MaterialTheme.colorScheme.tertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                contentColor = if (item.recurrenceSeriesFinished) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.testTag("recurrence_bound_badge_${item.id}")
+                        if (compactMetadata) {
+                            CompactIconMetaPill(
+                                icon = Icons.Rounded.Repeat,
+                                contentDescription = item.recurrenceSummary(),
+                                modifier = Modifier.testTag("compact_repeat_pill_${item.id}")
                             )
+                        } else {
+                            MetaPill(
+                                icon = Icons.Rounded.Repeat,
+                                text = item.recurrenceSummary()
+                            )
+                            item.recurrenceBoundBadge()?.let { boundLabel ->
+                                MetaPill(
+                                    icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.EventRepeat,
+                                    text = boundLabel,
+                                    containerColor = if (item.recurrenceSeriesFinished) {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (item.recurrenceSeriesFinished) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.testTag("recurrence_bound_badge_${item.id}")
+                                )
+                            }
                         }
                     }
 
@@ -1218,6 +1246,33 @@ fun MetaPill(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
+fun CompactIconMetaPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(13.dp)
             )
         }
     }

@@ -32,8 +32,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Folder
@@ -293,6 +295,8 @@ private fun AuthenticatedTaskPulse(
     val hideOverdueInToday by viewModel.hideOverdueInToday.collectAsStateWithLifecycle()
     val searchFilter by viewModel.searchFilter.collectAsStateWithLifecycle()
     val selectedFocusItemId by viewModel.selectedFocusItemId.collectAsStateWithLifecycle()
+    val workloadInsightState by viewModel.workloadInsightState.collectAsStateWithLifecycle()
+    val focusCoachingState by viewModel.focusCoachingState.collectAsStateWithLifecycle()
     val saveableStateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -522,13 +526,22 @@ private fun AuthenticatedTaskPulse(
                         .onSizeChanged { bottomNavHeightPx = it.height }
                 }
             ) {
+                val isCompactHeightRail = useNavRail && configuration.screenHeightDp < 520
                 Box(
                     modifier = if (useNavRail) {
                         Modifier
                             .windowInsetsPadding(
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)
                             )
-                            .padding(top = 64.dp)
+                            .then(
+                                if (isCompactHeightRail) {
+                                    Modifier
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(top = 8.dp, bottom = 8.dp)
+                                } else {
+                                    Modifier.padding(top = 64.dp)
+                                }
+                            )
                     } else {
                         Modifier.windowInsetsPadding(
                             WindowInsets.navigationBars
@@ -846,7 +859,23 @@ private fun AuthenticatedTaskPulse(
                                     isAndroid16OrAbove = Build.VERSION.SDK_INT >= 36,
                                     selectedFocusItemId = selectedFocusItemId,
                                     hideOverdueInFocusSwitcher = userPrefs.hideOverdueInFocusSwitcher,
-                                    smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
+                                    workloadSuggestionsEnabled = userPrefs.workloadSuggestionsEnabled,
+                                    aiCoreSuggestionsEnabled = userPrefs.aiCoreSuggestionsEnabled,
+                                    cachedFocusCoaching = focusCoachingState.coaching,
+                                    isFocusCoachingLoading = focusCoachingState.isLoading,
+                                    onRequestFocusCoaching = { activeItem, openTodayCount, overdueCount, completedTodayCount, focusedTodayMinutes ->
+                                        viewModel.ensureFocusCoaching(
+                                            activeOrTopItem = activeItem,
+                                            data = data,
+                                            nowMillis = nowMillis,
+                                            openTodayCount = openTodayCount,
+                                            overdueCount = overdueCount,
+                                            completedTodayCount = completedTodayCount,
+                                            focusedTodayMinutes = focusedTodayMinutes,
+                                            suggestionsEnabled = userPrefs.workloadSuggestionsEnabled,
+                                            aiCoreEnabled = userPrefs.aiCoreSuggestionsEnabled
+                                        )
+                                    },
                                     onSelectFocusItem = viewModel::selectFocusCandidate,
                                     onRequestNotificationPermission = requestNotificationPermission,
                                     onOpenLiveUpdateSettings = {
@@ -893,7 +922,20 @@ private fun AuthenticatedTaskPulse(
                                         quickCaptureDefaultProjectId = null
                                         showQuickCaptureSheet = true
                                     },
-                                    smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
+                                    workloadSuggestionsEnabled = userPrefs.workloadSuggestionsEnabled,
+                                    aiCoreSuggestionsEnabled = userPrefs.aiCoreSuggestionsEnabled,
+                                    cachedWorkloadInsight = workloadInsightState.insight,
+                                    isWorkloadInsightLoading = workloadInsightState.isLoading,
+                                    onRequestWorkloadInsight = { forceRefresh ->
+                                        viewModel.ensureWorkloadInsight(
+                                            data = data,
+                                            nowMillis = nowMillis,
+                                            hideOverdue = hideOverdueInToday,
+                                            suggestionsEnabled = userPrefs.workloadSuggestionsEnabled,
+                                            aiCoreEnabled = userPrefs.aiCoreSuggestionsEnabled,
+                                            forceRefresh = forceRefresh
+                                        )
+                                    },
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
@@ -1184,6 +1226,8 @@ private fun AuthenticatedTaskPulse(
             onSetKeepOverdueOnOriginalDate = { enabled -> scope.launch { prefsStore.setKeepOverdueOnOriginalDate(enabled) } },
             onSetHideOverdueInFocusSwitcher = { enabled -> scope.launch { prefsStore.setHideOverdueInFocusSwitcher(enabled) } },
             onSetSmartCaptureAiEnabled = { enabled -> scope.launch { prefsStore.setSmartCaptureAiEnabled(enabled) } },
+            onSetWorkloadSuggestionsEnabled = { enabled -> scope.launch { prefsStore.setWorkloadSuggestionsEnabled(enabled) } },
+            onSetAiCoreSuggestionsEnabled = { enabled -> scope.launch { prefsStore.setAiCoreSuggestionsEnabled(enabled) } },
             onSetLiveUpdateAlertsEnabled = { enabled -> scope.launch { prefsStore.setLiveUpdateAlertsEnabled(enabled) } },
             onSetThemeMode = { mode -> scope.launch { prefsStore.setThemeMode(mode) } },
             onSetThemeColorPreset = { preset -> scope.launch { prefsStore.setThemeColorPreset(preset) } },

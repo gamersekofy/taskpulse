@@ -13,6 +13,7 @@ import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
+import com.example.shared.TodayProgressCalculator
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.TextPart
@@ -517,12 +518,31 @@ object AiCoreTaskEnhancer {
         }
     }
 
-    fun buildLocalWorkloadInsight(
+    suspend fun isAiCoreAvailableOnDevice(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return withContext(Dispatchers.IO) {
+            withTimeoutOrNull(1500L) {
+                try {
+                    Generation.getClient().checkStatus() == FeatureStatus.AVAILABLE
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    false
+                }
+            } ?: false
+        }
+    }
+
+    internal data class TodayScopedCandidates(
+        val rankedItems: List<WorkItem>,
+        val overdueIds: Set<String>
+    )
+
+    internal fun selectTodayScopedCandidates(
         workItems: List<WorkItem>,
-        projects: List<Project>,
         nowMillis: Long,
         hideOverdue: Boolean = false
-    ): AiWorkloadInsight {
+    ): TodayScopedCandidates {
         val sharedItems = workItems.map { it.toShared() }
         val agenda = SharedWorkspaceFilter.buildTodayAgenda(
             activeWorkItems = sharedItems,
@@ -530,28 +550,37 @@ object AiCoreTaskEnhancer {
         )
         val todayOpenIds = agenda.todayItems.map { it.id }.toSet()
         val overdueOpenIds = if (hideOverdue) emptySet() else agenda.overdueItems.map { it.id }.toSet()
-        val relevant = workItems.filter { it.statusEnum != WorkStatus.DONE && (it.id in todayOpenIds || it.id in overdueOpenIds) }
-            .ifEmpty {
-                val byId = workItems.associateBy { it.id }
-                ProjectStatsCalculator.selectFocusCandidates(
-                    workItems = sharedItems,
-                    nowMillis = nowMillis,
-                    maxCount = 5,
-                    includeOverdue = !hideOverdue
-                ).mapNotNull { byId[it.id] }
-            }
-
-        val totalMins = relevant.sumOf { item ->
-            item.effectiveWorkPeriods.toLong() * item.effectiveWorkMinutes.toLong()
+        val relevant = workItems.filter {
+            it.statusEnum != WorkStatus.DONE && (it.id in todayOpenIds || it.id in overdueOpenIds)
         }
         val ranked = relevant.sortedWith(
             compareByDescending<WorkItem> { it.statusEnum == WorkStatus.IN_PROGRESS }
                 .thenByDescending { it.statusEnum == WorkStatus.PAUSED }
-                .thenByDescending { it.id in overdueOpenIds }
                 .thenByDescending { it.priority == "HIGH" }
+                .thenByDescending { it.id in overdueOpenIds }
                 .thenBy { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
                 .thenBy { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else Long.MAX_VALUE }
         )
+        return TodayScopedCandidates(rankedItems = ranked, overdueIds = overdueOpenIds)
+    }
+
+    fun buildLocalWorkloadInsight(
+        workItems: List<WorkItem>,
+        projects: List<Project>,
+        nowMillis: Long,
+        hideOverdue: Boolean = false
+    ): AiWorkloadInsight {
+        val scoped = selectTodayScopedCandidates(
+            workItems = workItems,
+            nowMillis = nowMillis,
+            hideOverdue = hideOverdue
+        )
+        val ranked = scoped.rankedItems
+        val overdueOpenIds = scoped.overdueIds
+
+        val totalMins = ranked.sumOf { item ->
+            item.remainingPomodoroMinutes(nowMillis).coerceAtLeast(1L)
+        }
 
         val top = ranked.firstOrNull()
         val second = ranked.getOrNull(1)
@@ -560,22 +589,29 @@ object AiCoreTaskEnhancer {
                 recommendedItemId = null,
                 recommendedTitle = null,
                 headline = "Clear day ahead",
-                rationale = "No open sessions queued right now. Capture a quick task to build momentum.",
+                rationale = if (hideOverdue) {
+                    "Nothing scheduled for today. Unhide overdue items or add a session to plan today."
+                } else {
+                    "No open tasks on today's schedule. Add or capture something whenever you're ready."
+                },
                 totalPlannedMinutes = 0L,
                 usedAiCore = false
             )
         }
         val projName = projects.firstOrNull { it.id == top.projectId }?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
         val compactDur = SharedTimeFormatting.formatMinutesCompact(totalMins.coerceAtLeast(top.effectiveWorkMinutes.toLong()))
-        val headline = if (ranked.size == 1) {
-            "1 priority task ($compactDur)"
-        } else {
-            "${ranked.size} queued • $compactDur total"
+        val headline = when {
+            top.statusEnum == WorkStatus.IN_PROGRESS -> "Finish \"${top.title}\" next"
+            top.statusEnum == WorkStatus.PAUSED -> "Resume \"${top.title}\""
+            ranked.size == 1 -> "1 task left today ($compactDur)"
+            else -> "${ranked.size} left today • $compactDur"
         }
+        val overduePrefix = if (top.id in overdueOpenIds) "overdue • " else ""
         val rationale = if (second != null) {
-            "Start with \"${top.title}\" ($projName), then move to \"${second.title}\"."
+            "Start with \"${top.title}\" ($overduePrefix$projName), then queue \"${second.title}\"."
         } else {
-            "Start with \"${top.title}\" in $projName (${top.effectiveWorkPeriods}×${top.effectiveWorkMinutes}m)."
+            val remainingMins = top.remainingPomodoroMinutes(nowMillis).coerceAtLeast(top.effectiveWorkMinutes.toLong())
+            "Start \"${top.title}\" in $projName (${top.effectiveWorkPeriods}×${top.effectiveWorkMinutes}m, ${remainingMins}m left)."
         }
         return AiWorkloadInsight(
             recommendedItemId = top.id,
@@ -598,31 +634,45 @@ object AiCoreTaskEnhancer {
         if (!aiEnabled || local.recommendedItemId == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return local
         }
-        val candidates = workItems
-            .filter { it.statusEnum != WorkStatus.DONE }
-            .sortedBy { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
-            .take(6)
+        val scoped = selectTodayScopedCandidates(
+            workItems = workItems,
+            nowMillis = nowMillis,
+            hideOverdue = hideOverdue
+        )
+        val candidates = scoped.rankedItems.take(6)
         if (candidates.isEmpty()) return local
 
-        val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(nowMillis)
+        val sharedItems = workItems.map { it.toShared() }
+        val progress = TodayProgressCalculator.compute(sharedItems, nowMillis)
+        val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", Locale.US).format(nowMillis)
         val projectNames = projects.associate { it.id to it.name }
         val taskLines = candidates.joinToString("\n") { item ->
             val proj = projectNames[item.projectId] ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
-            val mins = item.effectiveWorkPeriods * item.effectiveWorkMinutes
-            val due = if (item.deadlineMillis > 0L) SimpleDateFormat("MMM d HH:mm", Locale.US).format(item.deadlineMillis) else "none"
-            "- id=${item.id} | ${item.title} | proj=$proj | prio=${item.priority} | due=$due | est=${mins}m"
+            val minsLeft = item.remainingPomodoroMinutes(nowMillis).coerceAtLeast(item.effectiveWorkMinutes.toLong())
+            val snap = item.computePomodoroSnapshot(nowMillis)
+            val due = if (item.deadlineMillis > 0L) {
+                SharedTimeFormatting.formatDateTime(item.deadlineMillis, hasTime = item.deadlineHasTime)
+            } else {
+                "none"
+            }
+            val scopeTag = if (item.id in scoped.overdueIds) "OVERDUE" else "TODAY"
+            val cadence = if (item.isRecurring) item.recurrenceSummary() else "once"
+            "- id=${item.id} | title=${item.title} | proj=$proj | scope=$scopeTag | status=${item.status} | prio=${item.priority} | period=${snap.currentPeriodIndex}/${snap.totalWorkPeriods} | minsLeft=${minsLeft}m | due=$due | repeat=$cadence"
         }
         val prompt = """
-            You are an on-device task coach. Pick the best task to work on next and suggest work order briefly.
-            Output ONLY raw JSON: {"recommendedId":"id","headline":"3-5 words","rationale":"1 concise sentence under 18 words"}
+            You are TaskPulse's practical daily coach. Only consider the TODAY/OVERDUE tasks listed below (never invent other tasks).
+            Choose recommendedId and suggest a realistic work order that references exact task titles, projects, deadlines, or remaining minutes.
+            NEVER use vague boilerplate like "high-priority, time-sensitive task" or "needs immediate attention". Be concrete and motivating.
+            Output ONLY raw JSON: {"recommendedId":"id","headline":"3-6 words","rationale":"1 crisp sentence under 24 words"}
             Now: $nowStr
-            Open tasks:
+            Today progress: ${progress.doneCount}/${progress.totalCount} done, ${progress.focusedTodayMinutes}m focused today, ${progress.plannedMinutesLeft}m left.
+            Today candidates:
             $taskLines
         """.trimIndent()
 
         val rawJson = withContext(Dispatchers.IO) {
             withTimeoutOrNull(AICORE_TIMEOUT_MS) {
-                AiCoreClientHelper.promptRawJson(prompt, maxTokens = 160)
+                AiCoreClientHelper.promptRawJson(prompt, maxTokens = 180)
             }
         } ?: return local
 
@@ -663,24 +713,48 @@ object AiCoreTaskEnhancer {
         activeOrTopItem: WorkItem?,
         openTodayCount: Int,
         overdueCount: Int,
-        completedTodayCount: Int
+        completedTodayCount: Int,
+        projectName: String? = null,
+        focusedTodayMinutes: Long = 0L,
+        nowMillis: Long = System.currentTimeMillis()
     ): AiFocusCoaching {
+        val snap = activeOrTopItem?.computePomodoroSnapshot(nowMillis)
+        val projectTag = projectName?.takeIf { it.isNotBlank() }
         val headline = when {
-            activeOrTopItem?.statusEnum == WorkStatus.IN_PROGRESS -> "Stay locked in"
-            completedTodayCount >= 3 -> "Strong streak"
-            overdueCount > 0 -> "Tackle priority first"
-            openTodayCount == 0 -> "Focus anytime"
-            else -> "Ready when you are"
+            activeOrTopItem?.statusEnum == WorkStatus.IN_PROGRESS && snap?.currentPhase?.name == "BREAK" ->
+                "Recharge before period ${(snap.currentPeriodIndex + 1).coerceAtMost(snap.totalWorkPeriods)}"
+            activeOrTopItem?.statusEnum == WorkStatus.IN_PROGRESS ->
+                "Period ${snap?.currentPeriodIndex ?: 1} of ${snap?.totalWorkPeriods ?: 2}"
+            activeOrTopItem?.statusEnum == WorkStatus.PAUSED ->
+                "Pick up \"${activeOrTopItem.title}\""
+            completedTodayCount >= 3 ->
+                "$completedTodayCount done • Keep rolling"
+            overdueCount > 0 ->
+                "Clear overdue pressure"
+            openTodayCount == 0 ->
+                "Quiet focus queue"
+            else ->
+                "Ready for ${projectTag ?: "first block"}"
         }
         val message = when {
-            activeOrTopItem?.statusEnum == WorkStatus.IN_PROGRESS ->
-                "Stay with \"${activeOrTopItem.title}\"—one uninterrupted block builds fast momentum."
+            activeOrTopItem?.statusEnum == WorkStatus.IN_PROGRESS && snap != null -> {
+                val minsLeft = ((snap.phaseRemainingSeconds + 59L) / 60L).coerceAtLeast(1L)
+                val ctx = projectTag?.let { " in $it" } ?: ""
+                "Stay with \"${activeOrTopItem.title}\"$ctx — ${minsLeft}m left in this block."
+            }
+            activeOrTopItem?.statusEnum == WorkStatus.PAUSED -> {
+                val minsLeft = activeOrTopItem.remainingPomodoroMinutes(nowMillis).coerceAtLeast(1L)
+                "Resume \"${activeOrTopItem.title}\" with ${minsLeft}m remaining to keep today moving."
+            }
             activeOrTopItem != null && overdueCount > 0 ->
-                "Start \"${activeOrTopItem.title}\" now to chip away at $overdueCount overdue item(s)."
-            activeOrTopItem != null ->
-                "Begin with \"${activeOrTopItem.title}\" (${activeOrTopItem.effectiveWorkMinutes}m focus block)."
+                "Knocking out \"${activeOrTopItem.title}\" clears your urgent queue ($overdueCount overdue)."
+            activeOrTopItem != null -> {
+                val ctx = projectTag?.let { " ($it)" } ?: ""
+                val streak = if (focusedTodayMinutes > 0L) " • ${focusedTodayMinutes}m logged today" else ""
+                "One ${activeOrTopItem.effectiveWorkMinutes}m block on \"${activeOrTopItem.title}\"$ctx gets it rolling$streak."
+            }
             else ->
-                "Add or pick a quick session to keep your daily focus streak moving."
+                "Capture or schedule a task whenever you're ready for a fresh focus sprint."
         }
         return AiFocusCoaching(
             headline = headline,
@@ -694,22 +768,38 @@ object AiCoreTaskEnhancer {
         openTodayCount: Int,
         overdueCount: Int,
         completedTodayCount: Int,
-        aiEnabled: Boolean = true
+        aiEnabled: Boolean = true,
+        projectName: String? = null,
+        focusedTodayMinutes: Long = 0L,
+        nowMillis: Long = System.currentTimeMillis()
     ): AiFocusCoaching {
-        val local = buildLocalFocusCoaching(activeOrTopItem, openTodayCount, overdueCount, completedTodayCount)
+        val local = buildLocalFocusCoaching(
+            activeOrTopItem = activeOrTopItem,
+            openTodayCount = openTodayCount,
+            overdueCount = overdueCount,
+            completedTodayCount = completedTodayCount,
+            projectName = projectName,
+            focusedTodayMinutes = focusedTodayMinutes,
+            nowMillis = nowMillis
+        )
         if (!aiEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return local
+        val snap = activeOrTopItem?.computePomodoroSnapshot(nowMillis)
+        val projLabel = projectName?.takeIf { it.isNotBlank() } ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
         val taskDesc = activeOrTopItem?.let {
-            "Current task: '${it.title}' (status=${it.status}, period=${it.currentPeriodIndex}/${it.effectiveWorkPeriods}, mins=${it.effectiveWorkMinutes})."
+            val minsLeft = it.remainingPomodoroMinutes(nowMillis)
+            val dueStr = if (it.deadlineMillis > 0L) SharedTimeFormatting.formatDateTime(it.deadlineMillis, it.deadlineHasTime) else "none"
+            "Focused task: '${it.title}' (project=$projLabel, status=${it.status}, phase=${snap?.currentPhase}, period=${snap?.currentPeriodIndex}/${snap?.totalWorkPeriods}, block=${it.effectiveWorkMinutes}m, left=${minsLeft}m, due=$dueStr)."
         } ?: "No task currently selected."
         val prompt = """
-            Give one grounded, short focus nudge for a Pomodoro timer user. No fluff or emojis.
-            Output ONLY raw JSON: {"headline":"2-4 words","message":"1 crisp sentence under 16 words"}
-            $taskDesc Open today: $openTodayCount, Overdue: $overdueCount, Completed today: $completedTodayCount.
+            Give one grounded, specific Pomodoro focus nudge based on the user's real progress. Avoid generic clichés and emojis.
+            Output ONLY raw JSON: {"headline":"2-5 words","message":"1 crisp sentence under 20 words"}
+            $taskDesc
+            Daily context: $openTodayCount open today, $overdueCount overdue, $completedTodayCount completed today, ${focusedTodayMinutes}m focused today.
         """.trimIndent()
 
         val rawJson = withContext(Dispatchers.IO) {
             withTimeoutOrNull(AICORE_TIMEOUT_MS) {
-                AiCoreClientHelper.promptRawJson(prompt, maxTokens = 110)
+                AiCoreClientHelper.promptRawJson(prompt, maxTokens = 120)
             }
         } ?: return local
 

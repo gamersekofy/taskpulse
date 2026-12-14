@@ -9,6 +9,21 @@ enum class NlpParseSource {
     AICORE
 }
 
+enum class NlpTokenCategory {
+    PROJECT,
+    SCHEDULE,
+    DEADLINE,
+    PRIORITY,
+    DURATION,
+    RECURRENCE
+}
+
+data class NlpHighlightSpan(
+    val category: NlpTokenCategory,
+    val start: Int,
+    val endExclusive: Int
+)
+
 data class NlpParsedTask(
     val rawInput: String,
     val title: String,
@@ -31,7 +46,8 @@ data class NlpParsedTask(
     val recurrenceMaxCount: Long = 0L,
     val recurrenceEndAfterDays: Long = 0L,
     val recurrenceEndAnchorMillis: Long = 0L,
-    val source: NlpParseSource = NlpParseSource.OFFLINE
+    val source: NlpParseSource = NlpParseSource.OFFLINE,
+    val highlightSpans: List<NlpHighlightSpan> = emptyList()
 )
 
 object OfflineNlpTaskParser {
@@ -67,7 +83,7 @@ object OfflineNlpTaskParser {
     )
 
     private const val DATE_EXPR_CORE =
-        "(?:today|tonight|tomorrow|tmrw|in\\s+\\d+\\s+(?:day|days|week|weeks)|(?:this\\s+|next\\s+)?(?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\s+\\d{1,2}(?:st|nd|rd|th)?|(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)\\s+of\\s+(?:this|next)\\s+month|the\\s+\\d{1,2}(?:st|nd|rd|th))"
+        "(?:today|tonight|tomorrow|tmrw|this\\s+weekend|next\\s+week|in\\s+\\d+\\s+(?:day|days|week|weeks)|(?:this\\s+|next\\s+)?(?:sunday|sun|monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\s+\\d{1,2}(?:st|nd|rd|th)?|(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)\\s+of\\s+(?:this|next)\\s+month|the\\s+\\d{1,2}(?:st|nd|rd|th))"
 
     private const val TIME_EXPR_CORE =
         "(?:(?:at\\s+|@)?(?:\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)|\\d{1,2}:\\d{2}|noon|midnight)|this\\s+(?:morning|afternoon|evening))"
@@ -161,12 +177,41 @@ object OfflineNlpTaskParser {
         projects: List<SharedProject> = emptyList(),
         nowMillis: Long = System.currentTimeMillis()
     ): NlpParsedTask {
+        val leadingTrim = input.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
         val raw = input.trim()
         if (raw.isEmpty()) {
             return NlpParsedTask(rawInput = "", title = "")
         }
 
         var working = raw
+        val origIndexAtWorking = MutableList(working.length) { leadingTrim + it }
+        val spans = mutableListOf<NlpHighlightSpan>()
+
+        fun consumeWorkingRange(
+            range: IntRange,
+            category: NlpTokenCategory,
+            highlightSubRange: IntRange = range
+        ) {
+            if (!range.isEmpty() && highlightSubRange.first in origIndexAtWorking.indices && highlightSubRange.last in origIndexAtWorking.indices) {
+                var s = highlightSubRange.first
+                var e = highlightSubRange.last
+                while (s <= e && working[s].isWhitespace()) s++
+                while (e >= s && working[e].isWhitespace()) e--
+                if (s <= e) {
+                    spans += NlpHighlightSpan(
+                        category = category,
+                        start = origIndexAtWorking[s],
+                        endExclusive = origIndexAtWorking[e] + 1
+                    )
+                }
+            }
+            for (idx in range.last downTo range.first) {
+                if (idx in origIndexAtWorking.indices) {
+                    origIndexAtWorking.removeAt(idx)
+                }
+            }
+            working = working.removeRange(range)
+        }
 
         // 1. Extract #project tag (#inbox resolves explicitly to Inbox without creating a project)
         var matchedProjectId: String? = null
@@ -184,7 +229,9 @@ object OfflineNlpTaskParser {
                     suggestedProjectName = tagName
                 }
             }
-            working = working.removeRange(tagMatch.range)
+            val hashPos = working.indexOf('#', tagMatch.range.first)
+            val spanRange = if (hashPos in tagMatch.range) hashPos..tagMatch.range.last else tagMatch.range
+            consumeWorkingRange(tagMatch.range, NlpTokenCategory.PROJECT, spanRange)
         }
 
         // 2. Extract priority
@@ -199,7 +246,7 @@ object OfflineNlpTaskParser {
                 else -> "MEDIUM"
             }
             priorityExplicit = true
-            working = working.removeRange(prioMatch.range)
+            consumeWorkingRange(prioMatch.range, NlpTokenCategory.PRIORITY)
         }
 
         // 3. Extract deadline (`due ...` / `by ...`) BEFORE generic schedule so "due Friday" doesn't get treated as schedule
@@ -214,7 +261,7 @@ object OfflineNlpTaskParser {
             if (parsed != null) {
                 deadlineMillis = parsed.millis
                 deadlineHasTime = parsed.hasExplicitTime
-                working = working.removeRange(deadlineMatch.range)
+                consumeWorkingRange(deadlineMatch.range, NlpTokenCategory.DEADLINE)
             }
         }
 
@@ -234,7 +281,7 @@ object OfflineNlpTaskParser {
                 workMinutes = mins
                 breakCount = (periods - 1L).coerceAtLeast(0L)
                 durationExplicit = true
-                working = working.removeRange(multMatch.range)
+                consumeWorkingRange(multMatch.range, NlpTokenCategory.DURATION)
             }
         } else {
             val pomoCountMatch = POMO_COUNT_REGEX.find(working)
@@ -245,7 +292,7 @@ object OfflineNlpTaskParser {
                     workMinutes = 25L
                     breakCount = (periods - 1L).coerceAtLeast(0L)
                     durationExplicit = true
-                    working = working.removeRange(pomoCountMatch.range)
+                    consumeWorkingRange(pomoCountMatch.range, NlpTokenCategory.DURATION)
                 }
             } else {
                 // Skip duration check if preceded by "in " (e.g., "in 1 hour" is a relative start time!)
@@ -269,7 +316,7 @@ object OfflineNlpTaskParser {
                         workMinutes = m
                         breakCount = (p - 1L).coerceAtLeast(0L)
                         durationExplicit = true
-                        working = working.removeRange(durMatch.range)
+                        consumeWorkingRange(durMatch.range, NlpTokenCategory.DURATION)
                     }
                 }
             }
@@ -300,40 +347,40 @@ object OfflineNlpTaskParser {
                 if (mask != 0L) {
                     recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS
                     recurrenceDaysMask = mask
-                    working = working.removeRange(everyDaysListMatch.range)
+                    consumeWorkingRange(everyDaysListMatch.range, NlpTokenCategory.RECURRENCE)
                 }
             }
             everyIntervalDaysMatch != null -> {
                 val count = everyIntervalDaysMatch.groupValues[1].toLongOrNull()?.coerceIn(1L, 365L) ?: 1L
                 recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
                 recurrenceIntervalDays = count
-                working = working.removeRange(everyIntervalDaysMatch.range)
+                consumeWorkingRange(everyIntervalDaysMatch.range, NlpTokenCategory.RECURRENCE)
             }
             everyIntervalWeeksMatch != null -> {
                 val weeks = everyIntervalWeeksMatch.groupValues[1].toLongOrNull()?.coerceIn(1L, 52L) ?: 1L
                 recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
                 recurrenceIntervalDays = (weeks * 7L).coerceIn(1L, 365L)
-                working = working.removeRange(everyIntervalWeeksMatch.range)
+                consumeWorkingRange(everyIntervalWeeksMatch.range, NlpTokenCategory.RECURRENCE)
             }
             weekdaysMatch != null -> {
                 recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS
                 recurrenceDaysMask = SharedRecurrenceEngine.WEEKDAYS_MASK
-                working = working.removeRange(weekdaysMatch.range)
+                consumeWorkingRange(weekdaysMatch.range, NlpTokenCategory.RECURRENCE)
             }
             weekendsMatch != null -> {
                 recurrenceType = SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS
                 recurrenceDaysMask = SharedRecurrenceEngine.WEEKENDS_MASK
-                working = working.removeRange(weekendsMatch.range)
+                consumeWorkingRange(weekendsMatch.range, NlpTokenCategory.RECURRENCE)
             }
             weeklyLiteralMatch != null -> {
                 recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
                 recurrenceIntervalDays = 7L
-                working = working.removeRange(weeklyLiteralMatch.range)
+                consumeWorkingRange(weeklyLiteralMatch.range, NlpTokenCategory.RECURRENCE)
             }
             dailyMatch != null -> {
                 recurrenceType = SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
                 recurrenceIntervalDays = 1L
-                working = working.removeRange(dailyMatch.range)
+                consumeWorkingRange(dailyMatch.range, NlpTokenCategory.RECURRENCE)
             }
         }
 
@@ -409,7 +456,7 @@ object OfflineNlpTaskParser {
                         }
                     }
                 }
-                working = working.removeRange(limitMatch.range)
+                consumeWorkingRange(limitMatch.range, NlpTokenCategory.RECURRENCE)
             }
         }
 
@@ -430,7 +477,7 @@ object OfflineNlpTaskParser {
             nowMatch != null -> {
                 scheduledStartMillis = nowMillis
                 scheduleHasTime = true
-                working = working.removeRange(nowMatch.range)
+                consumeWorkingRange(nowMatch.range, NlpTokenCategory.SCHEDULE)
             }
             relMatch != null -> {
                 val amount = relMatch.groupValues[1].toLongOrNull() ?: 0L
@@ -439,7 +486,7 @@ object OfflineNlpTaskParser {
                 if (addMillis > 0L) {
                     scheduledStartMillis = nowMillis + addMillis
                     scheduleHasTime = true
-                    working = working.removeRange(relMatch.range)
+                    consumeWorkingRange(relMatch.range, NlpTokenCategory.SCHEDULE)
                 }
             }
             dateTimeMatch != null -> {
@@ -448,7 +495,7 @@ object OfflineNlpTaskParser {
                 if (parsed != null) {
                     scheduledStartMillis = parsed.millis
                     scheduleHasTime = parsed.hasExplicitTime
-                    working = working.removeRange(dateTimeMatch.range)
+                    consumeWorkingRange(dateTimeMatch.range, NlpTokenCategory.SCHEDULE)
                 }
             }
             else -> {
@@ -475,7 +522,7 @@ object OfflineNlpTaskParser {
                             parsed.millis
                         }
                         scheduleHasTime = true
-                        working = working.removeRange(timeOnlyMatch.range)
+                        consumeWorkingRange(timeOnlyMatch.range, NlpTokenCategory.SCHEDULE)
                     }
                 }
             }
@@ -527,8 +574,29 @@ object OfflineNlpTaskParser {
             recurrenceMaxCount = recurrenceMaxCount,
             recurrenceEndAfterDays = recurrenceEndAfterDays,
             recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
-            source = NlpParseSource.OFFLINE
+            source = NlpParseSource.OFFLINE,
+            highlightSpans = spans.sortedBy { it.start }
         )
+    }
+
+    fun nextWeekendOffsetDays(nowMillis: Long): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        return when (dow) {
+            Calendar.SATURDAY -> 7
+            Calendar.SUNDAY -> 6
+            else -> (Calendar.SATURDAY - dow + 7) % 7
+        }
+    }
+
+    fun nextWeekOffsetDays(nowMillis: Long): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        if (dow == Calendar.SUNDAY) {
+            return 7
+        }
+        val toMonday = (Calendar.MONDAY - dow + 7) % 7
+        return if (toMonday == 0) 7 else toMonday
     }
 
     fun matchProject(tagOrName: String, projects: List<SharedProject>): SharedProject? {
@@ -582,6 +650,14 @@ object OfflineNlpTaskParser {
             }
             lower.contains("tomorrow") || lower.contains("tmrw") -> {
                 cal.add(Calendar.DAY_OF_YEAR, 1)
+                matchedDate = true
+            }
+            lower.contains("this weekend") -> {
+                cal.add(Calendar.DAY_OF_YEAR, nextWeekendOffsetDays(nowMillis))
+                matchedDate = true
+            }
+            lower.contains("next week") -> {
+                cal.add(Calendar.DAY_OF_YEAR, nextWeekOffsetDays(nowMillis))
                 matchedDate = true
             }
             Regex("""in\s+(\d+)\s+(day|days|week|weeks)""").find(lower) != null -> {

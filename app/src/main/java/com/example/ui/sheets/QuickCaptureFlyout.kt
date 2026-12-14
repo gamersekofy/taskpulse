@@ -1,19 +1,23 @@
 package com.example.ui.sheets
 
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -44,24 +48,18 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,9 +67,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -85,23 +88,37 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import com.example.data.Project
 import com.example.data.WorkPriority
 import com.example.nlp.AiCoreEnhanceOutcome
 import com.example.nlp.AiCoreEnhancementState
 import com.example.nlp.AiCoreTaskEnhancer
+import com.example.shared.NlpHighlightSpan
 import com.example.shared.NlpParsedTask
+import com.example.shared.NlpTokenCategory
 import com.example.shared.OfflineNlpTaskParser
 import com.example.shared.SharedRecurrenceEngine
 import com.example.ui.DashboardData
@@ -109,13 +126,23 @@ import com.example.ui.TimeFormatting
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
 import java.util.Calendar
-import kotlin.math.roundToInt
+import java.util.Date
+import java.util.Locale
 
 private const val MAX_QUICK_CAPTURE_TITLE_LENGTH = 100
 private const val MAX_QUICK_CAPTURE_NOTES_LENGTH = 500
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class QuickCapturePopup {
+    DATE,
+    PRIORITY,
+    DEADLINE,
+    DURATION,
+    PROJECT,
+    REPEAT
+}
+
 @Composable
 fun QuickCaptureFlyoutSheet(
     data: DashboardData,
@@ -129,33 +156,99 @@ fun QuickCaptureFlyoutSheet(
     onQuickCreate: (parsed: NlpParsedTask, notes: String) -> Unit,
     onRefine: (WorkItemDraft) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        modifier = Modifier.testTag("quick_capture_sheet")
-    ) {
-        QuickCaptureFlyoutContent(
-            data = data,
-            nowMillis = nowMillis,
-            autoFocus = true,
-            smartCaptureAiEnabled = smartCaptureAiEnabled,
-            defaultWorkMinutes = defaultWorkMinutes,
-            defaultBreakMinutes = defaultBreakMinutes,
-            defaultWorkPeriods = defaultWorkPeriods,
-            defaultProjectId = defaultProjectId,
-            onQuickCreate = { parsed, notes ->
-                onQuickCreate(parsed, notes)
-                onDismiss()
-            },
-            onRefine = { draft ->
-                onDismiss()
-                onRefine(draft)
-            },
-            onRequestClose = onDismiss
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
         )
+    ) {
+        val dialogWindowProvider = LocalView.current.parent as? DialogWindowProvider
+        SideEffect {
+            dialogWindowProvider?.window?.apply {
+                setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                )
+                setDimAmount(0.32f)
+            }
+        }
+
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { visible = true }
+
+        val backdropInteraction = remember { MutableInteractionSource() }
+        val cardInteraction = remember { MutableInteractionSource() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = backdropInteraction,
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .imePadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(animationSpec = tween(durationMillis = 120)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 90))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 16.dp,
+                    modifier = Modifier
+                        .widthIn(max = 680.dp)
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = cardInteraction,
+                            indication = null,
+                            onClick = {}
+                        )
+                        .testTag("quick_capture_sheet")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 36.dp, height = 4.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                            )
+                        }
+                        QuickCaptureFlyoutContent(
+                            data = data,
+                            nowMillis = nowMillis,
+                            autoFocus = true,
+                            smartCaptureAiEnabled = smartCaptureAiEnabled,
+                            defaultWorkMinutes = defaultWorkMinutes,
+                            defaultBreakMinutes = defaultBreakMinutes,
+                            defaultWorkPeriods = defaultWorkPeriods,
+                            defaultProjectId = defaultProjectId,
+                            onQuickCreate = { parsed, notes ->
+                                onQuickCreate(parsed, notes)
+                                onDismiss()
+                            },
+                            onRefine = { draft ->
+                                onDismiss()
+                                onRefine(draft)
+                            },
+                            onRequestClose = onDismiss
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -193,31 +286,15 @@ internal fun QuickCaptureFlyoutContent(
     var aiStatusLabel by remember { mutableStateOf<String?>(null) }
     var aiStatusProminent by remember { mutableStateOf(false) }
 
-    // Manual chip overrides (persist cleanly over live keystrokes)
-    var manualProjectId by remember(defaultProjectId) { mutableStateOf(defaultProjectId) }
-    var manualSuggestedProjectName by remember { mutableStateOf<String?>(null) }
-    var suppressParsedProject by remember { mutableStateOf(false) }
+    // Fallback overrides only used when explicitly needed (e.g. caller defaultProjectId or >1y custom dates)
+    var fallbackProjectId by remember(defaultProjectId) { mutableStateOf(defaultProjectId) }
+    var manualScheduleFallbackMillis by remember { mutableStateOf<Long?>(null) }
+    var manualScheduleFallbackHasTime by remember { mutableStateOf(false) }
+    var manualDeadlineFallbackMillis by remember { mutableStateOf<Long?>(null) }
+    var manualDeadlineFallbackHasTime by remember { mutableStateOf(false) }
 
-    var manualScheduleMillis by remember { mutableStateOf<Long?>(null) }
-    var manualScheduleHasTime by remember { mutableStateOf(false) }
-    var suppressParsedSchedule by remember { mutableStateOf(false) }
-
-    var manualDeadlineMillis by remember { mutableStateOf<Long?>(null) }
-    var manualDeadlineHasTime by remember { mutableStateOf(false) }
-    var suppressParsedDeadline by remember { mutableStateOf(false) }
-
-    var manualPriority by remember { mutableStateOf<String?>(null) }
-    var manualPomodoro by remember { mutableStateOf<Pair<Long, Long>?>(null) } // periods to mins
-    var manualRecurrence by remember { mutableStateOf<Triple<String, Long, Long>?>(null) }
-    var suppressParsedRecurrence by remember { mutableStateOf(false) }
-
-    // Dropdown & modal states
-    var showDateMenu by remember { mutableStateOf(false) }
-    var showDueMenu by remember { mutableStateOf(false) }
-    var showPriorityMenu by remember { mutableStateOf(false) }
-    var showDurationMenu by remember { mutableStateOf(false) }
-    var showProjectMenu by remember { mutableStateOf(false) }
-    var showRepeatMenu by remember { mutableStateOf(false) }
+    // Unified single floating popup state (chips OR '#' mention picker) anchored ABOVE the composer
+    var activeChipPopup by remember { mutableStateOf<QuickCapturePopup?>(null) }
     var customPickerTarget by remember { mutableStateOf<String?>(null) } // "SCHEDULE" | "DEADLINE"
 
     LaunchedEffect(autoFocus) {
@@ -283,80 +360,55 @@ internal fun QuickCaptureFlyoutContent(
         }
     }
 
-    val defaultBreaksForPeriods = (defaultWorkPeriods - 1).coerceIn(0, defaultWorkPeriods)
     val baseParsed = aiEnhanced?.takeIf { smartCaptureAiEnabled && it.rawInput == rawInput.trim() } ?: offlineParsed
 
     val resolvedProjectId: String? = when {
-        manualProjectId != null -> manualProjectId
-        manualSuggestedProjectName != null -> null
-        suppressParsedProject -> null
-        else -> baseParsed.matchedProjectId
+        baseParsed.matchedProjectId != null -> baseParsed.matchedProjectId
+        baseParsed.suggestedProjectName != null -> null
+        fallbackProjectId != null -> fallbackProjectId
+        else -> SharedRecurrenceEngine.INBOX_PROJECT_ID
     }
     val resolvedSuggestedProject: String? = when {
-        manualProjectId != null -> null
-        manualSuggestedProjectName != null -> manualSuggestedProjectName
-        suppressParsedProject -> null
-        else -> baseParsed.suggestedProjectName
+        baseParsed.matchedProjectId != null -> null
+        baseParsed.suggestedProjectName != null -> baseParsed.suggestedProjectName
+        else -> null
     }
-    val resolvedScheduleMillis: Long = when {
-        manualScheduleMillis != null -> manualScheduleMillis ?: 0L
-        suppressParsedSchedule -> 0L
-        else -> baseParsed.scheduledStartMillis
+    val resolvedScheduleMillis: Long = manualScheduleFallbackMillis ?: baseParsed.scheduledStartMillis
+    val resolvedScheduleHasTime: Boolean = if (manualScheduleFallbackMillis != null) {
+        manualScheduleFallbackHasTime
+    } else {
+        baseParsed.scheduleHasTime
     }
-    val resolvedScheduleHasTime: Boolean = when {
-        manualScheduleMillis != null -> manualScheduleHasTime
-        suppressParsedSchedule -> false
-        else -> baseParsed.scheduleHasTime
+    val resolvedDeadlineMillis: Long = manualDeadlineFallbackMillis ?: baseParsed.deadlineMillis
+    val resolvedDeadlineHasTime: Boolean = if (manualDeadlineFallbackMillis != null) {
+        manualDeadlineFallbackHasTime
+    } else {
+        baseParsed.deadlineHasTime
     }
-    val resolvedDeadlineMillis: Long = when {
-        manualDeadlineMillis != null -> manualDeadlineMillis ?: 0L
-        suppressParsedDeadline -> 0L
-        else -> baseParsed.deadlineMillis
+    val resolvedPomodoroPeriods: Long = if (baseParsed.durationExplicit) {
+        baseParsed.pomodoroWorkPeriods
+    } else {
+        defaultWorkPeriods.toLong()
     }
-    val resolvedDeadlineHasTime: Boolean = when {
-        manualDeadlineMillis != null -> manualDeadlineHasTime
-        suppressParsedDeadline -> false
-        else -> baseParsed.deadlineHasTime
+    val resolvedPomodoroMinutes: Long = if (baseParsed.durationExplicit) {
+        baseParsed.pomodoroWorkMinutes
+    } else {
+        defaultWorkMinutes.toLong()
     }
-    val resolvedPriority: String = manualPriority ?: baseParsed.priority
-    val resolvedPriorityExplicit: Boolean = manualPriority != null || baseParsed.priorityExplicit
-
-    val resolvedPomodoroPeriods: Long = manualPomodoro?.first
-        ?: if (baseParsed.durationExplicit) baseParsed.pomodoroWorkPeriods else defaultWorkPeriods.toLong()
-    val resolvedPomodoroMinutes: Long = manualPomodoro?.second
-        ?: if (baseParsed.durationExplicit) baseParsed.pomodoroWorkMinutes else defaultWorkMinutes.toLong()
-    val resolvedBreakMinutes: Long = if (manualPomodoro == null && baseParsed.durationExplicit) {
+    val resolvedBreakMinutes: Long = if (baseParsed.durationExplicit) {
         baseParsed.pomodoroBreakMinutes
     } else {
         defaultBreakMinutes.toLong()
     }
-    val resolvedBreakCount: Long = if (manualPomodoro == null && baseParsed.durationExplicit) {
+    val resolvedBreakCount: Long = if (baseParsed.durationExplicit) {
         baseParsed.pomodoroBreakCount
     } else {
         (resolvedPomodoroPeriods - 1L).coerceAtLeast(0L)
     }
 
-    val resolvedRecurrenceType: String = when {
-        manualRecurrence != null -> manualRecurrence!!.first
-        suppressParsedRecurrence -> SharedRecurrenceEngine.RECURRENCE_NONE
-        else -> baseParsed.recurrenceType
-    }
-    val resolvedRecurrenceDaysMask: Long = when {
-        manualRecurrence != null -> manualRecurrence!!.second
-        suppressParsedRecurrence -> 0L
-        else -> baseParsed.recurrenceDaysMask
-    }
-    val resolvedRecurrenceInterval: Long = when {
-        manualRecurrence != null -> manualRecurrence!!.third
-        suppressParsedRecurrence -> 1L
-        else -> baseParsed.recurrenceIntervalDays
-    }
-
     val activeParsed = baseParsed.copy(
         matchedProjectId = resolvedProjectId,
         suggestedProjectName = resolvedSuggestedProject,
-        priority = resolvedPriority,
-        priorityExplicit = resolvedPriorityExplicit,
         scheduledStartMillis = resolvedScheduleMillis,
         scheduleHasTime = resolvedScheduleHasTime,
         deadlineMillis = resolvedDeadlineMillis,
@@ -364,15 +416,12 @@ internal fun QuickCaptureFlyoutContent(
         pomodoroWorkPeriods = resolvedPomodoroPeriods,
         pomodoroWorkMinutes = resolvedPomodoroMinutes,
         pomodoroBreakCount = resolvedBreakCount,
-        pomodoroBreakMinutes = resolvedBreakMinutes,
-        durationExplicit = manualPomodoro != null || baseParsed.durationExplicit,
-        recurrenceType = resolvedRecurrenceType,
-        recurrenceDaysMask = resolvedRecurrenceDaysMask,
-        recurrenceIntervalDays = resolvedRecurrenceInterval,
-        recurrenceMaxCount = if (suppressParsedRecurrence || manualRecurrence != null) 0L else baseParsed.recurrenceMaxCount,
-        recurrenceEndAfterDays = if (suppressParsedRecurrence || manualRecurrence != null) 0L else baseParsed.recurrenceEndAfterDays,
-        recurrenceEndAnchorMillis = if (suppressParsedRecurrence || manualRecurrence != null) 0L else baseParsed.recurrenceEndAnchorMillis
+        pomodoroBreakMinutes = resolvedBreakMinutes
     )
+
+    val activeHighlightSpans = remember(offlineParsed.highlightSpans) {
+        offlineParsed.highlightSpans
+    }
 
     val titleLength = activeParsed.title.length
     val isTitleOverLimit = titleLength > MAX_QUICK_CAPTURE_TITLE_LENGTH
@@ -381,11 +430,15 @@ internal fun QuickCaptureFlyoutContent(
     val submitTask: () -> Unit = {
         if (canSubmit) {
             haptics.confirm()
+            activeChipPopup = null
             onQuickCreate(activeParsed, notesText.trim())
             inputValue = TextFieldValue("")
             notesText = ""
             showNotesField = false
             aiEnhanced = null
+            manualScheduleFallbackMillis = null
+            manualDeadlineFallbackMillis = null
+            fallbackProjectId = defaultProjectId
         }
     }
 
@@ -396,150 +449,227 @@ internal fun QuickCaptureFlyoutContent(
         )
     }
 
-    val matchingProjects = remember(hashtagQuery, data.projects) {
-        if (hashtagQuery == null) {
-            emptyList()
-        } else {
-            val needle = hashtagQuery.query.trim().lowercase()
-            data.projects.filter { proj ->
-                needle.isEmpty() || proj.name.lowercase().contains(needle)
-            }.take(6)
-        }
-    }
-
-    fun applyHashtagProjectChoice(projectId: String?, suggestedName: String?) {
-        val activeQuery = hashtagQuery ?: return
-        val before = inputValue.text.substring(0, activeQuery.hashIndex)
-        val after = inputValue.text.substring(activeQuery.endIndex)
-        val joined = (before + after).replace(Regex("""\s{2,}"""), " ").trimStart()
-        val newCursor = before.trimEnd().length.coerceIn(0, joined.length)
-        inputValue = TextFieldValue(
-            text = joined,
-            selection = TextRange(newCursor)
+    fun applyCategoryToken(category: NlpTokenCategory, tokenText: String?) {
+        inputValue = replaceOrInsertCategoryToken(
+            currentText = inputValue.text,
+            spans = activeHighlightSpans,
+            category = category,
+            replacementToken = tokenText
         )
-        manualProjectId = projectId
-        manualSuggestedProjectName = suggestedName
-        suppressParsedProject = false
+        if (category == NlpTokenCategory.SCHEDULE) {
+            manualScheduleFallbackMillis = null
+        } else if (category == NlpTokenCategory.DEADLINE) {
+            manualDeadlineFallbackMillis = null
+        } else if (category == NlpTokenCategory.PROJECT) {
+            fallbackProjectId = defaultProjectId
+        }
+        titleFocusRequester.requestFocus()
+        keyboardController?.show()
         haptics.select()
     }
 
-    BackHandler(enabled = isFocused) {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-        onRequestClose()
+    fun applyHashtagProjectChoice(projectId: String?, suggestedName: String?, displayName: String?) {
+        val activeQuery = hashtagQuery
+        val replacement = when {
+            projectId == SharedRecurrenceEngine.INBOX_PROJECT_ID -> "#inbox"
+            displayName != null -> canonicalProjectHashtag(displayName)
+            suggestedName != null -> "#${suggestedName.trim().replace(Regex("[^A-Za-z0-9_-]"), "")}"
+            else -> null
+        }
+        if (activeQuery != null && replacement != null) {
+            val before = inputValue.text.substring(0, activeQuery.hashIndex)
+            val after = inputValue.text.substring(activeQuery.endIndex)
+            val rawJoined = "$before$replacement ${after.trimStart()}"
+            val normalized = rawJoined.replace(Regex("""\s{2,}"""), " ")
+            val targetPos = (before.length + replacement.length + 1).coerceIn(0, normalized.length)
+            inputValue = TextFieldValue(text = normalized, selection = TextRange(targetPos))
+            fallbackProjectId = projectId
+            titleFocusRequester.requestFocus()
+            keyboardController?.show()
+            haptics.select()
+        } else {
+            applyCategoryToken(NlpTokenCategory.PROJECT, replacement)
+        }
+        activeChipPopup = null
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .imePadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    // Inline pill styling matching Todoist's translucent highlighted NLP tags
+    val schedulePillBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f)
+    val schedulePillFg = MaterialTheme.colorScheme.onPrimaryContainer
+    val deadlinePillBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.56f)
+    val deadlinePillFg = MaterialTheme.colorScheme.onErrorContainer
+    val projectPillBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+    val projectPillFg = MaterialTheme.colorScheme.onTertiaryContainer
+    val priorityPillBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.68f)
+    val priorityPillFg = MaterialTheme.colorScheme.onErrorContainer
+    val metaPillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+    val metaPillFg = MaterialTheme.colorScheme.onSecondaryContainer
+
+    fun pillColorsFor(category: NlpTokenCategory): Pair<Color, Color> = when (category) {
+        NlpTokenCategory.SCHEDULE -> schedulePillBg to schedulePillFg
+        NlpTokenCategory.DEADLINE -> deadlinePillBg to deadlinePillFg
+        NlpTokenCategory.PROJECT -> projectPillBg to projectPillFg
+        NlpTokenCategory.PRIORITY -> priorityPillBg to priorityPillFg
+        NlpTokenCategory.DURATION,
+        NlpTokenCategory.RECURRENCE -> metaPillBg to metaPillFg
+    }
+
+    val inlineHighlightVisualTransformation = remember(
+        activeHighlightSpans,
+        schedulePillFg,
+        deadlinePillFg,
+        projectPillFg,
+        priorityPillFg,
+        metaPillFg
     ) {
-        // Lean Header Status Row (only when AI chip or Refine shortcut is helpful)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        VisualTransformation { text ->
+            val len = text.length
+            if (len == 0 || activeHighlightSpans.isEmpty()) {
+                return@VisualTransformation TransformedText(text, OffsetMapping.Identity)
+            }
+            val builder = AnnotatedString.Builder(text)
+            for (span in activeHighlightSpans) {
+                val s = span.start.coerceIn(0, len)
+                val e = span.endExclusive.coerceIn(s, len)
+                if (s < e) {
+                    val (_, fg) = pillColorsFor(span.category)
+                    builder.addStyle(
+                        SpanStyle(
+                            color = fg,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        start = s,
+                        end = e
+                    )
+                }
+            }
+            TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
+        }
+    }
+
+    BackHandler(enabled = activeChipPopup != null || isFocused) {
+        if (activeChipPopup != null) {
+            activeChipPopup = null
+        } else {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            onRequestClose()
+        }
+    }
+
+    // Outer composer Column; unified upward-anchored Popup attaches directly to this whole composer!
+    Box(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Fixed-height Header Row (prevents vertical height jump when typing char #1)
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 40.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "Quick Capture",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                aiStatusLabel?.let { statusText ->
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (aiStatusProminent) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        contentColor = if (aiStatusProminent) {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.testTag("quick_capture_ai_status_chip")
-                    ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Quick Capture",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    aiStatusLabel?.let { statusText ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (aiStatusProminent) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            contentColor = if (aiStatusProminent) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.testTag("quick_capture_ai_status_chip")
+                        ) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (rawInput.isNotEmpty() || isFocused) {
                         Text(
-                            text = statusText,
+                            text = "$titleLength / $MAX_QUICK_CAPTURE_TITLE_LENGTH",
                             style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            color = if (isTitleOverLimit) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .testTag("quick_capture_char_counter")
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.select()
+                            activeChipPopup = null
+                            onRefine(
+                                WorkItemDraft(
+                                    projectId = activeParsed.matchedProjectId,
+                                    suggestedProjectName = activeParsed.suggestedProjectName,
+                                    title = activeParsed.title,
+                                    notes = notesText.trim(),
+                                    priority = WorkPriority.safeValueOf(activeParsed.priority),
+                                    scheduledStartMillis = activeParsed.scheduledStartMillis,
+                                    scheduleHasTime = activeParsed.scheduleHasTime,
+                                    deadlineMillis = activeParsed.deadlineMillis,
+                                    deadlineHasTime = activeParsed.deadlineHasTime,
+                                    workMinutes = activeParsed.pomodoroWorkMinutes.toInt().coerceIn(5, 90),
+                                    workPeriods = activeParsed.pomodoroWorkPeriods.toInt().coerceIn(1, 12),
+                                    breakCount = activeParsed.pomodoroBreakCount.toInt().coerceIn(0, 12),
+                                    breakMinutes = activeParsed.pomodoroBreakMinutes.toInt().coerceIn(1, 30),
+                                    recurrenceType = activeParsed.recurrenceType,
+                                    recurrenceDaysMask = activeParsed.recurrenceDaysMask,
+                                    recurrenceIntervalDays = activeParsed.recurrenceIntervalDays,
+                                    recurrenceMaxCount = activeParsed.recurrenceMaxCount,
+                                    recurrenceEndAfterDays = activeParsed.recurrenceEndAfterDays,
+                                    recurrenceEndAnchorMillis = activeParsed.recurrenceEndAnchorMillis
+                                )
+                            )
+                        },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("quick_capture_refine_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Open full editor",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (rawInput.isNotEmpty() || isFocused) {
-                    Text(
-                        text = "$titleLength / $MAX_QUICK_CAPTURE_TITLE_LENGTH",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isTitleOverLimit) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .testTag("quick_capture_char_counter")
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        haptics.select()
-                        onRefine(
-                            WorkItemDraft(
-                                projectId = activeParsed.matchedProjectId,
-                                suggestedProjectName = activeParsed.suggestedProjectName,
-                                title = activeParsed.title,
-                                notes = notesText.trim(),
-                                priority = WorkPriority.safeValueOf(activeParsed.priority),
-                                scheduledStartMillis = activeParsed.scheduledStartMillis,
-                                scheduleHasTime = activeParsed.scheduleHasTime,
-                                deadlineMillis = activeParsed.deadlineMillis,
-                                deadlineHasTime = activeParsed.deadlineHasTime,
-                                workMinutes = activeParsed.pomodoroWorkMinutes.toInt().coerceIn(5, 90),
-                                workPeriods = activeParsed.pomodoroWorkPeriods.toInt().coerceIn(1, 12),
-                                breakCount = activeParsed.pomodoroBreakCount.toInt().coerceIn(0, 12),
-                                breakMinutes = activeParsed.pomodoroBreakMinutes.toInt().coerceIn(1, 30),
-                                recurrenceType = activeParsed.recurrenceType,
-                                recurrenceDaysMask = activeParsed.recurrenceDaysMask,
-                                recurrenceIntervalDays = activeParsed.recurrenceIntervalDays,
-                                recurrenceMaxCount = activeParsed.recurrenceMaxCount,
-                                recurrenceEndAfterDays = activeParsed.recurrenceEndAfterDays,
-                                recurrenceEndAnchorMillis = activeParsed.recurrenceEndAnchorMillis
-                            )
-                        )
-                    },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("quick_capture_refine_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Open full editor",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
 
-        // Task Title Text Field + Anchored Cursor '#' Project Autocomplete Popup
-        Box(modifier = Modifier.fillMaxWidth()) {
+            // Task Title Text Field with Todoist-style inline highlighted token pills
             BasicTextField(
                 value = inputValue,
                 onValueChange = { next ->
@@ -549,8 +679,13 @@ internal fun QuickCaptureFlyoutContent(
                     } else {
                         next.copy(text = cleaned)
                     }
+                    if (cleaned.isEmpty()) {
+                        manualScheduleFallbackMillis = null
+                        manualDeadlineFallbackMillis = null
+                    }
                 },
                 onTextLayout = { textLayoutResult = it },
+                visualTransformation = inlineHighlightVisualTransformation,
                 textStyle = MaterialTheme.typography.titleMedium.copy(
                     color = MaterialTheme.colorScheme.onSurface
                 ),
@@ -562,10 +697,49 @@ internal fun QuickCaptureFlyoutContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp),
+                            .heightIn(min = 44.dp)
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .drawBehind {
+                                    val layout = textLayoutResult ?: return@drawBehind
+                                    val len = layout.layoutInput.text.length
+                                    if (len == 0 || activeHighlightSpans.isEmpty()) return@drawBehind
+                                    val padX = 3.dp.toPx()
+                                    val insetY = 1.dp.toPx()
+                                    val corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                                    for (span in activeHighlightSpans) {
+                                        val s = span.start.coerceIn(0, len)
+                                        val e = span.endExclusive.coerceIn(s, len)
+                                        if (s >= e) continue
+                                        val (pillBg, _) = pillColorsFor(span.category)
+                                        val startLine = layout.getLineForOffset(s)
+                                        val endLine = layout.getLineForOffset((e - 1).coerceAtLeast(s))
+                                        for (line in startLine..endLine) {
+                                            val lineStart = if (line == startLine) s else layout.getLineStart(line)
+                                            val lineEnd = if (line == endLine) e else layout.getLineEnd(line, visibleEnd = true)
+                                            if (lineStart >= lineEnd) continue
+                                            val firstBox = layout.getBoundingBox(lineStart.coerceIn(0, len - 1))
+                                            val lastBox = layout.getBoundingBox((lineEnd - 1).coerceIn(lineStart, len - 1))
+                                            val top = layout.getLineTop(line) + insetY
+                                            val bottom = layout.getLineBottom(line) - insetY
+                                            val left = (minOf(firstBox.left, lastBox.left) - padX).coerceAtLeast(0f)
+                                            val right = maxOf(firstBox.right, lastBox.right) + padX
+                                            if (right > left && bottom > top) {
+                                                drawRoundRect(
+                                                    color = pillBg,
+                                                    topLeft = Offset(left, top),
+                                                    size = Size(right - left, bottom - top),
+                                                    cornerRadius = corner
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                        ) {
                             if (inputValue.text.isEmpty()) {
                                 Text(
                                     text = "Task name",
@@ -575,17 +749,29 @@ internal fun QuickCaptureFlyoutContent(
                             }
                             innerTextField()
                         }
-                        if (inputValue.text.isNotEmpty()) {
-                            IconButton(
-                                onClick = { inputValue = TextFieldValue("") },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear input",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                        // Persistent 36dp trailing slot so height never jumps on character #1
+                        Box(
+                            modifier = Modifier.size(36.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (inputValue.text.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        inputValue = TextFieldValue("")
+                                        manualScheduleFallbackMillis = null
+                                        manualDeadlineFallbackMillis = null
+                                        fallbackProjectId = defaultProjectId
+                                        activeChipPopup = null
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear input",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -605,9 +791,13 @@ internal fun QuickCaptureFlyoutContent(
                         when {
                             isEscape -> {
                                 if (keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp) {
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                    onRequestClose()
+                                    if (activeChipPopup != null) {
+                                        activeChipPopup = null
+                                    } else {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        onRequestClose()
+                                    }
                                 }
                                 true
                             }
@@ -623,162 +813,74 @@ internal fun QuickCaptureFlyoutContent(
                     .testTag("quick_capture_input")
             )
 
-            // Cursor-anchored '#' Project Mention Popup (non-focusable so typing continues uninterrupted)
-            if (hashtagQuery != null) {
-                val layout = textLayoutResult
-                val cursorRect = if (layout != null && layout.layoutInput.text.isNotEmpty()) {
-                    val safeIndex = hashtagQuery.hashIndex.coerceIn(0, layout.layoutInput.text.length)
-                    layout.getCursorRect(safeIndex)
-                } else {
-                    null
-                }
-                val offsetX = (cursorRect?.left?.roundToInt() ?: 0).coerceAtLeast(0)
-                val offsetY = ((cursorRect?.bottom?.roundToInt() ?: with(density) { 28.dp.roundToPx() }) + with(density) { 4.dp.roundToPx() })
-                val showInboxMatch = hashtagQuery.query.isBlank() ||
-                    SharedRecurrenceEngine.INBOX_DISPLAY_NAME.lowercase().contains(hashtagQuery.query.lowercase())
-                val exactProjectExists = data.projects.any {
-                    it.name.equals(hashtagQuery.query.trim(), ignoreCase = true)
-                } || hashtagQuery.query.equals("inbox", ignoreCase = true)
-
-                Popup(
-                    alignment = Alignment.TopStart,
-                    offset = IntOffset(offsetX, offsetY),
-                    properties = PopupProperties(focusable = false)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shadowElevation = 8.dp,
-                        tonalElevation = 4.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .widthIn(min = 190.dp, max = 270.dp)
-                            .heightIn(max = 220.dp)
-                            .testTag("quick_capture_hashtag_popup")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .verticalScroll(rememberScrollState())
-                                .padding(vertical = 4.dp)
-                        ) {
-                            if (showInboxMatch) {
-                                HashtagProjectOptionRow(
-                                    label = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
-                                    dotColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    isInbox = true,
-                                    onClick = {
-                                        applyHashtagProjectChoice(
-                                            projectId = SharedRecurrenceEngine.INBOX_PROJECT_ID,
-                                            suggestedName = null
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("hashtag_option_inbox")
+            // Optional Description / Notes box toggled by '+' chip
+            AnimatedVisibility(visible = showNotesField) {
+                BasicTextField(
+                    value = notesText,
+                    onValueChange = { if (it.length <= MAX_QUICK_CAPTURE_NOTES_LENGTH) notesText = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    maxLines = 3,
+                    decorationBox = { inner ->
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            if (notesText.isEmpty()) {
+                                Text(
+                                    text = "Description",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                                 )
                             }
-                            matchingProjects.forEach { proj ->
-                                HashtagProjectOptionRow(
-                                    label = proj.name,
-                                    dotColor = proj.accent.vibrantColor(darkTheme),
-                                    isInbox = false,
-                                    onClick = {
-                                        applyHashtagProjectChoice(
-                                            projectId = proj.id,
-                                            suggestedName = null
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("hashtag_option_${proj.id}")
-                                )
-                            }
-                            if (hashtagQuery.query.isNotBlank() && !exactProjectExists) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                                HashtagProjectOptionRow(
-                                    label = "Create #${hashtagQuery.query}",
-                                    dotColor = MaterialTheme.colorScheme.primary,
-                                    isInbox = false,
-                                    onClick = {
-                                        applyHashtagProjectChoice(
-                                            projectId = null,
-                                            suggestedName = hashtagQuery.query.trim()
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("hashtag_option_create")
-                                )
-                            }
+                            inner()
                         }
-                    }
-                }
-            }
-        }
-
-        // Optional Description / Notes box toggled by '+' chip
-        AnimatedVisibility(visible = showNotesField) {
-            BasicTextField(
-                value = notesText,
-                onValueChange = { if (it.length <= MAX_QUICK_CAPTURE_NOTES_LENGTH) notesText = it },
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                maxLines = 3,
-                decorationBox = { inner ->
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        if (notesText.isEmpty()) {
-                            Text(
-                                text = "Description",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                            )
-                        }
-                        inner()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("quick_capture_notes_input")
-            )
-        }
-
-        if (isTitleOverLimit) {
-            Text(
-                text = "Title exceeds $MAX_QUICK_CAPTURE_TITLE_LENGTH characters",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
-
-        // Todoist-inspired always-visible scrollable strip of chips + trailing Send action
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState())
-                    .testTag("quick_capture_chips_row"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 1. '+' Description Toggle Chip
-                InputChip(
-                    selected = showNotesField || notesText.isNotBlank(),
-                    onClick = {
-                        haptics.select()
-                        showNotesField = !showNotesField
                     },
-                    label = {
-                        Icon(
-                            imageVector = if (notesText.isNotBlank()) Icons.AutoMirrored.Rounded.Notes else Icons.Rounded.Add,
-                            contentDescription = "Add description",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    modifier = Modifier.testTag("quick_capture_notes_chip")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_capture_notes_input")
                 )
+            }
 
-                // 2. Date ('When I Want to Work') Chip + Natural-Language Preset Menu + Custom DateTimePickerModal
-                Box {
+            if (isTitleOverLimit) {
+                Text(
+                    text = "Title exceeds $MAX_QUICK_CAPTURE_TITLE_LENGTH characters",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            // Always-visible scrollable strip of chips + pinned Send button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("quick_capture_chips_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // 1. '+' Description Toggle Chip
+                    InputChip(
+                        selected = showNotesField || notesText.isNotBlank(),
+                        onClick = {
+                            haptics.select()
+                            showNotesField = !showNotesField
+                        },
+                        label = {
+                            Icon(
+                                imageVector = if (notesText.isNotBlank()) Icons.AutoMirrored.Rounded.Notes else Icons.Rounded.Add,
+                                contentDescription = "Add description",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("quick_capture_notes_chip")
+                    )
+
+                    // 2. Date ('When I Want to Work') Chip
                     val hasSchedule = activeParsed.scheduledStartMillis > 0L
                     val scheduleLabel = if (hasSchedule) {
                         formatPresetFriendlyDate(
@@ -791,10 +893,10 @@ internal fun QuickCaptureFlyoutContent(
                         "Date"
                     }
                     InputChip(
-                        selected = hasSchedule,
+                        selected = hasSchedule || activeChipPopup == QuickCapturePopup.DATE,
                         onClick = {
                             haptics.select()
-                            showDateMenu = true
+                            activeChipPopup = if (activeChipPopup == QuickCapturePopup.DATE) null else QuickCapturePopup.DATE
                         },
                         leadingIcon = {
                             Icon(
@@ -806,76 +908,8 @@ internal fun QuickCaptureFlyoutContent(
                         label = { Text(scheduleLabel, maxLines = 1) },
                         modifier = Modifier.testTag("quick_capture_date_chip")
                     )
-                    DropdownMenu(
-                        expanded = showDateMenu,
-                        onDismissRequest = { showDateMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Today") },
-                            onClick = {
-                                showDateMenu = false
-                                manualScheduleMillis = quickEndOfDayOffset(0, nowMillis)
-                                manualScheduleHasTime = false
-                                suppressParsedSchedule = false
-                            },
-                            modifier = Modifier.testTag("quick_capture_date_preset_today")
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Tomorrow") },
-                            onClick = {
-                                showDateMenu = false
-                                manualScheduleMillis = quickEndOfDayOffset(1, nowMillis)
-                                manualScheduleHasTime = false
-                                suppressParsedSchedule = false
-                            },
-                            modifier = Modifier.testTag("quick_capture_date_preset_tomorrow")
-                        )
-                        DropdownMenuItem(
-                            text = { Text("This weekend") },
-                            onClick = {
-                                showDateMenu = false
-                                manualScheduleMillis = nextWeekendEndOfDay(nowMillis)
-                                manualScheduleHasTime = false
-                                suppressParsedSchedule = false
-                            },
-                            modifier = Modifier.testTag("quick_capture_date_preset_weekend")
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Next week") },
-                            onClick = {
-                                showDateMenu = false
-                                manualScheduleMillis = nextWeekMondayEndOfDay(nowMillis)
-                                manualScheduleHasTime = false
-                                suppressParsedSchedule = false
-                            },
-                            modifier = Modifier.testTag("quick_capture_date_preset_next_week")
-                        )
-                        if (hasSchedule) {
-                            DropdownMenuItem(
-                                text = { Text("No date") },
-                                onClick = {
-                                    showDateMenu = false
-                                    manualScheduleMillis = 0L
-                                    manualScheduleHasTime = false
-                                    suppressParsedSchedule = true
-                                },
-                                modifier = Modifier.testTag("quick_capture_date_preset_clear")
-                            )
-                        }
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Custom…") },
-                            onClick = {
-                                showDateMenu = false
-                                customPickerTarget = "SCHEDULE"
-                            },
-                            modifier = Modifier.testTag("quick_capture_date_preset_custom")
-                        )
-                    }
-                }
 
-                // 3. Priority Chip
-                Box {
+                    // 3. Priority Chip
                     val prioEnum = WorkPriority.safeValueOf(activeParsed.priority)
                     val prioColor = when (prioEnum) {
                         WorkPriority.HIGH -> MaterialTheme.colorScheme.error
@@ -883,10 +917,10 @@ internal fun QuickCaptureFlyoutContent(
                         WorkPriority.MEDIUM -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     InputChip(
-                        selected = activeParsed.priorityExplicit,
+                        selected = activeParsed.priorityExplicit || activeChipPopup == QuickCapturePopup.PRIORITY,
                         onClick = {
                             haptics.select()
-                            showPriorityMenu = true
+                            activeChipPopup = if (activeChipPopup == QuickCapturePopup.PRIORITY) null else QuickCapturePopup.PRIORITY
                         },
                         leadingIcon = {
                             Icon(
@@ -904,27 +938,8 @@ internal fun QuickCaptureFlyoutContent(
                         },
                         modifier = Modifier.testTag("quick_capture_priority_chip")
                     )
-                    DropdownMenu(
-                        expanded = showPriorityMenu,
-                        onDismissRequest = { showPriorityMenu = false }
-                    ) {
-                        WorkPriority.entries.forEach { p ->
-                            DropdownMenuItem(
-                                text = { Text(p.label) },
-                                trailingIcon = if (activeParsed.priority == p.name) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = {
-                                    showPriorityMenu = false
-                                    manualPriority = p.name
-                                }
-                            )
-                        }
-                    }
-                }
 
-                // 4. Due Date (Firm Deadline) Chip
-                Box {
+                    // 4. Due Date (Firm Deadline) Chip
                     val hasDue = activeParsed.deadlineMillis > 0L
                     val dueLabel = if (hasDue) {
                         "Due ${formatPresetFriendlyDate(activeParsed.deadlineMillis, activeParsed.deadlineHasTime, nowMillis, is24Hour)}"
@@ -932,10 +947,10 @@ internal fun QuickCaptureFlyoutContent(
                         "Due"
                     }
                     InputChip(
-                        selected = hasDue,
+                        selected = hasDue || activeChipPopup == QuickCapturePopup.DEADLINE,
                         onClick = {
                             haptics.select()
-                            showDueMenu = true
+                            activeChipPopup = if (activeChipPopup == QuickCapturePopup.DEADLINE) null else QuickCapturePopup.DEADLINE
                         },
                         leadingIcon = {
                             Icon(
@@ -947,66 +962,13 @@ internal fun QuickCaptureFlyoutContent(
                         label = { Text(dueLabel, maxLines = 1) },
                         modifier = Modifier.testTag("quick_capture_deadline_chip")
                     )
-                    DropdownMenu(
-                        expanded = showDueMenu,
-                        onDismissRequest = { showDueMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Due today") },
-                            onClick = {
-                                showDueMenu = false
-                                manualDeadlineMillis = quickEndOfDayOffset(0, nowMillis)
-                                manualDeadlineHasTime = false
-                                suppressParsedDeadline = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Due tomorrow") },
-                            onClick = {
-                                showDueMenu = false
-                                manualDeadlineMillis = quickEndOfDayOffset(1, nowMillis)
-                                manualDeadlineHasTime = false
-                                suppressParsedDeadline = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Due this weekend") },
-                            onClick = {
-                                showDueMenu = false
-                                manualDeadlineMillis = nextWeekendEndOfDay(nowMillis)
-                                manualDeadlineHasTime = false
-                                suppressParsedDeadline = false
-                            }
-                        )
-                        if (hasDue) {
-                            DropdownMenuItem(
-                                text = { Text("No due date") },
-                                onClick = {
-                                    showDueMenu = false
-                                    manualDeadlineMillis = 0L
-                                    manualDeadlineHasTime = false
-                                    suppressParsedDeadline = true
-                                }
-                            )
-                        }
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Custom…") },
-                            onClick = {
-                                showDueMenu = false
-                                customPickerTarget = "DEADLINE"
-                            }
-                        )
-                    }
-                }
 
-                // 5. Pomodoro Timing Chip
-                Box {
+                    // 5. Pomodoro Timing Chip
                     InputChip(
-                        selected = activeParsed.durationExplicit,
+                        selected = activeParsed.durationExplicit || activeChipPopup == QuickCapturePopup.DURATION,
                         onClick = {
                             haptics.select()
-                            showDurationMenu = true
+                            activeChipPopup = if (activeChipPopup == QuickCapturePopup.DURATION) null else QuickCapturePopup.DURATION
                         },
                         leadingIcon = {
                             Icon(
@@ -1018,45 +980,22 @@ internal fun QuickCaptureFlyoutContent(
                         label = { Text("${activeParsed.pomodoroWorkPeriods}×${activeParsed.pomodoroWorkMinutes}m", maxLines = 1) },
                         modifier = Modifier.testTag("quick_capture_duration_chip")
                     )
-                    DropdownMenu(
-                        expanded = showDurationMenu,
-                        onDismissRequest = { showDurationMenu = false }
-                    ) {
-                        listOf(1L to 25L, 2L to 25L, 3L to 25L, 1L to 45L, 4L to 25L).forEach { (p, m) ->
-                            DropdownMenuItem(
-                                text = { Text("${p}×${m}m") },
-                                onClick = {
-                                    showDurationMenu = false
-                                    manualPomodoro = p to m
-                                }
-                            )
-                        }
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Default (${defaultWorkPeriods}×${defaultWorkMinutes}m)") },
-                            onClick = {
-                                showDurationMenu = false
-                                manualPomodoro = null
-                            }
-                        )
-                    }
-                }
 
-                // 6. Project Chip
-                Box {
+                    // 6. Project Chip (defaults to #Inbox)
                     val matchedProj = activeParsed.matchedProjectId?.takeIf { it.isNotBlank() }?.let { data.projectFor(it) }
-                    val isInbox = activeParsed.matchedProjectId == SharedRecurrenceEngine.INBOX_PROJECT_ID
+                    val isInbox = activeParsed.matchedProjectId == SharedRecurrenceEngine.INBOX_PROJECT_ID ||
+                        (matchedProj == null && activeParsed.suggestedProjectName.isNullOrBlank())
                     val projectLabel = when {
                         matchedProj != null -> "#${matchedProj.name}"
-                        isInbox -> "#${SharedRecurrenceEngine.INBOX_DISPLAY_NAME}"
                         !activeParsed.suggestedProjectName.isNullOrBlank() -> "+#${activeParsed.suggestedProjectName}"
-                        else -> "Project"
+                        else -> "#${SharedRecurrenceEngine.INBOX_DISPLAY_NAME}"
                     }
                     InputChip(
-                        selected = matchedProj != null || isInbox || !activeParsed.suggestedProjectName.isNullOrBlank(),
+                        selected = matchedProj != null || isInbox || !activeParsed.suggestedProjectName.isNullOrBlank() ||
+                            activeChipPopup == QuickCapturePopup.PROJECT,
                         onClick = {
                             haptics.select()
-                            showProjectMenu = true
+                            activeChipPopup = if (activeChipPopup == QuickCapturePopup.PROJECT) null else QuickCapturePopup.PROJECT
                         },
                         leadingIcon = {
                             Icon(
@@ -1072,44 +1011,8 @@ internal fun QuickCaptureFlyoutContent(
                         label = { Text(projectLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.testTag("quick_capture_project_chip")
                     )
-                    DropdownMenu(
-                        expanded = showProjectMenu,
-                        onDismissRequest = { showProjectMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(SharedRecurrenceEngine.INBOX_DISPLAY_NAME) },
-                            leadingIcon = { Icon(Icons.Rounded.Inbox, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                showProjectMenu = false
-                                manualProjectId = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                manualSuggestedProjectName = null
-                                suppressParsedProject = false
-                            }
-                        )
-                        data.projects.forEach { proj ->
-                            DropdownMenuItem(
-                                text = { Text(proj.name) },
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(proj.accent.vibrantColor(darkTheme))
-                                    )
-                                },
-                                onClick = {
-                                    showProjectMenu = false
-                                    manualProjectId = proj.id
-                                    manualSuggestedProjectName = null
-                                    suppressParsedProject = false
-                                }
-                            )
-                        }
-                    }
-                }
 
-                // 7. Repeat Chip
-                Box {
+                    // 7. Repeat Chip
                     val isRecurring = SharedRecurrenceEngine.isRecurring(
                         activeParsed.recurrenceType,
                         activeParsed.recurrenceDaysMask,
@@ -1125,10 +1028,10 @@ internal fun QuickCaptureFlyoutContent(
                         "Repeat"
                     }
                     InputChip(
-                        selected = isRecurring,
+                        selected = isRecurring || activeChipPopup == QuickCapturePopup.REPEAT,
                         onClick = {
                             haptics.select()
-                            showRepeatMenu = true
+                            activeChipPopup = if (activeChipPopup == QuickCapturePopup.REPEAT) null else QuickCapturePopup.REPEAT
                         },
                         leadingIcon = {
                             Icon(
@@ -1140,66 +1043,433 @@ internal fun QuickCaptureFlyoutContent(
                         label = { Text(repeatLabel, maxLines = 1) },
                         modifier = Modifier.testTag("quick_capture_repeat_chip")
                     )
-                    DropdownMenu(
-                        expanded = showRepeatMenu,
-                        onDismissRequest = { showRepeatMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("No repeat") },
-                            onClick = {
-                                showRepeatMenu = false
-                                manualRecurrence = null
-                                suppressParsedRecurrence = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Every day") },
-                            onClick = {
-                                showRepeatMenu = false
-                                manualRecurrence = Triple(SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS, 0L, 1L)
-                                suppressParsedRecurrence = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Weekdays") },
-                            onClick = {
-                                showRepeatMenu = false
-                                manualRecurrence = Triple(SharedRecurrenceEngine.RECURRENCE_WEEKLY_DAYS, SharedRecurrenceEngine.WEEKDAYS_MASK, 1L)
-                                suppressParsedRecurrence = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Weekly") },
-                            onClick = {
-                                showRepeatMenu = false
-                                manualRecurrence = Triple(SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS, 0L, 7L)
-                                suppressParsedRecurrence = false
-                            }
-                        )
-                    }
+                }
+
+                // Pinned Submit Button matching Todoist's trailing send square
+                FilledIconButton(
+                    onClick = submitTask,
+                    enabled = canSubmit,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("quick_capture_add_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Add task",
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
+        }
 
-            // Pinned Submit Button matching Todoist's trailing send square
-            FilledIconButton(
-                onClick = submitTask,
-                enabled = canSubmit,
-                shape = RoundedCornerShape(14.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                ),
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("quick_capture_add_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                    contentDescription = "Add task",
-                    modifier = Modifier.size(20.dp)
+        // Single non-focusable upward-anchored floating popup shared across '#' mentions and ALL chips.
+        // Never steals input focus or dismisses the keyboard, and never covers the text field!
+        val showProjectFromHashtag = hashtagQuery != null && activeChipPopup == null
+        val popupMode = when {
+            activeChipPopup != null -> activeChipPopup
+            showProjectFromHashtag -> QuickCapturePopup.PROJECT
+            else -> null
+        }
+
+        if (popupMode != null) {
+            val gapPx = with(density) { 8.dp.roundToPx() }
+            val horizPx = with(density) { 16.dp.roundToPx() }
+            val positionProvider = remember(gapPx, horizPx) {
+                QuickCaptureFloatingMenuPositionProvider(
+                    horizontalOffsetPx = horizPx,
+                    verticalGapPx = gapPx
                 )
+            }
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = {
+                    if (activeChipPopup != null) {
+                        activeChipPopup = null
+                    }
+                },
+                properties = PopupProperties(
+                    focusable = false,
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = activeChipPopup != null
+                )
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shadowElevation = 10.dp,
+                    tonalElevation = 6.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .widthIn(min = 220.dp, max = 300.dp)
+                        .heightIn(max = 280.dp)
+                        .testTag(
+                            if (popupMode == QuickCapturePopup.PROJECT) {
+                                "quick_capture_hashtag_popup"
+                            } else {
+                                "quick_capture_chip_popup"
+                            }
+                        )
+                ) {
+                    when (popupMode) {
+                        QuickCapturePopup.PROJECT -> {
+                            val needle = hashtagQuery?.query?.trim()?.lowercase(Locale.US).orEmpty()
+                            val showInbox = needle.isEmpty() ||
+                                SharedRecurrenceEngine.INBOX_DISPLAY_NAME.lowercase(Locale.US).contains(needle)
+                            val filteredProjects = remember(needle, data.projects) {
+                                data.projects.filter { proj ->
+                                    needle.isEmpty() || proj.name.lowercase(Locale.US).contains(needle)
+                                }
+                            }
+                            val exactExists = data.projects.any {
+                                it.name.equals(hashtagQuery?.query?.trim().orEmpty(), ignoreCase = true)
+                            } || needle == "inbox"
+
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "Projects",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Column(
+                                    modifier = Modifier
+                                        .heightIn(max = 236.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    if (showInbox) {
+                                        val selectedInbox = activeParsed.matchedProjectId == SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                        QuickCapturePopupOptionRow(
+                                            label = SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
+                                            isSelected = selectedInbox,
+                                            leading = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Inbox,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                applyHashtagProjectChoice(
+                                                    projectId = SharedRecurrenceEngine.INBOX_PROJECT_ID,
+                                                    suggestedName = null,
+                                                    displayName = null
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("hashtag_option_inbox")
+                                        )
+                                    }
+                                    filteredProjects.forEach { proj ->
+                                        val isSelected = activeParsed.matchedProjectId == proj.id
+                                        QuickCapturePopupOptionRow(
+                                            label = proj.name,
+                                            isSelected = isSelected,
+                                            leading = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(10.dp)
+                                                        .clip(CircleShape)
+                                                        .background(proj.accent.vibrantColor(darkTheme))
+                                                )
+                                            },
+                                            onClick = {
+                                                applyHashtagProjectChoice(
+                                                    projectId = proj.id,
+                                                    suggestedName = null,
+                                                    displayName = proj.name
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("hashtag_option_${proj.id}")
+                                        )
+                                    }
+                                    if (hashtagQuery != null && hashtagQuery.query.isNotBlank() && !exactExists) {
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                        QuickCapturePopupOptionRow(
+                                            label = "Create #${hashtagQuery.query}",
+                                            isSelected = false,
+                                            leading = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Add,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                applyHashtagProjectChoice(
+                                                    projectId = null,
+                                                    suggestedName = hashtagQuery.query.trim(),
+                                                    displayName = null
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("hashtag_option_create")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        QuickCapturePopup.DATE -> {
+                            val hasSchedule = activeParsed.scheduledStartMillis > 0L
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Work date",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Today",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.SCHEDULE, "today")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_date_preset_today")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Tomorrow",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.SCHEDULE, "tomorrow")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_date_preset_tomorrow")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "This weekend",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.SCHEDULE, "this weekend")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_date_preset_weekend")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Next week",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.SCHEDULE, "next week")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_date_preset_next_week")
+                                )
+                                if (hasSchedule) {
+                                    QuickCapturePopupOptionRow(
+                                        label = "No date",
+                                        onClick = {
+                                            activeChipPopup = null
+                                            applyCategoryToken(NlpTokenCategory.SCHEDULE, null)
+                                        },
+                                        modifier = Modifier.testTag("quick_capture_date_preset_clear")
+                                    )
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                QuickCapturePopupOptionRow(
+                                    label = "Custom…",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        customPickerTarget = "SCHEDULE"
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_date_preset_custom")
+                                )
+                            }
+                        }
+
+                        QuickCapturePopup.PRIORITY -> {
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Priority",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                                WorkPriority.entries.forEach { p ->
+                                    val token = when (p) {
+                                        WorkPriority.HIGH -> "!high"
+                                        WorkPriority.MEDIUM -> "!medium"
+                                        WorkPriority.LOW -> "!low"
+                                    }
+                                    QuickCapturePopupOptionRow(
+                                        label = p.label,
+                                        isSelected = activeParsed.priorityExplicit && activeParsed.priority == p.name,
+                                        onClick = {
+                                            activeChipPopup = null
+                                            applyCategoryToken(NlpTokenCategory.PRIORITY, token)
+                                        },
+                                        modifier = Modifier.testTag("quick_capture_priority_${p.name.lowercase(Locale.US)}")
+                                    )
+                                }
+                            }
+                        }
+
+                        QuickCapturePopup.DEADLINE -> {
+                            val hasDue = activeParsed.deadlineMillis > 0L
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Firm due date",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Due today",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.DEADLINE, "due today")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_due_preset_today")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Due tomorrow",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.DEADLINE, "due tomorrow")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_due_preset_tomorrow")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Due this weekend",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.DEADLINE, "due this weekend")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_due_preset_weekend")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Due next week",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.DEADLINE, "due next week")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_due_preset_next_week")
+                                )
+                                if (hasDue) {
+                                    QuickCapturePopupOptionRow(
+                                        label = "No due date",
+                                        onClick = {
+                                            activeChipPopup = null
+                                            applyCategoryToken(NlpTokenCategory.DEADLINE, null)
+                                        },
+                                        modifier = Modifier.testTag("quick_capture_due_preset_clear")
+                                    )
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                QuickCapturePopupOptionRow(
+                                    label = "Custom…",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        customPickerTarget = "DEADLINE"
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_due_preset_custom")
+                                )
+                            }
+                        }
+
+                        QuickCapturePopup.DURATION -> {
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Pomodoro sessions",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                                listOf(1L to 25L, 2L to 25L, 3L to 25L, 1L to 45L, 4L to 25L).forEach { (p, m) ->
+                                    val selected = activeParsed.durationExplicit &&
+                                        activeParsed.pomodoroWorkPeriods == p &&
+                                        activeParsed.pomodoroWorkMinutes == m
+                                    QuickCapturePopupOptionRow(
+                                        label = "${p}×${m}m",
+                                        isSelected = selected,
+                                        onClick = {
+                                            activeChipPopup = null
+                                            applyCategoryToken(NlpTokenCategory.DURATION, "${p}x${m}m")
+                                        },
+                                        modifier = Modifier.testTag("quick_capture_duration_${p}x${m}")
+                                    )
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                QuickCapturePopupOptionRow(
+                                    label = "Default (${defaultWorkPeriods}×${defaultWorkMinutes}m)",
+                                    isSelected = !activeParsed.durationExplicit,
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.DURATION, null)
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_duration_default")
+                                )
+                            }
+                        }
+
+                        QuickCapturePopup.REPEAT -> {
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Repeat",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "No repeat",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.RECURRENCE, null)
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_repeat_none")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Every day",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.RECURRENCE, "every day")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_repeat_daily")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Weekdays",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.RECURRENCE, "weekdays")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_repeat_weekdays")
+                                )
+                                QuickCapturePopupOptionRow(
+                                    label = "Weekly",
+                                    onClick = {
+                                        activeChipPopup = null
+                                        applyCategoryToken(NlpTokenCategory.RECURRENCE, "weekly")
+                                    },
+                                    modifier = Modifier.testTag("quick_capture_repeat_weekly")
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1212,16 +1482,24 @@ internal fun QuickCaptureFlyoutContent(
         DateTimePickerModal(
             initialMillis = initial,
             allowDateOnly = true,
-            onDismiss = { customPickerTarget = null },
+            onDismiss = {
+                customPickerTarget = null
+                titleFocusRequester.requestFocus()
+            },
             onConfirm = { pickedMillis, hasTime ->
+                val dateCore = formatCanonicalDateToken(pickedMillis, hasTime, nowMillis)
                 if (customPickerTarget == "DEADLINE") {
-                    manualDeadlineMillis = pickedMillis
-                    manualDeadlineHasTime = hasTime
-                    suppressParsedDeadline = false
+                    applyCategoryToken(NlpTokenCategory.DEADLINE, "due $dateCore")
+                    if (isMoreThan330DaysAway(pickedMillis, nowMillis)) {
+                        manualDeadlineFallbackMillis = pickedMillis
+                        manualDeadlineFallbackHasTime = hasTime
+                    }
                 } else {
-                    manualScheduleMillis = pickedMillis
-                    manualScheduleHasTime = hasTime
-                    suppressParsedSchedule = false
+                    applyCategoryToken(NlpTokenCategory.SCHEDULE, dateCore)
+                    if (isMoreThan330DaysAway(pickedMillis, nowMillis)) {
+                        manualScheduleFallbackMillis = pickedMillis
+                        manualScheduleFallbackHasTime = hasTime
+                    }
                 }
                 customPickerTarget = null
             }
@@ -1229,11 +1507,38 @@ internal fun QuickCaptureFlyoutContent(
     }
 }
 
+private class QuickCaptureFloatingMenuPositionProvider(
+    private val horizontalOffsetPx: Int,
+    private val verticalGapPx: Int
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val x = (anchorBounds.left + horizontalOffsetPx).coerceIn(0, maxX)
+        val roomAbove = anchorBounds.top - verticalGapPx
+        val y = if (roomAbove >= popupContentSize.height) {
+            anchorBounds.top - popupContentSize.height - verticalGapPx
+        } else {
+            val belowY = anchorBounds.bottom + verticalGapPx
+            if (belowY + popupContentSize.height <= windowSize.height) {
+                belowY
+            } else {
+                (anchorBounds.top - popupContentSize.height - verticalGapPx).coerceAtLeast(0)
+            }
+        }
+        return IntOffset(x, y)
+    }
+}
+
 @Composable
-private fun HashtagProjectOptionRow(
+private fun QuickCapturePopupOptionRow(
     label: String,
-    dotColor: androidx.compose.ui.graphics.Color,
-    isInbox: Boolean,
+    isSelected: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1241,33 +1546,95 @@ private fun HashtagProjectOptionRow(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (isInbox) {
-            Icon(
-                imageVector = Icons.Rounded.Inbox,
-                contentDescription = null,
-                tint = dotColor,
-                modifier = Modifier.size(16.dp)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
+        if (leading != null) {
+            leading()
         }
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
+}
+
+internal fun replaceOrInsertCategoryToken(
+    currentText: String,
+    spans: List<NlpHighlightSpan>,
+    category: NlpTokenCategory,
+    replacementToken: String?
+): TextFieldValue {
+    val cleanToken = replacementToken?.trim().orEmpty()
+    val matching = spans
+        .filter { it.category == category && it.start >= 0 && it.endExclusive <= currentText.length && it.start < it.endExclusive }
+        .sortedByDescending { it.start }
+
+    val updated = if (matching.isNotEmpty()) {
+        val sb = StringBuilder(currentText)
+        matching.forEachIndexed { idx, span ->
+            if (idx < matching.lastIndex) {
+                sb.replace(span.start, span.endExclusive, "")
+            } else {
+                sb.replace(span.start, span.endExclusive, cleanToken)
+            }
+        }
+        sb.toString()
+            .replace(Regex("""\s{2,}"""), " ")
+            .trimStart()
+            .let { if (cleanToken.isEmpty()) it.trimEnd() else it }
+    } else if (cleanToken.isEmpty()) {
+        currentText
+    } else {
+        val trimmed = currentText.trimEnd()
+        if (trimmed.isEmpty()) {
+            "$cleanToken "
+        } else {
+            "$trimmed $cleanToken "
+        }
+    }
+    return TextFieldValue(
+        text = updated,
+        selection = TextRange(updated.length)
+    )
+}
+
+private fun canonicalProjectHashtag(projectName: String): String {
+    val sanitized = projectName.trim().replace(Regex("""\s+"""), "_").replace(Regex("""[^A-Za-z0-9_-]"""), "")
+    return if (sanitized.isNotBlank()) "#$sanitized" else "#inbox"
+}
+
+private fun formatCanonicalDateToken(pickedMillis: Long, hasTime: Boolean, nowMillis: Long): String {
+    val rel = TimeFormatting.formatRelativeDay(pickedMillis, nowMillis)
+    val dayWord = when (rel) {
+        "Today" -> "today"
+        "Tomorrow" -> "tomorrow"
+        else -> SimpleDateFormat("MMM d", Locale.US).format(Date(pickedMillis))
+    }
+    return if (hasTime) {
+        val timePart = SimpleDateFormat("h:mma", Locale.US).format(Date(pickedMillis)).lowercase(Locale.US)
+        "$dayWord at $timePart"
+    } else {
+        dayWord
+    }
+}
+
+private fun isMoreThan330DaysAway(pickedMillis: Long, nowMillis: Long): Boolean {
+    return (pickedMillis - nowMillis) > 330L * 86_400_000L
 }
 
 private fun quickEndOfDayOffset(daysOffset: Int, nowMillis: Long): Long {
@@ -1280,25 +1647,6 @@ private fun quickEndOfDayOffset(daysOffset: Int, nowMillis: Long): Long {
         set(Calendar.MILLISECOND, 0)
     }
     return cal.timeInMillis
-}
-
-private fun nextWeekendEndOfDay(nowMillis: Long): Long {
-    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-    val dow = cal.get(Calendar.DAY_OF_WEEK)
-    val daysUntilSat = when (dow) {
-        Calendar.SATURDAY -> 7
-        Calendar.SUNDAY -> 6
-        else -> (Calendar.SATURDAY - dow + 7) % 7
-    }
-    return quickEndOfDayOffset(daysUntilSat, nowMillis)
-}
-
-private fun nextWeekMondayEndOfDay(nowMillis: Long): Long {
-    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-    val dow = cal.get(Calendar.DAY_OF_WEEK)
-    var daysUntilMon = (Calendar.MONDAY - dow + 7) % 7
-    if (daysUntilMon == 0) daysUntilMon = 7
-    return quickEndOfDayOffset(daysUntilMon, nowMillis)
 }
 
 private fun formatPresetFriendlyDate(

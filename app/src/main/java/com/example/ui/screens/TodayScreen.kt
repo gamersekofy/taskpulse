@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -113,7 +114,11 @@ fun TodayScreen(
     onDeleteItem: (WorkItem) -> Unit,
     onCreateWorkItem: () -> Unit,
     onOpenQuickCapture: () -> Unit = {},
-    smartCaptureAiEnabled: Boolean = true,
+    workloadSuggestionsEnabled: Boolean = true,
+    aiCoreSuggestionsEnabled: Boolean = true,
+    cachedWorkloadInsight: AiWorkloadInsight? = null,
+    isWorkloadInsightLoading: Boolean = false,
+    onRequestWorkloadInsight: ((forceRefresh: Boolean) -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -186,15 +191,20 @@ fun TodayScreen(
                     item {
                         TodayProgressCard(data = data, nowMillis = nowMillis)
                     }
-                    item {
-                        TodayWorkloadBriefingCard(
-                            data = data,
-                            nowMillis = nowMillis,
-                            hideOverdue = hideOverdue,
-                            smartCaptureAiEnabled = smartCaptureAiEnabled,
-                            onStartRecommended = onStartOrPauseItem,
-                            onInspectRecommended = onInspectItem
-                        )
+                    if (workloadSuggestionsEnabled) {
+                        item(key = "tablet_workload_briefing") {
+                            TodayWorkloadBriefingCard(
+                                data = data,
+                                nowMillis = nowMillis,
+                                hideOverdue = hideOverdue,
+                                aiCoreSuggestionsEnabled = aiCoreSuggestionsEnabled,
+                                cachedInsight = cachedWorkloadInsight,
+                                isLoading = isWorkloadInsightLoading,
+                                onRequestRefresh = onRequestWorkloadInsight,
+                                onStartRecommended = onStartOrPauseItem,
+                                onInspectRecommended = onInspectItem
+                            )
+                        }
                     }
                 }
 
@@ -320,16 +330,21 @@ fun TodayScreen(
                     )
                 }
 
-                item(key = "phone_workload_briefing") {
-                    TodayWorkloadBriefingCard(
-                        data = data,
-                        nowMillis = nowMillis,
-                        hideOverdue = hideOverdue,
-                        smartCaptureAiEnabled = smartCaptureAiEnabled,
-                        onStartRecommended = onStartOrPauseItem,
-                        onInspectRecommended = onInspectItem,
-                        modifier = Modifier.padding(bottom = sectionGapExtra)
-                    )
+                if (workloadSuggestionsEnabled) {
+                    item(key = "phone_workload_briefing") {
+                        TodayWorkloadBriefingCard(
+                            data = data,
+                            nowMillis = nowMillis,
+                            hideOverdue = hideOverdue,
+                            aiCoreSuggestionsEnabled = aiCoreSuggestionsEnabled,
+                            cachedInsight = cachedWorkloadInsight,
+                            isLoading = isWorkloadInsightLoading,
+                            onRequestRefresh = onRequestWorkloadInsight,
+                            onStartRecommended = onStartOrPauseItem,
+                            onInspectRecommended = onInspectItem,
+                            modifier = Modifier.padding(bottom = sectionGapExtra)
+                        )
+                    }
                 }
 
                 if (overdueItems.isNotEmpty()) {
@@ -522,39 +537,60 @@ internal fun TodayWorkloadBriefingCard(
     data: DashboardData,
     nowMillis: Long,
     hideOverdue: Boolean,
-    smartCaptureAiEnabled: Boolean,
+    aiCoreSuggestionsEnabled: Boolean,
+    cachedInsight: AiWorkloadInsight? = null,
+    isLoading: Boolean = false,
+    onRequestRefresh: ((forceRefresh: Boolean) -> Unit)? = null,
     onStartRecommended: (WorkItem) -> Unit,
     onInspectRecommended: (WorkItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalPulseDensity.current
     val haptics = rememberExpressiveHaptics()
-    var refreshNonce by remember { mutableIntStateOf(0) }
-    val snapshotKey = remember(data.workItems, hideOverdue) {
-        data.workItems.joinToString("|") { "${it.id}:${it.status}:${it.priority}:${it.deadlineMillis}" } + "|$hideOverdue"
+    var localRefreshNonce by remember { mutableIntStateOf(0) }
+    val dayKey = remember(nowMillis) {
+        com.example.shared.SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
     }
-    val initialLocal = remember(snapshotKey, nowMillis) {
-        AiCoreTaskEnhancer.buildLocalWorkloadInsight(
-            workItems = data.workItems,
-            projects = data.projects,
-            nowMillis = nowMillis,
-            hideOverdue = hideOverdue
-        )
-    }
-    var insight by remember(snapshotKey) { mutableStateOf<AiWorkloadInsight>(initialLocal) }
-
-    LaunchedEffect(snapshotKey, smartCaptureAiEnabled, refreshNonce) {
-        insight = AiCoreTaskEnhancer.generateWorkloadInsight(
-            workItems = data.workItems,
-            projects = data.projects,
-            nowMillis = nowMillis,
-            hideOverdue = hideOverdue,
-            aiEnabled = smartCaptureAiEnabled
-        )
+    val snapshotKey = remember(data.workItems, hideOverdue, dayKey, aiCoreSuggestionsEnabled) {
+        buildString {
+            append(dayKey).append('|').append(hideOverdue).append('|').append(aiCoreSuggestionsEnabled).append('|')
+            data.workItems.forEach {
+                append(it.id).append(':').append(it.status).append(':').append(it.priority)
+                    .append(':').append(it.scheduledStartMillis).append(':').append(it.deadlineMillis)
+                    .append(';')
+            }
+        }
     }
 
-    val recommendedItem = remember(insight.recommendedItemId, data.workItems) {
-        insight.recommendedItemId?.let { recId ->
+    var localInsight by remember { mutableStateOf<AiWorkloadInsight?>(null) }
+    if (onRequestRefresh != null) {
+        LaunchedEffect(snapshotKey, aiCoreSuggestionsEnabled) {
+            onRequestRefresh(false)
+        }
+    } else {
+        LaunchedEffect(snapshotKey, aiCoreSuggestionsEnabled, localRefreshNonce) {
+            localInsight = if (!aiCoreSuggestionsEnabled) {
+                AiCoreTaskEnhancer.buildLocalWorkloadInsight(
+                    workItems = data.workItems,
+                    projects = data.projects,
+                    nowMillis = nowMillis,
+                    hideOverdue = hideOverdue
+                )
+            } else {
+                AiCoreTaskEnhancer.generateWorkloadInsight(
+                    workItems = data.workItems,
+                    projects = data.projects,
+                    nowMillis = nowMillis,
+                    hideOverdue = hideOverdue,
+                    aiEnabled = true
+                )
+            }
+        }
+    }
+
+    val insight = if (onRequestRefresh != null) cachedInsight else localInsight
+    val recommendedItem = remember(insight?.recommendedItemId, data.workItems) {
+        insight?.recommendedItemId?.let { recId ->
             data.workItems.firstOrNull { it.id == recId }
         }
     }
@@ -567,117 +603,157 @@ internal fun TodayWorkloadBriefingCard(
             .fillMaxWidth()
             .testTag("today_workload_briefing_card")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(density.cardPadding),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        if (insight == null) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(density.cardPadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = insight.headline,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (insight.usedAiCore) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        contentColor = if (insight.usedAiCore) {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.testTag("today_briefing_engine_badge")
-                    ) {
-                        Text(
-                            text = if (insight.usedAiCore) "AICore" else "Smart Plan",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            haptics.select()
-                            refreshNonce++
-                        },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("today_briefing_refresh_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh briefing",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = if (aiCoreSuggestionsEnabled) "Building today's plan…" else "Organizing today…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-
-            Text(
-                text = insight.rationale,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (recommendedItem != null) {
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(density.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.confirm()
-                            onStartRecommended(recommendedItem)
-                        },
-                        modifier = Modifier
-                            .height(40.dp)
-                            .testTag("today_briefing_start_button")
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Start Top Pick",
-                            style = MaterialTheme.typography.labelLarge
+                            text = insight.headline,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    TextButton(
-                        onClick = {
-                            haptics.select()
-                            onInspectRecommended(recommendedItem)
-                        },
-                        modifier = Modifier.height(40.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("Details", style = MaterialTheme.typography.labelLarge)
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (insight.usedAiCore) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (insight.usedAiCore) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.testTag("today_briefing_engine_badge")
+                        ) {
+                            Text(
+                                text = if (insight.usedAiCore) "AICore" else "Smart Plan",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                haptics.select()
+                                if (onRequestRefresh != null) {
+                                    onRequestRefresh(true)
+                                } else {
+                                    localRefreshNonce++
+                                }
+                            },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("today_briefing_refresh_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh briefing",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = insight.rationale,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (recommendedItem != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.confirm()
+                                onStartRecommended(recommendedItem)
+                            },
+                            modifier = Modifier
+                                .height(40.dp)
+                                .testTag("today_briefing_start_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Start Top Pick",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                haptics.select()
+                                onInspectRecommended(recommendedItem)
+                            },
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Text("Details", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
