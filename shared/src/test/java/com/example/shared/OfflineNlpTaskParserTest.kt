@@ -174,4 +174,38 @@ class OfflineNlpTaskParserTest {
         assertEquals(12L, medsDays.recurrenceEndAfterDays)
         assertTrue(medsDays.recurrenceEndAnchorMillis > 0L)
     }
+
+    @Test
+    fun ignoresUiCompoundPhrasesLikeTodayViewAndParsesActualDateAndCursorHashtag() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 13, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val taskPulseProj = SharedProject(id = "tp", name = "TaskPulse")
+
+        val parsed = OfflineNlpTaskParser.parse(
+            input = "Add option to hide overdue items in Today view Dec 20 #taskpulse",
+            projects = listOf(taskPulseProj),
+            nowMillis = now
+        )
+
+        assertEquals("Add option to hide overdue items in Today view", parsed.title)
+        assertEquals("tp", parsed.matchedProjectId)
+        val cal = Calendar.getInstance().apply { timeInMillis = parsed.scheduledStartMillis }
+        assertEquals(Calendar.DECEMBER, cal.get(Calendar.MONTH))
+        assertEquals(20, cal.get(Calendar.DAY_OF_MONTH))
+        assertFalse(parsed.scheduleHasTime)
+
+        val q1 = OfflineNlpTaskParser.detectHashtagQueryAtCursor("Fix bug #tas", 12)
+        assertEquals("tas", q1?.query)
+        assertEquals(8, q1?.hashIndex)
+        assertEquals(12, q1?.endIndex)
+
+        val qEmpty = OfflineNlpTaskParser.detectHashtagQueryAtCursor("Fix bug #", 9)
+        assertEquals("", qEmpty?.query)
+        assertEquals(8, qEmpty?.hashIndex)
+
+        val qNone = OfflineNlpTaskParser.detectHashtagQueryAtCursor("Fix bug #task done", 18)
+        assertEquals(null, qNone)
+    }
 }

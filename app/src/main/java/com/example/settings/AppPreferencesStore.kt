@@ -81,7 +81,8 @@ data class UserPreferences(
     val themeColorPreset: AppThemeColorPreset = AppThemeColorPreset.DYNAMIC,
     val spacingDensity: UiDensityMode = UiDensityMode.RELAXED,
     val groupedListCards: Boolean = false,
-    val fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM
+    val fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM,
+    val useQuickCaptureFab: Boolean = false
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -101,6 +102,7 @@ class AppPreferencesStore(private val context: Context) {
         val SPACING_DENSITY = stringPreferencesKey("spacing_density")
         val GROUPED_LIST_CARDS = booleanPreferencesKey("grouped_list_cards")
         val FONT_SIZE_PRESET = stringPreferencesKey("font_size_preset")
+        val USE_QUICK_CAPTURE_FAB = booleanPreferencesKey("use_quick_capture_fab")
     }
 
     val preferences: Flow<UserPreferences> = context.taskPulseDataStore.data
@@ -196,6 +198,10 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.FONT_SIZE_PRESET] = preset.name }
     }
 
+    suspend fun setUseQuickCaptureFab(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.USE_QUICK_CAPTURE_FAB] = enabled }
+    }
+
     suspend fun resetFocusDefaults() {
         context.taskPulseDataStore.edit {
             it[Keys.DEFAULT_WORK_MINUTES] = 25
@@ -221,7 +227,8 @@ class AppPreferencesStore(private val context: Context) {
                 themeColorPreset = AppThemeColorPreset.safeValueOf(prefs[Keys.THEME_COLOR_PRESET]),
                 spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY]),
                 groupedListCards = prefs[Keys.GROUPED_LIST_CARDS] ?: false,
-                fontSizePreset = AppFontSizePreset.safeValueOf(prefs[Keys.FONT_SIZE_PRESET])
+                fontSizePreset = AppFontSizePreset.safeValueOf(prefs[Keys.FONT_SIZE_PRESET]),
+                useQuickCaptureFab = prefs[Keys.USE_QUICK_CAPTURE_FAB] ?: false
             )
         }
     }

@@ -412,9 +412,9 @@ private fun ActivePomodoroHeroRing(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 32.dp, bottom = 24.dp, start = 24.dp, end = 24.dp),
+                .padding(top = 22.dp, bottom = 48.dp, start = 22.dp, end = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+            verticalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterVertically)
         ) {
             Box(
                 modifier = Modifier
@@ -459,6 +459,7 @@ private fun ActivePomodoroHeroRing(
                         contentColor = Color.Black
                     ),
                     modifier = Modifier
+                        .height(46.dp)
                         .animateWidth(pauseInteraction)
                         .testTag("watch_active_pause_button")
                 ) {
@@ -473,6 +474,7 @@ private fun ActivePomodoroHeroRing(
                     interactionSource = nextInteraction,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(),
                     modifier = Modifier
+                        .height(46.dp)
                         .animateWidth(nextInteraction)
                         .testTag("watch_active_next_button")
                 ) {
@@ -490,6 +492,7 @@ private fun ActivePomodoroHeroRing(
                         contentColor = WatchBreakMintColor
                     ),
                     modifier = Modifier
+                        .height(46.dp)
                         .animateWidth(doneInteraction)
                         .testTag("watch_active_complete_button")
                 ) {
@@ -499,21 +502,26 @@ private fun ActivePomodoroHeroRing(
                     )
                 }
             }
+        }
 
-            // Compact icon instead of a long "Options & Details" label, which dominated the
-            // bottom of the ring on a round display.
-            CompactButton(
-                onClick = onInspect,
-                colors = ButtonDefaults.childButtonColors(),
-                modifier = Modifier
-                    .testTag("watch_active_details_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Session options and details",
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+        // Anchored cleanly above HorizontalPageIndicator dots so it stays visible and unobstructed on round displays.
+        IconButton(
+            onClick = onInspect,
+            colors = IconButtonDefaults.iconButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+            ),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 20.dp)
+                .size(28.dp)
+                .testTag("watch_active_details_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Session options and details",
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

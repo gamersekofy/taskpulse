@@ -34,20 +34,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Event
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,10 +49,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,43 +58,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusTarget
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.WorkItem
-import com.example.data.WorkPriority
 import com.example.data.toShared
-import com.example.nlp.AiCoreEnhancementState
 import com.example.nlp.AiCoreTaskEnhancer
-import com.example.shared.NlpParsedTask
-import com.example.shared.SharedRecurrenceEngine
+import com.example.nlp.AiWorkloadInsight
 import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
 import com.example.ui.DashboardData
@@ -116,7 +84,6 @@ import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.isFocusHeightMediumOrLarger
 import com.example.ui.isFocusWidthExpandedOrLarger
-import com.example.ui.sheets.WorkItemDraft
 import com.example.ui.theme.CardGroupPosition
 import com.example.ui.theme.CondensedStatStyle
 import com.example.ui.theme.DarkMintTertiary
@@ -126,12 +93,9 @@ import com.example.ui.theme.LocalPulseDensity
 import com.example.ui.theme.LocalPulseFontScale
 import com.example.ui.theme.MintTertiary
 import com.example.ui.theme.scaledBy
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private const val MAX_QUICK_CAPTURE_TITLE_LENGTH = 100
 
 @Composable
 fun TodayScreen(
@@ -148,14 +112,8 @@ fun TodayScreen(
     onDuplicateItem: (WorkItem) -> Unit,
     onDeleteItem: (WorkItem) -> Unit,
     onCreateWorkItem: () -> Unit,
-    onQuickCreateParsed: (NlpParsedTask) -> Unit,
-    onRefineParsedDraft: (WorkItemDraft) -> Unit,
-    autoFocusQuickCapture: Boolean = false,
-    onQuickCaptureFocusConsumed: () -> Unit = {},
+    onOpenQuickCapture: () -> Unit = {},
     smartCaptureAiEnabled: Boolean = true,
-    defaultWorkMinutes: Int = 25,
-    defaultBreakMinutes: Int = 5,
-    defaultWorkPeriods: Int = 2,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -229,17 +187,13 @@ fun TodayScreen(
                         TodayProgressCard(data = data, nowMillis = nowMillis)
                     }
                     item {
-                        QuickCaptureCard(
+                        TodayWorkloadBriefingCard(
                             data = data,
                             nowMillis = nowMillis,
-                            autoFocus = autoFocusQuickCapture,
-                            onFocusConsumed = onQuickCaptureFocusConsumed,
+                            hideOverdue = hideOverdue,
                             smartCaptureAiEnabled = smartCaptureAiEnabled,
-                            defaultWorkMinutes = defaultWorkMinutes,
-                            defaultBreakMinutes = defaultBreakMinutes,
-                            defaultWorkPeriods = defaultWorkPeriods,
-                            onQuickCreate = onQuickCreateParsed,
-                            onRefine = onRefineParsedDraft
+                            onStartRecommended = onStartOrPauseItem,
+                            onInspectRecommended = onInspectItem
                         )
                     }
                 }
@@ -366,18 +320,14 @@ fun TodayScreen(
                     )
                 }
 
-                item(key = "phone_quick_capture") {
-                    QuickCaptureCard(
+                item(key = "phone_workload_briefing") {
+                    TodayWorkloadBriefingCard(
                         data = data,
                         nowMillis = nowMillis,
-                        autoFocus = autoFocusQuickCapture,
-                        onFocusConsumed = onQuickCaptureFocusConsumed,
+                        hideOverdue = hideOverdue,
                         smartCaptureAiEnabled = smartCaptureAiEnabled,
-                        defaultWorkMinutes = defaultWorkMinutes,
-                        defaultBreakMinutes = defaultBreakMinutes,
-                        defaultWorkPeriods = defaultWorkPeriods,
-                        onQuickCreate = onQuickCreateParsed,
-                        onRefine = onRefineParsedDraft,
+                        onStartRecommended = onStartOrPauseItem,
+                        onInspectRecommended = onInspectItem,
                         modifier = Modifier.padding(bottom = sectionGapExtra)
                     )
                 }
@@ -447,9 +397,9 @@ fun TodayScreen(
                     item(key = "phone_today_empty") {
                         EmptyStateCard(
                             title = "Nothing left for Today",
-                            subtitle = "Use Quick Capture above or tap + Work Item to schedule work for $todayDateLabel.",
-                            actionLabel = "Add Work Item",
-                            onAction = onCreateWorkItem,
+                            subtitle = "Use Quick Capture or add a work item to plan for $todayDateLabel.",
+                            actionLabel = "Quick Capture",
+                            onAction = onOpenQuickCapture,
                             modifier = Modifier.animateItem()
                         )
                     }
@@ -568,162 +518,44 @@ private fun TodayDateHeaderRow(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun QuickCaptureCard(
+internal fun TodayWorkloadBriefingCard(
     data: DashboardData,
     nowMillis: Long,
-    autoFocus: Boolean,
-    onFocusConsumed: () -> Unit,
-    smartCaptureAiEnabled: Boolean = true,
-    defaultWorkMinutes: Int = 25,
-    defaultBreakMinutes: Int = 5,
-    defaultWorkPeriods: Int = 2,
-    onQuickCreate: (NlpParsedTask) -> Unit,
-    onRefine: (WorkItemDraft) -> Unit,
+    hideOverdue: Boolean,
+    smartCaptureAiEnabled: Boolean,
+    onStartRecommended: (WorkItem) -> Unit,
+    onInspectRecommended: (WorkItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val is24Hour = TimeFormatting.is24Hour(context)
-    val haptics = rememberExpressiveHaptics()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val focusRequester = remember { FocusRequester() }
-    val idleFocusRequester = remember { FocusRequester() }
-
     val density = LocalPulseDensity.current
-    var rawInput by rememberSaveable { mutableStateOf("") }
-    var isFocused by remember { mutableStateOf(false) }
-    var isBlurSinkActive by remember { mutableStateOf(false) }
-    var aiEnhanced by remember { mutableStateOf<NlpParsedTask?>(null) }
-    var aiStateLabel by remember { mutableStateOf<String?>(null) }
-    var aiStateIsProminent by remember { mutableStateOf(false) }
-    var suppressProject by remember { mutableStateOf(false) }
-    var suppressSchedule by remember { mutableStateOf(false) }
-    var suppressDeadline by remember { mutableStateOf(false) }
-    var suppressDuration by remember { mutableStateOf(false) }
-    var suppressPriority by remember { mutableStateOf(false) }
-    var suppressRecurrence by remember { mutableStateOf(false) }
-    var suppressRecurrenceLimit by remember { mutableStateOf(false) }
-
-    val blurQuickCapture: () -> Unit = {
-        isBlurSinkActive = true
-        val moved = runCatching { idleFocusRequester.requestFocus() }.getOrDefault(false)
-        if (!moved) {
-            focusManager.clearFocus(force = true)
-        }
-        keyboardController?.hide()
+    val haptics = rememberExpressiveHaptics()
+    var refreshNonce by remember { mutableIntStateOf(0) }
+    val snapshotKey = remember(data.workItems, hideOverdue) {
+        data.workItems.joinToString("|") { "${it.id}:${it.status}:${it.priority}:${it.deadlineMillis}" } + "|$hideOverdue"
     }
-
-    BackHandler(enabled = isFocused) {
-        blurQuickCapture()
-    }
-
-    LaunchedEffect(autoFocus) {
-        if (autoFocus) {
-            focusRequester.requestFocus()
-            onFocusConsumed()
-        }
-    }
-
-    LaunchedEffect(rawInput) {
-        if (rawInput.isBlank()) {
-            suppressProject = false
-            suppressSchedule = false
-            suppressDeadline = false
-            suppressDuration = false
-            suppressPriority = false
-            suppressRecurrence = false
-            suppressRecurrenceLimit = false
-            aiEnhanced = null
-            aiStateLabel = null
-            aiStateIsProminent = false
-        }
-    }
-
-    val offlineParsed = remember(rawInput, data.projects) {
-        AiCoreTaskEnhancer.parseInstant(
-            input = rawInput,
+    val initialLocal = remember(snapshotKey, nowMillis) {
+        AiCoreTaskEnhancer.buildLocalWorkloadInsight(
+            workItems = data.workItems,
             projects = data.projects,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            hideOverdue = hideOverdue
+        )
+    }
+    var insight by remember(snapshotKey) { mutableStateOf<AiWorkloadInsight>(initialLocal) }
+
+    LaunchedEffect(snapshotKey, smartCaptureAiEnabled, refreshNonce) {
+        insight = AiCoreTaskEnhancer.generateWorkloadInsight(
+            workItems = data.workItems,
+            projects = data.projects,
+            nowMillis = nowMillis,
+            hideOverdue = hideOverdue,
+            aiEnabled = smartCaptureAiEnabled
         )
     }
 
-    LaunchedEffect(rawInput, data.projects, smartCaptureAiEnabled) {
-        aiEnhanced = null
-        aiStateLabel = null
-        aiStateIsProminent = false
-        val trimmed = rawInput.trim()
-        if (trimmed.length >= 6) {
-            if (!smartCaptureAiEnabled) {
-                aiStateLabel = "Offline parser"
-                return@LaunchedEffect
-            }
-            delay(450L)
-            aiStateLabel = "AI reading…"
-            val snapshotOffline = AiCoreTaskEnhancer.parseInstant(trimmed, data.projects, nowMillis)
-            val outcome = AiCoreTaskEnhancer.enhanceWithAiCoreOutcome(
-                rawInput = trimmed,
-                projects = data.projects,
-                offlineResult = snapshotOffline,
-                nowMillis = nowMillis,
-                enabled = true
-            )
-            when (outcome.state) {
-                AiCoreEnhancementState.ENHANCED -> {
-                    aiEnhanced = outcome.parsedTask
-                    aiStateLabel = "AI refined"
-                    aiStateIsProminent = true
-                }
-                AiCoreEnhancementState.NO_CHANGES -> {
-                    aiStateLabel = "AI ready"
-                    aiStateIsProminent = false
-                }
-                AiCoreEnhancementState.TIMED_OUT -> {
-                    aiStateLabel = "Offline parser"
-                    aiStateIsProminent = false
-                }
-                AiCoreEnhancementState.UNAVAILABLE -> {
-                    aiStateLabel = "Local NLP"
-                    aiStateIsProminent = false
-                }
-            }
-        }
-    }
-
-    val defaultBreaksForPeriods = (defaultWorkPeriods - 1).coerceIn(0, defaultWorkPeriods)
-    val activeParsed = (aiEnhanced?.takeIf { smartCaptureAiEnabled && it.rawInput == rawInput.trim() } ?: offlineParsed).let { base ->
-        val useDefaults = suppressDuration || !base.durationExplicit
-        base.copy(
-            matchedProjectId = if (suppressProject) null else base.matchedProjectId,
-            suggestedProjectName = if (suppressProject) null else base.suggestedProjectName,
-            scheduledStartMillis = if (suppressSchedule) 0L else base.scheduledStartMillis,
-            scheduleHasTime = if (suppressSchedule) false else base.scheduleHasTime,
-            deadlineMillis = if (suppressDeadline) 0L else base.deadlineMillis,
-            pomodoroWorkPeriods = if (useDefaults) defaultWorkPeriods.toLong() else base.pomodoroWorkPeriods,
-            pomodoroWorkMinutes = if (useDefaults) defaultWorkMinutes.toLong() else base.pomodoroWorkMinutes,
-            pomodoroBreakMinutes = if (useDefaults) defaultBreakMinutes.toLong() else base.pomodoroBreakMinutes,
-            pomodoroBreakCount = if (useDefaults) defaultBreaksForPeriods.toLong() else base.pomodoroBreakCount,
-            durationExplicit = if (suppressDuration) false else base.durationExplicit,
-            priority = if (suppressPriority) "MEDIUM" else base.priority,
-            priorityExplicit = if (suppressPriority) false else base.priorityExplicit,
-            recurrenceType = if (suppressRecurrence) SharedRecurrenceEngine.RECURRENCE_NONE else base.recurrenceType,
-            recurrenceDaysMask = if (suppressRecurrence) 0L else base.recurrenceDaysMask,
-            recurrenceIntervalDays = if (suppressRecurrence) 1L else base.recurrenceIntervalDays,
-            recurrenceMaxCount = if (suppressRecurrence || suppressRecurrenceLimit) 0L else base.recurrenceMaxCount,
-            recurrenceEndAfterDays = if (suppressRecurrence || suppressRecurrenceLimit) 0L else base.recurrenceEndAfterDays,
-            recurrenceEndAnchorMillis = if (suppressRecurrence || suppressRecurrenceLimit) 0L else base.recurrenceEndAnchorMillis
-        )
-    }
-
-    val titleLength = activeParsed.title.length
-    val isTitleOverLimit = titleLength > MAX_QUICK_CAPTURE_TITLE_LENGTH
-    val canSubmitQuickCapture = activeParsed.title.isNotBlank() && !isTitleOverLimit
-
-    val submitQuickCapture: () -> Unit = {
-        if (canSubmitQuickCapture) {
-            haptics.confirm()
-            onQuickCreate(activeParsed)
-            rawInput = ""
-            aiEnhanced = null
+    val recommendedItem = remember(insight.recommendedItemId, data.workItems) {
+        insight.recommendedItemId?.let { recId ->
+            data.workItems.firstOrNull { it.id == recId }
         }
     }
 
@@ -731,20 +563,23 @@ internal fun QuickCaptureCard(
         shape = RoundedCornerShape(density.cardCornerRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("today_workload_briefing_card")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(density.cardPadding),
-            verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -754,315 +589,95 @@ internal fun QuickCaptureCard(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
-                    Text("Quick Capture", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = insight.headline,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                aiStateLabel?.let { statusText ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (aiStateIsProminent) {
+                        color = if (insight.usedAiCore) {
                             MaterialTheme.colorScheme.tertiaryContainer
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
-                        contentColor = if (aiStateIsProminent) {
+                        contentColor = if (insight.usedAiCore) {
                             MaterialTheme.colorScheme.onTertiaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.testTag("quick_capture_ai_status_chip")
+                        modifier = Modifier.testTag("today_briefing_engine_badge")
                     ) {
                         Text(
-                            text = statusText,
+                            text = if (insight.usedAiCore) "AICore" else "Smart Plan",
                             style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.select()
+                            refreshNonce++
+                        },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("today_briefing_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh briefing",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(1.dp)
-                    .alpha(0f)
-                    .clearAndSetSemantics { }
-                    .focusRequester(idleFocusRequester)
-                    .focusProperties { canFocus = isFocused || isBlurSinkActive }
-                    .onFocusChanged { focusState ->
-                        isBlurSinkActive = focusState.isFocused
-                    }
-                    .focusTarget()
+            Text(
+                text = insight.rationale,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            OutlinedTextField(
-                value = rawInput,
-                onValueChange = { rawInput = it.replace("\n", "") },
-                placeholder = {
-                    Text(
-                        text = "e.g. Study calculus tomorrow, due Friday, for 2h #mathclass",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                isError = isTitleOverLimit,
-                supportingText = if (rawInput.isNotEmpty() || isFocused) {
-                    {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("quick_capture_char_counter"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isTitleOverLimit) {
-                                    "Title exceeds $MAX_QUICK_CAPTURE_TITLE_LENGTH characters"
-                                } else {
-                                    "Dates, times & #projects parsed automatically"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "$titleLength / $MAX_QUICK_CAPTURE_TITLE_LENGTH",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
-                minLines = 1,
-                maxLines = 3,
-                shape = RoundedCornerShape(18.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submitQuickCapture() }),
-                trailingIcon = {
-                    if (rawInput.isNotEmpty()) {
-                        IconButton(onClick = { rawInput = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear quick capture")
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { focusState -> isFocused = focusState.isFocused }
-                    .onPreviewKeyEvent { keyEvent ->
-                        val nativeKeyCode = keyEvent.nativeKeyEvent.keyCode
-                        val isEscape = keyEvent.key == Key.Escape ||
-                            nativeKeyCode == android.view.KeyEvent.KEYCODE_ESCAPE
-                        val isEnter = keyEvent.key == Key.Enter ||
-                            keyEvent.key == Key.NumPadEnter ||
-                            nativeKeyCode == android.view.KeyEvent.KEYCODE_ENTER ||
-                            nativeKeyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
-                        when {
-                            isEscape -> {
-                                if (keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp) {
-                                    blurQuickCapture()
-                                }
-                                true
-                            }
-                            isEnter && !keyEvent.isShiftPressed && !keyEvent.isCtrlPressed && !keyEvent.isAltPressed -> {
-                                if (keyEvent.type == KeyEventType.KeyDown) {
-                                    submitQuickCapture()
-                                }
-                                true
-                            }
-                            else -> false
-                        }
-                    }
-                    .testTag("quick_capture_input")
-            )
-
-            if (rawInput.isNotBlank()) {
-                val matchedProject = activeParsed.matchedProjectId?.takeIf { it.isNotBlank() }?.let { id -> data.projectFor(id) }
-                val isExplicitInbox = activeParsed.matchedProjectId == SharedRecurrenceEngine.INBOX_PROJECT_ID
-                val projectChipLabel = when {
-                    matchedProject != null -> "#${matchedProject.name}"
-                    isExplicitInbox -> "#${SharedRecurrenceEngine.INBOX_DISPLAY_NAME}"
-                    !activeParsed.suggestedProjectName.isNullOrBlank() -> "+#${activeParsed.suggestedProjectName}"
-                    else -> null
-                }
-                val isRecurring = SharedRecurrenceEngine.isRecurring(
-                    recurrenceType = activeParsed.recurrenceType,
-                    recurrenceDaysMask = activeParsed.recurrenceDaysMask,
-                    recurrenceIntervalDays = activeParsed.recurrenceIntervalDays
-                )
-                val recurrenceBoundBadge = SharedRecurrenceEngine.formatBoundBadgeLabel(
-                    status = "TODO",
-                    recurrenceType = activeParsed.recurrenceType,
-                    recurrenceDaysMask = activeParsed.recurrenceDaysMask,
-                    recurrenceIntervalDays = activeParsed.recurrenceIntervalDays,
-                    recurrenceMaxCount = activeParsed.recurrenceMaxCount,
-                    recurrenceCompletedCount = 0L,
-                    recurrenceEndAfterDays = activeParsed.recurrenceEndAfterDays,
-                    recurrenceEndAnchorMillis = activeParsed.recurrenceEndAnchorMillis,
-                    recurrenceSeriesFinished = false
-                )
-                val hasChips = projectChipLabel != null ||
-                    activeParsed.scheduledStartMillis > 0L ||
-                    activeParsed.deadlineMillis > 0L ||
-                    activeParsed.durationExplicit ||
-                    activeParsed.priorityExplicit ||
-                    isRecurring ||
-                    recurrenceBoundBadge != null
-
-                if (hasChips) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("quick_capture_chips_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (projectChipLabel != null) {
-                            InputChip(
-                                selected = true,
-                                onClick = { suppressProject = true },
-                                label = { Text(projectChipLabel, maxLines = 1) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (isExplicitInbox) Icons.Rounded.Inbox else Icons.Rounded.Folder,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove project tag", modifier = Modifier.size(14.dp)) }
-                            )
-                        }
-                        if (isRecurring) {
-                            InputChip(
-                                selected = true,
-                                onClick = { suppressRecurrence = true },
-                                label = {
-                                    Text(
-                                        SharedRecurrenceEngine.formatSummaryLabel(
-                                            activeParsed.recurrenceType,
-                                            activeParsed.recurrenceDaysMask,
-                                            activeParsed.recurrenceIntervalDays
-                                        ),
-                                        maxLines = 1
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Rounded.Repeat, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove repeat schedule", modifier = Modifier.size(14.dp)) }
-                            )
-                        }
-                        if (recurrenceBoundBadge != null) {
-                            InputChip(
-                                selected = true,
-                                onClick = { suppressRecurrenceLimit = true },
-                                label = { Text(recurrenceBoundBadge, maxLines = 1) },
-                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove repeat limit", modifier = Modifier.size(14.dp)) },
-                                modifier = Modifier.testTag("quick_capture_recurrence_bound_chip")
-                            )
-                        }
-                        if (activeParsed.deadlineMillis > 0L) {
-                            val dueLabel = TimeFormatting.formatDateTime(
-                                millis = activeParsed.deadlineMillis,
-                                hasTime = activeParsed.deadlineHasTime,
-                                is24Hour = is24Hour
-                            )
-                            InputChip(
-                                selected = true,
-                                onClick = { suppressDeadline = true },
-                                label = { Text("Due: $dueLabel", maxLines = 1) },
-                                leadingIcon = { Icon(Icons.Rounded.Event, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove deadline", modifier = Modifier.size(14.dp)) }
-                            )
-                        }
-                        if (activeParsed.scheduledStartMillis > 0L) {
-                            val schedLabel = TimeFormatting.formatScheduleWindow(
-                                startMillis = activeParsed.scheduledStartMillis,
-                                durationMinutes = activeParsed.pomodoroWorkPeriods * activeParsed.pomodoroWorkMinutes +
-                                    activeParsed.pomodoroBreakCount * activeParsed.pomodoroBreakMinutes,
-                                nowMillis = nowMillis,
-                                scheduleHasTime = activeParsed.scheduleHasTime,
-                                is24Hour = is24Hour
-                            )
-                            InputChip(
-                                selected = true,
-                                onClick = { suppressSchedule = true },
-                                label = { Text("Work: $schedLabel", maxLines = 1) },
-                                leadingIcon = { Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove schedule", modifier = Modifier.size(14.dp)) }
-                            )
-                        }
-                        if (activeParsed.durationExplicit) {
-                            InputChip(
-                                selected = true,
-                                onClick = { suppressDuration = true },
-                                label = { Text("${activeParsed.pomodoroWorkPeriods}×${activeParsed.pomodoroWorkMinutes}m", maxLines = 1) },
-                                leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Reset duration", modifier = Modifier.size(14.dp)) }
-                            )
-                        }
-                        if (activeParsed.priorityExplicit) {
-                            InputChip(
-                                selected = true,
-                                onClick = { suppressPriority = true },
-                                label = { Text(WorkPriority.safeValueOf(activeParsed.priority).label, maxLines = 1) },
-                                leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Reset priority", modifier = Modifier.size(14.dp)) }
-                            )
-                        }
-                    }
-                }
-
+            if (recommendedItem != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
-                        onClick = submitQuickCapture,
-                        enabled = canSubmitQuickCapture,
-                        shapes = ButtonDefaults.shapes(),
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.confirm()
+                            onStartRecommended(recommendedItem)
+                        },
                         modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("quick_capture_add_button")
+                            .height(40.dp)
+                            .testTag("today_briefing_start_button")
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Quick Add")
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Start Top Pick",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
-                    OutlinedButton(
+                    TextButton(
                         onClick = {
                             haptics.select()
-                            val draft = WorkItemDraft(
-                                projectId = activeParsed.matchedProjectId,
-                                suggestedProjectName = activeParsed.suggestedProjectName,
-                                title = activeParsed.title,
-                                priority = WorkPriority.safeValueOf(activeParsed.priority),
-                                scheduledStartMillis = activeParsed.scheduledStartMillis,
-                                scheduleHasTime = activeParsed.scheduleHasTime,
-                                deadlineMillis = activeParsed.deadlineMillis,
-                                deadlineHasTime = activeParsed.deadlineHasTime,
-                                workMinutes = activeParsed.pomodoroWorkMinutes.toInt().coerceIn(5, 90),
-                                workPeriods = activeParsed.pomodoroWorkPeriods.toInt().coerceIn(1, 12),
-                                breakCount = activeParsed.pomodoroBreakCount.toInt().coerceIn(0, 12),
-                                breakMinutes = activeParsed.pomodoroBreakMinutes.toInt().coerceIn(1, 30),
-                                recurrenceType = activeParsed.recurrenceType,
-                                recurrenceDaysMask = activeParsed.recurrenceDaysMask,
-                                recurrenceIntervalDays = activeParsed.recurrenceIntervalDays,
-                                recurrenceMaxCount = activeParsed.recurrenceMaxCount,
-                                recurrenceEndAfterDays = activeParsed.recurrenceEndAfterDays,
-                                recurrenceEndAnchorMillis = activeParsed.recurrenceEndAnchorMillis
-                            )
-                            rawInput = ""
-                            onRefine(draft)
+                            onInspectRecommended(recommendedItem)
                         },
-                        shapes = ButtonDefaults.shapes(),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("quick_capture_refine_button")
+                        modifier = Modifier.height(40.dp)
                     ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Refine")
+                        Text("Details", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }

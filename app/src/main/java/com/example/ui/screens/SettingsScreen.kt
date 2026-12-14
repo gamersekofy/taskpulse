@@ -146,6 +146,7 @@ fun SettingsScreen(
     onSetSpacingDensity: (UiDensityMode) -> Unit = {},
     onSetGroupedListCards: (Boolean) -> Unit = {},
     onSetFontSizePreset: (AppFontSizePreset) -> Unit = {},
+    onSetUseQuickCaptureFab: (Boolean) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onSignOut: () -> Unit,
@@ -289,6 +290,10 @@ fun SettingsScreen(
                             haptics.select()
                             onSetFontSizePreset(it)
                         },
+                        onSetUseQuickCaptureFab = {
+                            haptics.select()
+                            onSetUseQuickCaptureFab(it)
+                        },
                         onRequestNotificationPermission = onRequestNotificationPermission,
                         onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                         onSignOut = {
@@ -341,6 +346,7 @@ private fun MainSettingsContent(
     onSetSpacingDensity: (UiDensityMode) -> Unit,
     onSetGroupedListCards: (Boolean) -> Unit,
     onSetFontSizePreset: (AppFontSizePreset) -> Unit,
+    onSetUseQuickCaptureFab: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onSignOut: () -> Unit
@@ -537,6 +543,17 @@ private fun MainSettingsContent(
             SettingsGroupSection(title = "Smart Capture") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SettingsToggleRow(
+                        title = "Quick Capture FAB",
+                        subtitle = "Open Quick Capture from the main floating button",
+                        icon = Icons.Rounded.Bolt,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        checked = preferences.useQuickCaptureFab,
+                        onCheckedChange = onSetUseQuickCaptureFab,
+                        position = SegmentPosition.TOP,
+                        switchTag = "settings_quick_capture_fab_switch"
+                    )
+                    SettingsToggleRow(
                         title = "On-Device Task Enhancement",
                         subtitle = "Refine quick-captured tasks locally when supported",
                         icon = Icons.Rounded.AutoAwesome,
@@ -544,7 +561,7 @@ private fun MainSettingsContent(
                         iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                         checked = preferences.smartCaptureAiEnabled,
                         onCheckedChange = onSetSmartCaptureAiEnabled,
-                        position = SegmentPosition.TOP,
+                        position = SegmentPosition.MIDDLE,
                         switchTag = "settings_smart_capture_switch"
                     )
                     SettingsNavigationRow(

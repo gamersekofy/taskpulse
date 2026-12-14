@@ -143,6 +143,7 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.sheets.ProjectEditorSheet
+import com.example.ui.sheets.QuickCaptureFlyoutSheet
 import com.example.ui.sheets.WorkItemDetailSheet
 import com.example.ui.sheets.WorkItemDraft
 import com.example.ui.sheets.WorkItemEditorSheet
@@ -322,7 +323,8 @@ private fun AuthenticatedTaskPulse(
     var editingWorkItem by remember { mutableStateOf<WorkItem?>(null) }
     var pendingWorkItemDraft by remember { mutableStateOf<WorkItemDraft?>(null) }
     var defaultProjectIdForNewItem by remember { mutableStateOf<String?>(null) }
-    var autoFocusQuickCapture by remember { mutableStateOf(false) }
+    var showQuickCaptureSheet by remember { mutableStateOf(false) }
+    var quickCaptureDefaultProjectId by remember { mutableStateOf<String?>(null) }
 
     var inspectingWorkItemId by remember { mutableStateOf<String?>(null) }
     var projectJumpOriginDestName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -335,8 +337,8 @@ private fun AuthenticatedTaskPulse(
         if (dashboardState !is UiState.Success<DashboardData>) return@LaunchedEffect
         when (launchAction) {
             MainActivity.ACTION_QUICK_CAPTURE -> {
-                currentDestination = PulseDestination.TODAY
-                autoFocusQuickCapture = true
+                quickCaptureDefaultProjectId = null
+                showQuickCaptureSheet = true
                 onConsumeLaunchAction()
             }
             MainActivity.ACTION_NEW_WORK_ITEM -> {
@@ -684,8 +686,8 @@ private fun AuthenticatedTaskPulse(
                                     onClick = {
                                         showTopOverflowMenu = false
                                         haptics.select()
-                                        currentDestination = PulseDestination.TODAY
-                                        autoFocusQuickCapture = true
+                                        quickCaptureDefaultProjectId = null
+                                        showQuickCaptureSheet = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -748,23 +750,42 @@ private fun AuthenticatedTaskPulse(
             floatingActionButton = {
                 if (successData != null && !(currentDestination == PulseDestination.PROJECTS && viewingArchivedProjects)) {
                     val fabInteraction = remember { MutableInteractionSource() }
+                    val isQuickCaptureFab = userPrefs.useQuickCaptureFab
                     ExtendedFloatingActionButton(
                         onClick = {
                             haptics.select()
-                            editingWorkItem = null
-                            pendingWorkItemDraft = null
-                            defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                            showWorkItemEditor = true
+                            if (isQuickCaptureFab) {
+                                quickCaptureDefaultProjectId = if (
+                                    currentDestination == PulseDestination.PROJECTS &&
+                                    isProjectDetailOpen &&
+                                    selectedProjectId != null
+                                ) {
+                                    selectedProjectId
+                                } else {
+                                    null
+                                }
+                                showQuickCaptureSheet = true
+                            } else {
+                                editingWorkItem = null
+                                pendingWorkItemDraft = null
+                                defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                showWorkItemEditor = true
+                            }
                         },
                         expanded = isFabExpanded,
                         interactionSource = fabInteraction,
                         shape = RoundedCornerShape(24.dp),
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
-                        icon = { Icon(Icons.Rounded.Add, contentDescription = "Add Work Item") },
+                        icon = {
+                            Icon(
+                                imageVector = if (isQuickCaptureFab) Icons.Rounded.Bolt else Icons.Rounded.Add,
+                                contentDescription = if (isQuickCaptureFab) "Quick Capture" else "Add Work Item"
+                            )
+                        },
                         text = {
                             Text(
-                                text = "Work Item",
+                                text = if (isQuickCaptureFab) "Quick Capture" else "Work Item",
                                 style = MaterialTheme.typography.labelLarge
                             )
                         },
@@ -825,6 +846,7 @@ private fun AuthenticatedTaskPulse(
                                     isAndroid16OrAbove = Build.VERSION.SDK_INT >= 36,
                                     selectedFocusItemId = selectedFocusItemId,
                                     hideOverdueInFocusSwitcher = userPrefs.hideOverdueInFocusSwitcher,
+                                    smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
                                     onSelectFocusItem = viewModel::selectFocusCandidate,
                                     onRequestNotificationPermission = requestNotificationPermission,
                                     onOpenLiveUpdateSettings = {
@@ -867,25 +889,11 @@ private fun AuthenticatedTaskPulse(
                                         defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                         showWorkItemEditor = true
                                     },
-                                    onQuickCreateParsed = { parsed ->
-                                        viewModel.quickCreateFromNlp(
-                                            parsed = parsed,
-                                            projects = data.projects,
-                                            fallbackProjectId = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                        )
+                                    onOpenQuickCapture = {
+                                        quickCaptureDefaultProjectId = null
+                                        showQuickCaptureSheet = true
                                     },
-                                    onRefineParsedDraft = { draft ->
-                                        editingWorkItem = null
-                                        pendingWorkItemDraft = draft
-                                        defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                        showWorkItemEditor = true
-                                    },
-                                    autoFocusQuickCapture = autoFocusQuickCapture,
-                                    onQuickCaptureFocusConsumed = { autoFocusQuickCapture = false },
                                     smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
-                                    defaultWorkMinutes = userPrefs.defaultWorkMinutes,
-                                    defaultBreakMinutes = userPrefs.defaultBreakMinutes,
-                                    defaultWorkPeriods = userPrefs.defaultWorkPeriods,
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
@@ -1024,6 +1032,33 @@ private fun AuthenticatedTaskPulse(
         )
     }
 
+    if (showQuickCaptureSheet && successData != null) {
+        QuickCaptureFlyoutSheet(
+            data = successData,
+            nowMillis = nowMillis,
+            smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
+            defaultWorkMinutes = userPrefs.defaultWorkMinutes,
+            defaultBreakMinutes = userPrefs.defaultBreakMinutes,
+            defaultWorkPeriods = userPrefs.defaultWorkPeriods,
+            defaultProjectId = quickCaptureDefaultProjectId,
+            onDismiss = { showQuickCaptureSheet = false },
+            onQuickCreate = { parsed, notes ->
+                viewModel.quickCreateFromNlp(
+                    parsed = parsed,
+                    projects = successData.projects,
+                    notes = notes,
+                    fallbackProjectId = quickCaptureDefaultProjectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                )
+            },
+            onRefine = { draft ->
+                editingWorkItem = null
+                pendingWorkItemDraft = draft
+                defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                showWorkItemEditor = true
+            }
+        )
+    }
+
     if (showWorkItemEditor && successData != null) {
         WorkItemEditorSheet(
             projects = successData.projects,
@@ -1155,6 +1190,7 @@ private fun AuthenticatedTaskPulse(
             onSetSpacingDensity = { densityMode -> scope.launch { prefsStore.setSpacingDensity(densityMode) } },
             onSetGroupedListCards = { enabled -> scope.launch { prefsStore.setGroupedListCards(enabled) } },
             onSetFontSizePreset = { preset -> scope.launch { prefsStore.setFontSizePreset(preset) } },
+            onSetUseQuickCaptureFab = { enabled -> scope.launch { prefsStore.setUseQuickCaptureFab(enabled) } },
             onRequestNotificationPermission = requestNotificationPermission,
             onOpenLiveUpdateSettings = {
                 context.startActivity(

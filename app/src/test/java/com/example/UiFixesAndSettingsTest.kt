@@ -49,8 +49,8 @@ import com.example.shared.SharedTimeFormatting
 import com.example.ui.DashboardData
 import com.example.ui.computeFocusAdaptiveMetrics
 import com.example.ui.components.WorkItemExpressiveCard
+import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.ProjectsScreen
-import com.example.ui.screens.QuickCaptureCard
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
@@ -58,6 +58,7 @@ import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.stepScheduleMonthMillis
 import com.example.ui.screens.stepScheduleWeekMillis
 import com.example.ui.sheets.ProjectEditorSheet
+import com.example.ui.sheets.QuickCaptureFlyoutContent
 import com.example.ui.sheets.WorkItemEditorSheet
 import com.example.ui.theme.CardGroupPosition
 import com.example.ui.theme.ExpressiveDarkColorScheme
@@ -171,39 +172,50 @@ class UiFixesAndSettingsTest {
             activeRunningItem = null,
             pausedItem = null
         )
+        var capturedNotes = ""
+        var capturedProjectId: String? = null
 
         composeRule.setContent {
             TaskPulseTheme {
-                QuickCaptureCard(
+                QuickCaptureFlyoutContent(
                     data = data,
                     nowMillis = now,
                     autoFocus = false,
-                    onFocusConsumed = {},
                     smartCaptureAiEnabled = false,
-                    onQuickCreate = {},
+                    onQuickCreate = { parsed, notes ->
+                        capturedProjectId = parsed.matchedProjectId
+                        capturedNotes = notes
+                    },
                     onRefine = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Quick Capture").assertIsDisplayed()
-        composeRule.onNodeWithText("AICore").assertDoesNotExist()
-        composeRule.onNodeWithText("Instant NLP").assertDoesNotExist()
+        // Always-visible chip strip renders even before typing
+        composeRule.onNodeWithTag("quick_capture_chips_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_capture_date_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_capture_priority_chip").assertIsDisplayed()
+
+        // Tapping '+' toggles optional description field
+        composeRule.onNodeWithTag("quick_capture_notes_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_capture_notes_input").performTextInput("Chapter 4 slides")
 
         val input = composeRule.onNodeWithTag("quick_capture_input")
         input.performClick()
-        input.performTextInput("Create slides tomorrow due Fri #mathclass for 1h")
+        input.performTextInput("Review deck #mat")
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("quick_capture_chips_row").assertIsDisplayed()
-        input.assertIsFocused()
-
-        input.performKeyInput {
-            pressKey(Key.Escape)
-        }
+        // Typing '#' displays anchored project suggestion popup & picking assigns project
+        composeRule.onNodeWithTag("hashtag_option_math_1").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        input.assertIsNotFocused()
+        composeRule.onNodeWithTag("quick_capture_project_chip").assertTextContains("#Math Class")
+
+        composeRule.onNodeWithTag("quick_capture_add_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("math_1", capturedProjectId)
+        assertEquals("Chapter 4 slides", capturedNotes)
     }
 
     @Test
@@ -435,13 +447,14 @@ class UiFixesAndSettingsTest {
                     onDuplicateItem = {},
                     onDeleteItem = {},
                     onCreateWorkItem = {},
-                    onQuickCreateParsed = {},
-                    onRefineParsedDraft = {}
+                    onOpenQuickCapture = {},
+                    smartCaptureAiEnabled = false
                 )
             }
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("today_workload_briefing_card").assertIsDisplayed()
         composeRule.onNodeWithText("Secret Archived Task").assertDoesNotExist()
 
         composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Overdue Writeup"))
@@ -644,13 +657,12 @@ class UiFixesAndSettingsTest {
 
         composeRule.setContent {
             TaskPulseTheme {
-                QuickCaptureCard(
+                QuickCaptureFlyoutContent(
                     data = data,
                     nowMillis = now,
                     autoFocus = false,
-                    onFocusConsumed = {},
                     smartCaptureAiEnabled = false,
-                    onQuickCreate = { createdTitle = it.title },
+                    onQuickCreate = { parsed, _ -> createdTitle = parsed.title },
                     onRefine = {}
                 )
             }
@@ -791,13 +803,12 @@ class UiFixesAndSettingsTest {
 
         composeRule.setContent {
             TaskPulseTheme {
-                QuickCaptureCard(
+                QuickCaptureFlyoutContent(
                     data = data,
                     nowMillis = now,
                     autoFocus = false,
-                    onFocusConsumed = {},
                     smartCaptureAiEnabled = false,
-                    onQuickCreate = { createdTitle = it.title },
+                    onQuickCreate = { parsed, _ -> createdTitle = parsed.title },
                     onRefine = {}
                 )
             }
@@ -1391,6 +1402,9 @@ class UiFixesAndSettingsTest {
                     onSetHideOverdueInFocusSwitcher = {
                         currentPrefs = currentPrefs.copy(hideOverdueInFocusSwitcher = it)
                     },
+                    onSetUseQuickCaptureFab = {
+                        currentPrefs = currentPrefs.copy(useQuickCaptureFab = it)
+                    },
                     onSetSmartCaptureAiEnabled = {},
                     onSetLiveUpdateAlertsEnabled = {},
                     onRequestNotificationPermission = {},
@@ -1419,6 +1433,115 @@ class UiFixesAndSettingsTest {
             .performScrollToNode(hasTestTag("settings_hide_overdue_switcher_switch"))
         composeRule.onNodeWithTag("settings_hide_overdue_switcher_switch").performClick()
         assertTrue(currentPrefs.hideOverdueInFocusSwitcher)
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_quick_capture_fab_switch"))
+        composeRule.onNodeWithTag("settings_quick_capture_fab_switch").performClick()
+        assertTrue(currentPrefs.useQuickCaptureFab)
+    }
+
+    @Test
+    fun aiCoreTaskEnhancer_parsesWorkloadInsightAndFocusCoachingJsonCleanly() {
+        val now = 1_796_000_000_000L
+        val itemA = WorkItem(id = "a", title = "Draft report", priority = "HIGH", scheduledStartMillis = now)
+        val itemB = WorkItem(id = "b", title = "Email client", priority = "MEDIUM", scheduledStartMillis = now)
+        val local = AiCoreTaskEnhancer.buildLocalWorkloadInsight(
+            workItems = listOf(itemA, itemB),
+            projects = emptyList(),
+            nowMillis = now
+        )
+        val parsedInsight = AiCoreTaskEnhancer.parseWorkloadInsightJson(
+            rawJson = """{"recommendedId":"b","headline":"Tackle Email First","rationale":"Knock out Email client fast, then focus deep on Draft report."}""",
+            candidates = listOf(itemA, itemB),
+            fallback = local
+        )
+        assertTrue(parsedInsight.usedAiCore)
+        assertEquals("b", parsedInsight.recommendedItemId)
+        assertEquals("Tackle Email First", parsedInsight.headline)
+
+        val localCoach = AiCoreTaskEnhancer.buildLocalFocusCoaching(itemA, 2, 0, 1)
+        val parsedCoach = AiCoreTaskEnhancer.parseFocusCoachingJson(
+            rawJson = """{"headline":"Deep Focus","message":"Complete period one on Draft report before checking messages."}""",
+            fallback = localCoach
+        )
+        assertTrue(parsedCoach.usedAiCore)
+        assertEquals("Deep Focus", parsedCoach.headline)
+    }
+
+    @Test
+    fun quickCaptureFlyout_dateChipShowsNaturalPresetsAndCustomPicker() {
+        val now = 1_796_000_000_000L
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = emptyList(),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+        composeRule.setContent {
+            TaskPulseTheme {
+                QuickCaptureFlyoutContent(
+                    data = data,
+                    nowMillis = now,
+                    autoFocus = false,
+                    smartCaptureAiEnabled = false,
+                    onQuickCreate = { _, _ -> },
+                    onRefine = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("quick_capture_date_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_capture_date_preset_today").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_capture_date_preset_tomorrow").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_capture_date_preset_weekend").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_capture_date_preset_custom").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Day Only").assertIsDisplayed()
+    }
+
+    @Test
+    fun focusScreen_rendersTopCoachingBanner() {
+        val now = 1_796_000_000_000L
+        val active = WorkItem(
+            id = "focus_1",
+            title = "Write Final Essay",
+            priority = "HIGH",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = now
+        )
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = listOf(active),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+        composeRule.setContent {
+            TaskPulseTheme {
+                FocusScreen(
+                    data = data,
+                    nowMillis = now,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    isAndroid16OrAbove = false,
+                    smartCaptureAiEnabled = false,
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onCreateWorkItem = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focus_coaching_banner").assertIsDisplayed()
     }
 }
-

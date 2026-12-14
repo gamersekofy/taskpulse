@@ -2664,7 +2664,7 @@ fun WorkItemDetailSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateTimePickerModal(
+internal fun DateTimePickerModal(
     initialMillis: Long,
     allowDateOnly: Boolean = false,
     onDismiss: () -> Unit,

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -64,6 +65,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.nlp.AiCoreTaskEnhancer
+import com.example.nlp.AiFocusCoaching
 import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
@@ -90,6 +93,7 @@ fun FocusScreen(
     canPostPromotedLiveUpdates: Boolean,
     isAndroid16OrAbove: Boolean,
     hideOverdueInFocusSwitcher: Boolean = false,
+    smartCaptureAiEnabled: Boolean = true,
     selectedFocusItemId: String? = null,
     onSelectFocusItem: (String?) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
@@ -196,6 +200,14 @@ fun FocusScreen(
                     contentPadding = PaddingValues(top = density.screenTopPadding, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(density.listSpacing)
                 ) {
+                    item(key = "tablet_focus_coaching_banner") {
+                        FocusAiCoachingBanner(
+                            activeOrTopItem = activeOrPaused ?: topQueueItem,
+                            data = data,
+                            nowMillis = nowMillis,
+                            smartCaptureAiEnabled = smartCaptureAiEnabled
+                        )
+                    }
                     item {
                         FocusHeroSection(
                             activeOrPaused = activeOrPaused,
@@ -274,6 +286,15 @@ fun FocusScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(itemSpacing)
             ) {
+                item(key = "phone_focus_coaching_banner") {
+                    FocusAiCoachingBanner(
+                        activeOrTopItem = activeOrPaused ?: topQueueItem,
+                        data = data,
+                        nowMillis = nowMillis,
+                        smartCaptureAiEnabled = smartCaptureAiEnabled,
+                        modifier = Modifier.padding(bottom = sectionGapExtra)
+                    )
+                }
                 item {
                     FocusHeroSection(
                         activeOrPaused = activeOrPaused,
@@ -639,6 +660,116 @@ private fun FocusCandidateSwitcherCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusAiCoachingBanner(
+    activeOrTopItem: WorkItem?,
+    data: DashboardData,
+    nowMillis: Long,
+    smartCaptureAiEnabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val stats = remember(data.workItems, nowMillis) {
+        val shared = data.workItems.map { it.toShared() }
+        val agenda = SharedWorkspaceFilter.buildTodayAgenda(shared, nowMillis)
+        val completedToday = data.workItems.count {
+            it.statusEnum == WorkStatus.DONE &&
+                SharedTimeFormatting.isSameDay(it.updatedAt?.toDate()?.time ?: 0L, nowMillis)
+        }
+        Triple(agenda.todayItems.size, agenda.overdueItems.size, completedToday)
+    }
+    val coachingKey = remember(activeOrTopItem?.id, activeOrTopItem?.status, stats, smartCaptureAiEnabled) {
+        "${activeOrTopItem?.id}:${activeOrTopItem?.status}:${stats.first}:${stats.second}:${stats.third}:$smartCaptureAiEnabled"
+    }
+    val initialLocal = remember(coachingKey) {
+        AiCoreTaskEnhancer.buildLocalFocusCoaching(
+            activeOrTopItem = activeOrTopItem,
+            openTodayCount = stats.first,
+            overdueCount = stats.second,
+            completedTodayCount = stats.third
+        )
+    }
+    var coaching by remember(coachingKey) { mutableStateOf<AiFocusCoaching>(initialLocal) }
+
+    LaunchedEffect(coachingKey) {
+        coaching = AiCoreTaskEnhancer.generateFocusCoaching(
+            activeOrTopItem = activeOrTopItem,
+            openTodayCount = stats.first,
+            overdueCount = stats.second,
+            completedTodayCount = stats.third,
+            aiEnabled = smartCaptureAiEnabled
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("focus_coaching_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = coaching.headline,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (coaching.usedAiCore) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (coaching.usedAiCore) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.testTag("focus_coaching_engine_badge")
+                    ) {
+                        Text(
+                            text = if (coaching.usedAiCore) "AICore" else "Coach",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = coaching.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

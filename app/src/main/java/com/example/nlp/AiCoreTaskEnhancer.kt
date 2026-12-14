@@ -3,12 +3,16 @@ package com.example.nlp
 import android.os.Build
 import android.util.Log
 import com.example.data.Project
+import com.example.data.WorkItem
+import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.shared.NlpParseSource
 import com.example.shared.NlpParsedTask
 import com.example.shared.OfflineNlpTaskParser
+import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
+import com.example.shared.SharedWorkspaceFilter
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.TextPart
@@ -48,6 +52,21 @@ enum class AiCoreEnhancementState {
 data class AiCoreEnhanceOutcome(
     val parsedTask: NlpParsedTask,
     val state: AiCoreEnhancementState
+)
+
+data class AiWorkloadInsight(
+    val recommendedItemId: String?,
+    val recommendedTitle: String?,
+    val headline: String,
+    val rationale: String,
+    val totalPlannedMinutes: Long,
+    val usedAiCore: Boolean
+)
+
+data class AiFocusCoaching(
+    val headline: String,
+    val message: String,
+    val usedAiCore: Boolean
 )
 
 object AiCoreTaskEnhancer {
@@ -479,5 +498,246 @@ object AiCoreTaskEnhancer {
                 null to AiCoreEnhancementState.UNAVAILABLE
             }
         }
+
+        suspend fun promptRawJson(prompt: String, maxTokens: Int = 220): String? {
+            return try {
+                val model = Generation.getClient()
+                if (model.checkStatus() != FeatureStatus.AVAILABLE) return null
+                val req = generateContentRequest(TextPart(prompt)) {
+                    temperature = 0.2f
+                    maxOutputTokens = maxTokens
+                }
+                model.generateContent(req).candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.d(TAG, "AICore insight skipped/unavailable: ${t.message}")
+                null
+            }
+        }
+    }
+
+    fun buildLocalWorkloadInsight(
+        workItems: List<WorkItem>,
+        projects: List<Project>,
+        nowMillis: Long,
+        hideOverdue: Boolean = false
+    ): AiWorkloadInsight {
+        val sharedItems = workItems.map { it.toShared() }
+        val agenda = SharedWorkspaceFilter.buildTodayAgenda(
+            activeWorkItems = sharedItems,
+            nowMillis = nowMillis
+        )
+        val todayOpenIds = agenda.todayItems.map { it.id }.toSet()
+        val overdueOpenIds = if (hideOverdue) emptySet() else agenda.overdueItems.map { it.id }.toSet()
+        val relevant = workItems.filter { it.statusEnum != WorkStatus.DONE && (it.id in todayOpenIds || it.id in overdueOpenIds) }
+            .ifEmpty {
+                val byId = workItems.associateBy { it.id }
+                ProjectStatsCalculator.selectFocusCandidates(
+                    workItems = sharedItems,
+                    nowMillis = nowMillis,
+                    maxCount = 5,
+                    includeOverdue = !hideOverdue
+                ).mapNotNull { byId[it.id] }
+            }
+
+        val totalMins = relevant.sumOf { item ->
+            item.effectiveWorkPeriods.toLong() * item.effectiveWorkMinutes.toLong()
+        }
+        val ranked = relevant.sortedWith(
+            compareByDescending<WorkItem> { it.statusEnum == WorkStatus.IN_PROGRESS }
+                .thenByDescending { it.statusEnum == WorkStatus.PAUSED }
+                .thenByDescending { it.id in overdueOpenIds }
+                .thenByDescending { it.priority == "HIGH" }
+                .thenBy { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
+                .thenBy { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else Long.MAX_VALUE }
+        )
+
+        val top = ranked.firstOrNull()
+        val second = ranked.getOrNull(1)
+        if (top == null) {
+            return AiWorkloadInsight(
+                recommendedItemId = null,
+                recommendedTitle = null,
+                headline = "Clear day ahead",
+                rationale = "No open sessions queued right now. Capture a quick task to build momentum.",
+                totalPlannedMinutes = 0L,
+                usedAiCore = false
+            )
+        }
+        val projName = projects.firstOrNull { it.id == top.projectId }?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+        val compactDur = SharedTimeFormatting.formatMinutesCompact(totalMins.coerceAtLeast(top.effectiveWorkMinutes.toLong()))
+        val headline = if (ranked.size == 1) {
+            "1 priority task ($compactDur)"
+        } else {
+            "${ranked.size} queued • $compactDur total"
+        }
+        val rationale = if (second != null) {
+            "Start with \"${top.title}\" ($projName), then move to \"${second.title}\"."
+        } else {
+            "Start with \"${top.title}\" in $projName (${top.effectiveWorkPeriods}×${top.effectiveWorkMinutes}m)."
+        }
+        return AiWorkloadInsight(
+            recommendedItemId = top.id,
+            recommendedTitle = top.title,
+            headline = headline,
+            rationale = rationale,
+            totalPlannedMinutes = totalMins,
+            usedAiCore = false
+        )
+    }
+
+    suspend fun generateWorkloadInsight(
+        workItems: List<WorkItem>,
+        projects: List<Project>,
+        nowMillis: Long,
+        hideOverdue: Boolean = false,
+        aiEnabled: Boolean = true
+    ): AiWorkloadInsight {
+        val local = buildLocalWorkloadInsight(workItems, projects, nowMillis, hideOverdue)
+        if (!aiEnabled || local.recommendedItemId == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return local
+        }
+        val candidates = workItems
+            .filter { it.statusEnum != WorkStatus.DONE }
+            .sortedBy { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE }
+            .take(6)
+        if (candidates.isEmpty()) return local
+
+        val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(nowMillis)
+        val projectNames = projects.associate { it.id to it.name }
+        val taskLines = candidates.joinToString("\n") { item ->
+            val proj = projectNames[item.projectId] ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+            val mins = item.effectiveWorkPeriods * item.effectiveWorkMinutes
+            val due = if (item.deadlineMillis > 0L) SimpleDateFormat("MMM d HH:mm", Locale.US).format(item.deadlineMillis) else "none"
+            "- id=${item.id} | ${item.title} | proj=$proj | prio=${item.priority} | due=$due | est=${mins}m"
+        }
+        val prompt = """
+            You are an on-device task coach. Pick the best task to work on next and suggest work order briefly.
+            Output ONLY raw JSON: {"recommendedId":"id","headline":"3-5 words","rationale":"1 concise sentence under 18 words"}
+            Now: $nowStr
+            Open tasks:
+            $taskLines
+        """.trimIndent()
+
+        val rawJson = withContext(Dispatchers.IO) {
+            withTimeoutOrNull(AICORE_TIMEOUT_MS) {
+                AiCoreClientHelper.promptRawJson(prompt, maxTokens = 160)
+            }
+        } ?: return local
+
+        return parseWorkloadInsightJson(rawJson, candidates, local)
+    }
+
+    internal fun parseWorkloadInsightJson(
+        rawJson: String,
+        candidates: List<WorkItem>,
+        fallback: AiWorkloadInsight
+    ): AiWorkloadInsight {
+        val cleaned = rawJson
+            .replace("```json", "", ignoreCase = true)
+            .replace("```", "")
+            .substringAfter("{", "")
+            .let { if (it.isEmpty()) return fallback else "{${it.substringBeforeLast("}", "")}}" }
+        val obj = try {
+            JSONObject(cleaned)
+        } catch (_: Exception) {
+            return fallback
+        }
+        val recId = obj.optString("recommendedId", "").trim()
+        val matched = candidates.firstOrNull { it.id == recId }
+        val headline = obj.optString("headline", "").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+            ?: fallback.headline
+        val rationale = obj.optString("rationale", "").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+            ?: return fallback
+        return fallback.copy(
+            recommendedItemId = matched?.id ?: fallback.recommendedItemId,
+            recommendedTitle = matched?.title ?: fallback.recommendedTitle,
+            headline = headline,
+            rationale = rationale,
+            usedAiCore = true
+        )
+    }
+
+    fun buildLocalFocusCoaching(
+        activeOrTopItem: WorkItem?,
+        openTodayCount: Int,
+        overdueCount: Int,
+        completedTodayCount: Int
+    ): AiFocusCoaching {
+        val headline = when {
+            activeOrTopItem?.statusEnum == WorkStatus.IN_PROGRESS -> "Stay locked in"
+            completedTodayCount >= 3 -> "Strong streak"
+            overdueCount > 0 -> "Tackle priority first"
+            openTodayCount == 0 -> "Focus anytime"
+            else -> "Ready when you are"
+        }
+        val message = when {
+            activeOrTopItem?.statusEnum == WorkStatus.IN_PROGRESS ->
+                "Stay with \"${activeOrTopItem.title}\"—one uninterrupted block builds fast momentum."
+            activeOrTopItem != null && overdueCount > 0 ->
+                "Start \"${activeOrTopItem.title}\" now to chip away at $overdueCount overdue item(s)."
+            activeOrTopItem != null ->
+                "Begin with \"${activeOrTopItem.title}\" (${activeOrTopItem.effectiveWorkMinutes}m focus block)."
+            else ->
+                "Add or pick a quick session to keep your daily focus streak moving."
+        }
+        return AiFocusCoaching(
+            headline = headline,
+            message = message,
+            usedAiCore = false
+        )
+    }
+
+    suspend fun generateFocusCoaching(
+        activeOrTopItem: WorkItem?,
+        openTodayCount: Int,
+        overdueCount: Int,
+        completedTodayCount: Int,
+        aiEnabled: Boolean = true
+    ): AiFocusCoaching {
+        val local = buildLocalFocusCoaching(activeOrTopItem, openTodayCount, overdueCount, completedTodayCount)
+        if (!aiEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return local
+        val taskDesc = activeOrTopItem?.let {
+            "Current task: '${it.title}' (status=${it.status}, period=${it.currentPeriodIndex}/${it.effectiveWorkPeriods}, mins=${it.effectiveWorkMinutes})."
+        } ?: "No task currently selected."
+        val prompt = """
+            Give one grounded, short focus nudge for a Pomodoro timer user. No fluff or emojis.
+            Output ONLY raw JSON: {"headline":"2-4 words","message":"1 crisp sentence under 16 words"}
+            $taskDesc Open today: $openTodayCount, Overdue: $overdueCount, Completed today: $completedTodayCount.
+        """.trimIndent()
+
+        val rawJson = withContext(Dispatchers.IO) {
+            withTimeoutOrNull(AICORE_TIMEOUT_MS) {
+                AiCoreClientHelper.promptRawJson(prompt, maxTokens = 110)
+            }
+        } ?: return local
+
+        return parseFocusCoachingJson(rawJson, local)
+    }
+
+    internal fun parseFocusCoachingJson(
+        rawJson: String,
+        fallback: AiFocusCoaching
+    ): AiFocusCoaching {
+        val cleaned = rawJson
+            .replace("```json", "", ignoreCase = true)
+            .replace("```", "")
+            .substringAfter("{", "")
+            .let { if (it.isEmpty()) return fallback else "{${it.substringBeforeLast("}", "")}}" }
+        val obj = try {
+            JSONObject(cleaned)
+        } catch (_: Exception) {
+            return fallback
+        }
+        val headline = obj.optString("headline", "").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+            ?: fallback.headline
+        val message = obj.optString("message", "").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+            ?: return fallback
+        return AiFocusCoaching(
+            headline = headline,
+            message = message,
+            usedAiCore = true
+        )
     }
 }

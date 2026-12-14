@@ -108,6 +108,53 @@ object OfflineNlpTaskParser {
         """\bfor\s+(\d{1,4})\s+(days?|weeks?|times?|repeats?|doses?|occurrences?|cycles?)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val NON_TEMPORAL_FOLLOWING_WORD_REGEX = Regex(
+        """^(?:\s+(?:view|screen|tab|page|card|list|mode|button|option|menu|panel|section|header|badge|bar|chip|widget|filter|setting|settings|layout|dialog|sheet|flyout|toggle|switch|item|items)\b|['’]s\b)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val EXPLICIT_MONTH_OR_ORDINAL_REGEX = Regex(
+        """\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}|\bthe\s+\d{1,2}(?:st|nd|rd|th)\b|\bin\s+\d+\s+(?:day|days|week|weeks)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    data class HashtagQueryAtCursor(
+        val query: String,
+        val hashIndex: Int,
+        val endIndex: Int
+    )
+
+    fun detectHashtagQueryAtCursor(text: String, cursorIndex: Int): HashtagQueryAtCursor? {
+        if (text.isEmpty() || cursorIndex <= 0) return null
+        val safeCursor = cursorIndex.coerceIn(0, text.length)
+        var idx = safeCursor - 1
+        while (idx >= 0) {
+            val ch = text[idx]
+            if (ch == '#') {
+                val boundaryOk = idx == 0 || text[idx - 1].isWhitespace()
+                if (!boundaryOk) return null
+                var end = safeCursor
+                while (end < text.length && isValidTagChar(text[end])) {
+                    end++
+                }
+                return HashtagQueryAtCursor(
+                    query = text.substring(idx + 1, safeCursor),
+                    hashIndex = idx,
+                    endIndex = end
+                )
+            }
+            if (!isValidTagChar(ch)) return null
+            idx--
+        }
+        return null
+    }
+
+    private fun isValidTagChar(ch: Char): Boolean =
+        ch.isLetterOrDigit() || ch == '_' || ch == '-'
+
+    private fun isFollowedByNonTemporalNoun(input: String, matchEndExclusive: Int): Boolean {
+        if (matchEndExclusive >= input.length) return false
+        return NON_TEMPORAL_FOLLOWING_WORD_REGEX.containsMatchIn(input.substring(matchEndExclusive))
+    }
 
     fun parse(
         input: String,
@@ -158,7 +205,9 @@ object OfflineNlpTaskParser {
         // 3. Extract deadline (`due ...` / `by ...`) BEFORE generic schedule so "due Friday" doesn't get treated as schedule
         var deadlineMillis = 0L
         var deadlineHasTime = false
-        val deadlineMatch = DEADLINE_REGEX.find(working)
+        val deadlineMatch = DEADLINE_REGEX.findAll(working).firstOrNull { m ->
+            !isFollowedByNonTemporalNoun(working, m.range.last + 1)
+        }
         if (deadlineMatch != null) {
             val expr = deadlineMatch.groupValues[1]
             val parsed = parseDateTimeExpression(expr, nowMillis, defaultDayOnlyToEndOfDay = true)
@@ -370,7 +419,12 @@ object OfflineNlpTaskParser {
 
         val relMatch = SCHEDULE_REL_REGEX.find(working)
         val nowMatch = SCHEDULE_NOW_REGEX.find(working)
-        val dateTimeMatch = SCHEDULE_DATE_TIME_REGEX.find(working)
+        val validDateCandidates = SCHEDULE_DATE_TIME_REGEX.findAll(working)
+            .filter { m -> !isFollowedByNonTemporalNoun(working, m.range.last + 1) }
+            .toList()
+        val dateTimeMatch = validDateCandidates.firstOrNull { m ->
+            EXPLICIT_MONTH_OR_ORDINAL_REGEX.containsMatchIn(m.groupValues[1])
+        } ?: validDateCandidates.firstOrNull()
 
         when {
             nowMatch != null -> {

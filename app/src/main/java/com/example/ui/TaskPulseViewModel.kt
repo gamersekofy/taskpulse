@@ -429,6 +429,7 @@ class TaskPulseViewModel(
     fun quickCreateFromNlp(
         parsed: com.example.shared.NlpParsedTask,
         projects: List<Project>,
+        notes: String = "",
         fallbackProjectId: String? = null,
         onComplete: (Boolean) -> Unit = {}
     ) {
@@ -484,7 +485,7 @@ class TaskPulseViewModel(
             repository.createWorkItem(
                 projectId = finalProjectId,
                 title = cleanTitle,
-                notes = "",
+                notes = notes.trim(),
                 priority = WorkPriority.safeValueOf(parsed.priority),
                 scheduledStartMillis = parsed.scheduledStartMillis,
                 scheduleHasTime = parsed.scheduleHasTime,
