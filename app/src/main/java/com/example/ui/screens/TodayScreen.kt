@@ -79,6 +79,7 @@ import com.example.shared.TodayProgressCalculator
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberExpressiveHaptics
@@ -93,6 +94,7 @@ import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalPulseDensity
 import com.example.ui.theme.LocalPulseFontScale
 import com.example.ui.theme.MintTertiary
+import com.example.ui.theme.cardShapeForGroup
 import com.example.ui.theme.scaledBy
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -119,6 +121,8 @@ fun TodayScreen(
     cachedWorkloadInsight: AiWorkloadInsight? = null,
     isWorkloadInsightLoading: Boolean = false,
     onRequestWorkloadInsight: ((forceRefresh: Boolean) -> Unit)? = null,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -173,6 +177,11 @@ fun TodayScreen(
         val connectedCards = LocalConnectedListCards.current
         val itemSpacing = if (connectedCards) 2.dp else density.listSpacing
         val sectionGapExtra = if (connectedCards) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
+        PulsePullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
         if (isTabletSplit) {
             Row(
                 modifier = Modifier
@@ -439,6 +448,7 @@ fun TodayScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -546,6 +556,7 @@ internal fun TodayWorkloadBriefingCard(
     modifier: Modifier = Modifier
 ) {
     val density = LocalPulseDensity.current
+    val connectedCards = LocalConnectedListCards.current
     val haptics = rememberExpressiveHaptics()
     var localRefreshNonce by remember { mutableIntStateOf(0) }
     val dayKey = remember(nowMillis) {
@@ -595,10 +606,19 @@ internal fun TodayWorkloadBriefingCard(
         }
     }
 
+    val cardShape = cardShapeForGroup(
+        position = CardGroupPosition.SINGLE,
+        connected = connectedCards,
+        standardCornerRadius = density.cardCornerRadius
+    )
+
     Card(
-        shape = RoundedCornerShape(density.cardCornerRadius),
+        shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            width = if (connectedCards) 0.75.dp else 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = modifier
             .fillMaxWidth()
             .testTag("today_workload_briefing_card")
@@ -635,7 +655,7 @@ internal fun TodayWorkloadBriefingCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(density.cardPadding),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -776,12 +796,20 @@ internal fun TodayProgressCard(
     }
 
     val density = LocalPulseDensity.current
+    val connectedCards = LocalConnectedListCards.current
     val darkTheme = LocalIsDarkTheme.current
     val mintTone = if (darkTheme) DarkMintTertiary else MintTertiary
     Card(
-        shape = RoundedCornerShape(density.cardCornerRadius),
+        shape = cardShapeForGroup(
+            position = CardGroupPosition.SINGLE,
+            connected = connectedCards,
+            standardCornerRadius = density.cardCornerRadius
+        ),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            width = if (connectedCards) 0.75.dp else 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

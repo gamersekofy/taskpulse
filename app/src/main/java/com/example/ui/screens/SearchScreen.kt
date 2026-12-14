@@ -66,6 +66,7 @@ import com.example.shared.SharedTaskSearchEngine
 import com.example.shared.SharedTaskSearchFilter
 import com.example.ui.DashboardData
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.theme.CardGroupPosition
@@ -95,6 +96,8 @@ fun SearchScreen(
     onToggleProjectId: ((String) -> Unit)? = null,
     onClearProjectIds: (() -> Unit)? = null,
     onClearAll: (() -> Unit)? = null,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -212,6 +215,11 @@ fun SearchScreen(
         val groupSpacing = if (connectedCards && isSingleColumn) 2.dp else density.listSpacing
         val headerBottomGap = if (connectedCards && isSingleColumn) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
 
+        PulsePullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
         LazyVerticalStaggeredGrid(
             state = gridState,
             columns = StaggeredGridCells.Adaptive(minSize = 330.dp),
@@ -517,6 +525,7 @@ fun SearchScreen(
                 )
             }
         }
+    }
     }
     }
 }

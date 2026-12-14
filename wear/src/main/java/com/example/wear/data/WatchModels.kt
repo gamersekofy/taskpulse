@@ -206,6 +206,7 @@ data class WatchDashboardData(
     val userPhotoUrl: String = "",
     val keepOverdueOnOriginalDate: Boolean = false,
     val hideOverdueInFocusSwitcher: Boolean = false,
+    val hideOverdueInToday: Boolean = false,
     val projects: List<SharedProject> = emptyList(),
     val workItems: List<SharedWorkItem> = emptyList(),
     val projectsWithStats: List<WatchProjectStats> = emptyList(),

@@ -199,8 +199,13 @@ fun LiveSessionHeroCard(
         project?.accent?.onVibrantColor(darkTheme) ?: MaterialTheme.colorScheme.onPrimary
     }
 
+    val connectedCards = LocalConnectedListCards.current
     Card(
-        shape = RoundedCornerShape(density.cardCornerRadius),
+        shape = cardShapeForGroup(
+            position = CardGroupPosition.SINGLE,
+            connected = connectedCards,
+            standardCornerRadius = density.cardCornerRadius
+        ),
         colors = CardDefaults.cardColors(
             containerColor = if (isRunning) {
                 MaterialTheme.colorScheme.surfaceContainer
@@ -209,7 +214,7 @@ fun LiveSessionHeroCard(
             }
         ),
         border = BorderStroke(
-            width = if (isRunning) 1.5.dp else 1.dp,
+            width = if (isRunning) 1.5.dp else if (connectedCards) 0.75.dp else 1.dp,
             color = if (isRunning) accentColor.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = modifier

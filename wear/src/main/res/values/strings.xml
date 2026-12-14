@@ -10,8 +10,8 @@
     <string name="notif_action_done">Complete</string>
     <string name="tile_today_label">Today\'s Plan</string>
     <string name="tile_today_description">See today\'s completion progress and next planned work.</string>
-    <string name="tile_deadlines_label">Deadline Radar</string>
-    <string name="tile_deadlines_description">Track your nearest upcoming and overdue deadlines.</string>
+    <string name="tile_schedule_label">Schedule</string>
+    <string name="tile_schedule_description">View your upcoming schedule in exact chronological order.</string>
     <string name="tile_quick_capture_label">Quick Capture</string>
     <string name="tile_quick_capture_description">Add tasks rapidly with voice or keyboard quick add.</string>
     <string name="complication_focus_label">Focus Timer</string>

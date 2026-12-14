@@ -89,6 +89,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 12)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
         if (user != null) {
@@ -228,6 +231,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             preferencesStore.applySyncedOverdueSettings(
                 keepOverdueOnOriginalDate = snapshot.keepOverdueOnOriginalDate,
                 hideOverdueInFocusSwitcher = snapshot.hideOverdueInFocusSwitcher,
+                hideOverdueInToday = snapshot.hideOverdueInToday,
                 updatedAtMillis = snapshot.settingsUpdatedAtMillis
             )
         }
@@ -240,6 +244,49 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             fetchInitialPhoneDataItem()
             flushPendingQueue()
             sendMessageToPhone(WearSyncContract.PATH_REQUEST_SYNC, ByteArray(0))
+        }
+    }
+
+    fun refreshWorkspace() {
+        if (_isRefreshing.value) return
+        scope.launch {
+            _isRefreshing.value = true
+            val startedAt = System.currentTimeMillis()
+            try {
+                refreshPhoneNodes()
+                val user = getOrInitAuth().currentUser
+                if (user != null) {
+                    runCatching {
+                        val projects = firestoreRepo.fetchProjectsOnce(user.uid)
+                        val items = firestoreRepo.fetchWorkItemsOnce(user.uid)
+                        val snap = WearSyncSnapshot(
+                            userId = user.uid,
+                            userName = user.displayName.orEmpty(),
+                            userEmail = user.email.orEmpty(),
+                            userPhotoUrl = user.photoUrl?.toString().orEmpty(),
+                            publishedAtMillis = System.currentTimeMillis(),
+                            projects = projects,
+                            workItems = items
+                        )
+                        lastCloudSnapshot = snap
+                        isDirectCloudActive = true
+                        localStore.saveSnapshot(snap)
+                        recomputeDashboard()
+                    }
+                }
+                if (phoneNodeIds.isNotEmpty()) {
+                    flushPendingQueue()
+                    sendMessageToPhone(WearSyncContract.PATH_REQUEST_SYNC, ByteArray(0))
+                    fetchInitialPhoneDataItem()
+                }
+                val elapsed = System.currentTimeMillis() - startedAt
+                if (elapsed < 550L) {
+                    kotlinx.coroutines.delay(550L - elapsed)
+                }
+                recomputeDashboard()
+            } finally {
+                _isRefreshing.value = false
+            }
         }
     }
 
@@ -432,6 +479,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             userPhotoUrl = resolvedPhotoUrl,
             keepOverdueOnOriginalDate = prefs.keepOverdueOnOriginalDate,
             hideOverdueInFocusSwitcher = prefs.hideOverdueInFocusSwitcher,
+            hideOverdueInToday = prefs.hideOverdueInToday,
             projects = activeProjects,
             workItems = activeItems,
             projectsWithStats = stats,
@@ -449,13 +497,15 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     fun updateOverdueSettings(
-        keepOverdueOnOriginalDate: Boolean,
-        hideOverdueInFocusSwitcher: Boolean
+        keepOverdueOnOriginalDate: Boolean = preferencesStore.preferences.value.keepOverdueOnOriginalDate,
+        hideOverdueInFocusSwitcher: Boolean = preferencesStore.preferences.value.hideOverdueInFocusSwitcher,
+        hideOverdueInToday: Boolean = preferencesStore.preferences.value.hideOverdueInToday
     ) {
         val now = System.currentTimeMillis()
         preferencesStore.setOverdueSettingsLocal(
             keepOverdueOnOriginalDate = keepOverdueOnOriginalDate,
             hideOverdueInFocusSwitcher = hideOverdueInFocusSwitcher,
+            hideOverdueInToday = hideOverdueInToday,
             updatedAtMillis = now
         )
         recomputeDashboard()
@@ -464,6 +514,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             type = WearCommandType.UPDATE_OVERDUE_SETTINGS,
             keepOverdueOnOriginalDate = keepOverdueOnOriginalDate,
             hideOverdueInFocusSwitcher = hideOverdueInFocusSwitcher,
+            hideOverdueInToday = hideOverdueInToday,
             settingsUpdatedAtMillis = now
         )
         scope.launch {

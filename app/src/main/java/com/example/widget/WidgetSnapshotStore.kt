@@ -13,8 +13,11 @@ import com.example.data.Project
 import com.example.data.ProjectColor
 import com.example.data.TaskPulseRepository
 import com.example.data.WorkItem
+import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.settings.AppPreferencesStore
+import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -95,7 +98,11 @@ data class TaskPulseWidgetState(
     val todayTotalCount: Int = 0,
     val todayPlannedMinutes: Long = 0L,
     val todayAgendaItems: List<WidgetFocusItemSnapshot> = emptyList(),
+    val inboxItems: List<WidgetFocusItemSnapshot> = emptyList(),
+    val scheduleItems: List<WidgetFocusItemSnapshot> = emptyList(),
     val urgentDeadlineItems: List<WidgetFocusItemSnapshot> = emptyList(),
+    val hideOverdueInToday: Boolean = false,
+    val keepOverdueOnOriginalDate: Boolean = false,
     val updatedAtMillis: Long = 0L
 )
 
@@ -106,12 +113,14 @@ object WidgetSnapshotCodec {
         userName: String,
         projects: List<Project>,
         workItems: List<WorkItem>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        hideOverdueInToday: Boolean = false,
+        keepOverdueOnOriginalDate: Boolean = false
     ): TaskPulseWidgetState {
         if (!isSignedIn) {
             return TaskPulseWidgetState(isSignedIn = false, updatedAtMillis = nowMillis)
         }
-        val partition = com.example.shared.SharedWorkspaceFilter.partition(
+        val partition = SharedWorkspaceFilter.partition(
             projects = projects.map { it.toShared() },
             workItems = workItems.map { it.toShared() }
         )
@@ -143,12 +152,61 @@ object WidgetSnapshotCodec {
             .take(4)
             .map { toItemSnapshot(it, projectMap[it.projectId], nowMillis) }
 
+        val sharedActive = partition.activeWorkItems
         val todaySummary = TodayProgressCalculator.compute(
-            workItems = workItems.map { it.toShared() },
+            workItems = sharedActive,
             nowMillis = nowMillis
         )
-        val todayAgendaSnapshots = todaySummary.todayItems
-            .take(6)
+        val todayAgenda = SharedWorkspaceFilter.buildTodayAgenda(
+            activeWorkItems = sharedActive,
+            nowMillis = nowMillis
+        )
+        val orderedTodayShared = if (hideOverdueInToday) {
+            todayAgenda.todayItems
+        } else {
+            todayAgenda.overdueItems + todayAgenda.todayItems
+        }
+        val todayAgendaSnapshots = orderedTodayShared
+            .take(20)
+            .mapNotNull { shared ->
+                val full = itemMap[shared.id] ?: return@mapNotNull null
+                toItemSnapshot(full, projectMap[full.projectId], nowMillis)
+            }
+
+        val inboxSnapshots = activeWorkItems
+            .filter { it.projectId.isBlank() && it.statusEnum != WorkStatus.DONE }
+            .sortedWith(
+                compareBy<WorkItem>(
+                    {
+                        when (it.priorityEnum) {
+                            WorkPriority.HIGH -> 0
+                            WorkPriority.MEDIUM -> 1
+                            WorkPriority.LOW -> 2
+                        }
+                    },
+                    { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else Long.MAX_VALUE },
+                    { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE },
+                    { -(it.createdAt?.toDate()?.time ?: 0L) }
+                )
+            )
+            .take(20)
+            .map { toItemSnapshot(it, null, nowMillis) }
+
+        val scheduleTimeline = SharedWorkspaceFilter.buildContinuousScheduleTimeline(
+            activeWorkItems = sharedActive,
+            nowMillis = nowMillis,
+            horizonDays = 60,
+            keepOverdueOnOriginalDate = keepOverdueOnOriginalDate
+        )
+        val orderedScheduleShared = buildList {
+            for (day in scheduleTimeline.days) {
+                addAll(day.items)
+                if (size >= 25) break
+            }
+            if (size < 25) addAll(scheduleTimeline.beyondHorizonItems)
+            if (size < 25) addAll(scheduleTimeline.unscheduledBacklog)
+        }.take(25)
+        val scheduleSnapshots = orderedScheduleShared
             .mapNotNull { shared ->
                 val full = itemMap[shared.id] ?: return@mapNotNull null
                 toItemSnapshot(full, projectMap[full.projectId], nowMillis)
@@ -174,7 +232,11 @@ object WidgetSnapshotCodec {
             todayTotalCount = todaySummary.totalCount,
             todayPlannedMinutes = todaySummary.plannedMinutesLeft,
             todayAgendaItems = todayAgendaSnapshots,
+            inboxItems = inboxSnapshots,
+            scheduleItems = scheduleSnapshots,
             urgentDeadlineItems = urgentDeadlines,
+            hideOverdueInToday = hideOverdueInToday,
+            keepOverdueOnOriginalDate = keepOverdueOnOriginalDate,
             updatedAtMillis = nowMillis
         )
     }
@@ -217,6 +279,8 @@ object WidgetSnapshotCodec {
             put("todayDoneCount", state.todayDoneCount)
             put("todayTotalCount", state.todayTotalCount)
             put("todayPlannedMinutes", state.todayPlannedMinutes)
+            put("hideOverdueInToday", state.hideOverdueInToday)
+            put("keepOverdueOnOriginalDate", state.keepOverdueOnOriginalDate)
             put("updatedAtMillis", state.updatedAtMillis)
             if (state.heroItem != null) {
                 put("heroItem", encodeItem(state.heroItem))
@@ -226,6 +290,12 @@ object WidgetSnapshotCodec {
             })
             put("todayAgendaItems", JSONArray().apply {
                 state.todayAgendaItems.forEach { put(encodeItem(it)) }
+            })
+            put("inboxItems", JSONArray().apply {
+                state.inboxItems.forEach { put(encodeItem(it)) }
+            })
+            put("scheduleItems", JSONArray().apply {
+                state.scheduleItems.forEach { put(encodeItem(it)) }
             })
             put("urgentDeadlineItems", JSONArray().apply {
                 state.urgentDeadlineItems.forEach { put(encodeItem(it)) }
@@ -250,12 +320,14 @@ object WidgetSnapshotCodec {
                 todayTotalCount = root.optInt("todayTotalCount", 0),
                 todayPlannedMinutes = root.optLong("todayPlannedMinutes", 0L),
                 todayAgendaItems = decodeItemArray(root.optJSONArray("todayAgendaItems")),
+                inboxItems = decodeItemArray(root.optJSONArray("inboxItems")),
+                scheduleItems = decodeItemArray(root.optJSONArray("scheduleItems")),
                 urgentDeadlineItems = decodeItemArray(root.optJSONArray("urgentDeadlineItems")),
+                hideOverdueInToday = root.optBoolean("hideOverdueInToday", false),
+                keepOverdueOnOriginalDate = root.optBoolean("keepOverdueOnOriginalDate", false),
                 updatedAtMillis = root.optLong("updatedAtMillis", 0L)
             )
         } catch (e: Exception) {
-            // Previously swallowed silently, which made a codec/field mismatch look like
-            // "the widget just shows nothing". Surface it instead of failing invisibly.
             Log.w("WidgetSnapshotCodec", "Failed to decode widget snapshot; falling back to empty state", e)
             TaskPulseWidgetState()
         }
@@ -332,14 +404,18 @@ object WidgetSnapshotStore {
         context: Context,
         userName: String,
         projects: List<Project>,
-        workItems: List<WorkItem>
+        workItems: List<WorkItem>,
+        hideOverdueInToday: Boolean = false,
+        keepOverdueOnOriginalDate: Boolean = false
     ) {
         val appContext = context.applicationContext
         val state = WidgetSnapshotCodec.buildState(
             isSignedIn = true,
             userName = userName,
             projects = projects,
-            workItems = workItems
+            workItems = workItems,
+            hideOverdueInToday = hideOverdueInToday,
+            keepOverdueOnOriginalDate = keepOverdueOnOriginalDate
         )
         writeAndRefreshIfChanged(appContext, state)
     }
@@ -354,6 +430,8 @@ object WidgetSnapshotStore {
         val projectColorKey = existing.heroItem?.takeIf { it.id == activeItem.id }?.projectColorKey
             ?: existing.upNextItems.firstOrNull { it.id == activeItem.id }?.projectColorKey
             ?: existing.todayAgendaItems.firstOrNull { it.id == activeItem.id }?.projectColorKey
+            ?: existing.inboxItems.firstOrNull { it.id == activeItem.id }?.projectColorKey
+            ?: existing.scheduleItems.firstOrNull { it.id == activeItem.id }?.projectColorKey
             ?: ProjectColor.CORAL.name
         val now = System.currentTimeMillis()
         val snap = activeItem.computePomodoroSnapshot(now)
@@ -381,6 +459,12 @@ object WidgetSnapshotStore {
         val updatedToday = existing.todayAgendaItems.map { item ->
             if (item.id == updatedHero.id) updatedHero else item
         }
+        val updatedInbox = existing.inboxItems.map { item ->
+            if (item.id == updatedHero.id) updatedHero else item
+        }
+        val updatedSchedule = existing.scheduleItems.map { item ->
+            if (item.id == updatedHero.id) updatedHero else item
+        }
         val updatedDeadlines = existing.urgentDeadlineItems.map { item ->
             if (item.id == updatedHero.id) updatedHero else item
         }
@@ -389,6 +473,8 @@ object WidgetSnapshotStore {
             heroItem = updatedHero,
             upNextItems = existing.upNextItems.filterNot { it.id == updatedHero.id },
             todayAgendaItems = updatedToday,
+            inboxItems = updatedInbox,
+            scheduleItems = updatedSchedule,
             urgentDeadlineItems = updatedDeadlines,
             updatedAtMillis = now
         )
@@ -406,8 +492,16 @@ object WidgetSnapshotStore {
             val repo = TaskPulseRepository(appContext)
             val projects = repo.fetchProjectsOnce(user.uid)
             val items = repo.fetchWorkItemsOnce(user.uid)
+            val prefs = AppPreferencesStore(appContext).preferences.first()
             val displayName = user.displayName ?: user.email ?: ""
-            syncFromDashboard(appContext, displayName, projects, items)
+            syncFromDashboard(
+                context = appContext,
+                userName = displayName,
+                projects = projects,
+                workItems = items,
+                hideOverdueInToday = prefs.hideOverdueInToday,
+                keepOverdueOnOriginalDate = prefs.keepOverdueOnOriginalDate
+            )
         } catch (e: Exception) {
             Log.w(TAG, "Unable to sync widget snapshot from Firestore: ${e.message}")
             updateAllWidgets(appContext)
@@ -426,15 +520,12 @@ object WidgetSnapshotStore {
             .onFailure { Log.w(TAG, "Failed updating Today Agenda widget: ${it.message}") }
         runCatching { QuickCaptureGlanceWidget().updateAll(appContext) }
             .onFailure { Log.w(TAG, "Failed updating Quick Capture widget: ${it.message}") }
-        runCatching { DeadlineRadarGlanceWidget().updateAll(appContext) }
-            .onFailure { Log.w(TAG, "Failed updating Deadline Radar widget: ${it.message}") }
+        runCatching { TaskListGlanceWidget().updateAll(appContext) }
+            .onFailure { Log.w(TAG, "Failed updating Task List widget: ${it.message}") }
     }
 
     private suspend fun writeAndRefreshIfChanged(appContext: Context, state: TaskPulseWidgetState) {
         val encoded = WidgetSnapshotCodec.encode(state)
-        // Skip both the write and the four Glance `updateAll` passes when nothing changed.
-        // Dashboard snapshots are recomputed frequently (every tick of the 1s ticker's
-        // consumers), so the redundant work was real.
         val current = appContext.widgetSnapshotDataStore.data.first()[KEY_SNAPSHOT_JSON]
         if (current == encoded) return
         appContext.widgetSnapshotDataStore.edit { prefs ->

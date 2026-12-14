@@ -23,6 +23,10 @@
     <string name="widget_today_description">See Today\'s completion progress, planned focus time, and scheduled work items in one glance.</string>
     <string name="widget_capture_name">TaskPulse Quick Capture</string>
     <string name="widget_capture_description">Type a natural-language task or launch the work item editor straight from your home screen.</string>
-    <string name="widget_deadlines_name">TaskPulse Deadline Radar</string>
-    <string name="widget_deadlines_description">Keep overdue and upcoming work deadlines visible with instant Focus launch controls.</string>
+    <string name="widget_task_list_name">TaskPulse Task List</string>
+    <string name="widget_task_list_description">View your Inbox, Today, or Schedule tasks with one-tap completion and customizable filters.</string>
+    <string name="widget_task_list_config_title">Customize Task List</string>
+    <string name="widget_task_list_config_subtitle">Choose which view this widget displays. You can change this anytime by pressing and holding the widget.</string>
+    <string name="widget_config_cancel">Cancel</string>
+    <string name="widget_config_save">Save Widget</string>
 </resources>

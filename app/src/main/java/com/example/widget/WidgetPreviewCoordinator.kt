@@ -22,7 +22,7 @@ private val Context.widgetPreviewPrefs: DataStore<Preferences> by preferencesDat
 
 object WidgetPreviewCoordinator {
     private const val TAG = "WidgetPreviewCoord"
-    private const val PREVIEW_SCHEMA_VERSION = 3
+    private const val PREVIEW_SCHEMA_VERSION = 4
     private const val PUBLISH_COOLDOWN_MS = 45L * 60L * 1000L
 
     private val KEY_SCHEMA_VERSION = intPreferencesKey("preview_schema_version")
@@ -69,7 +69,7 @@ object WidgetPreviewCoordinator {
             TaskPulseWidgetReceiver::class to dualCategories,
             TodayAgendaWidgetReceiver::class to dualCategories,
             QuickCaptureWidgetReceiver::class to homeCategories,
-            DeadlineRadarWidgetReceiver::class to dualCategories
+            TaskListWidgetReceiver::class to dualCategories
         )
 
         var anyPublished = false

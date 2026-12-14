@@ -29,6 +29,7 @@ import com.example.shared.WearCommandType
 import com.example.shared.WearSyncCodec
 import com.example.shared.WearSyncContract
 import com.example.shared.WearSyncSnapshot
+import com.example.widget.WidgetSnapshotStore
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.wearable.CapabilityClient
@@ -75,6 +76,7 @@ object PhoneWearSyncManager {
                 userPhotoUrl = resolvedPhoto,
                 keepOverdueOnOriginalDate = prefs?.keepOverdueOnOriginalDate ?: false,
                 hideOverdueInFocusSwitcher = prefs?.hideOverdueInFocusSwitcher ?: false,
+                hideOverdueInToday = prefs?.hideOverdueInToday ?: false,
                 settingsUpdatedAtMillis = prefs?.overdueSettingsUpdatedAtMillis ?: 0L,
                 publishedAtMillis = now,
                 projects = projects.map { it.toShared() },
@@ -135,8 +137,10 @@ object PhoneWearSyncManager {
             AppPreferencesStore(appContext).applySyncedOverdueSettings(
                 keepOverdueOnOriginalDate = command.keepOverdueOnOriginalDate,
                 hideOverdueInFocusSwitcher = command.hideOverdueInFocusSwitcher,
+                hideOverdueInToday = command.hideOverdueInToday,
                 updatedAtMillis = command.settingsUpdatedAtMillis
             )
+            WidgetSnapshotStore.syncFromRepository(appContext)
             publishFromRepository(appContext)
             return
         }

@@ -7,6 +7,7 @@ import com.example.data.ProjectColor
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import android.appwidget.AppWidgetProviderInfo
+import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.ui.TimeFormatting
 import com.example.widget.WidgetLayoutBucket
 import com.example.widget.WidgetLockOptionsParser
@@ -62,7 +63,7 @@ class ExampleUnitTest {
         assertEquals(PomodoroSlotState.COMPLETED, snapBreak.slots[0].state)
         assertEquals(PomodoroSlotState.ACTIVE, snapBreak.slots[1].state)
         assertEquals("Work 2", snapBreak.nextSlot?.label)
-        assertEquals("R 3m", TimeFormatting.formatLiveChipText(180L, 0L, isPaused = false, isBreak = true))
+        assertEquals("3m", TimeFormatting.formatLiveChipText(180L, 0L, isPaused = false, isBreak = true))
     }
 
     @Test
@@ -235,5 +236,90 @@ class ExampleUnitTest {
         assertEquals("2h", WidgetLockOptionsParser.formatTinyDeadlineBadge("Due in 2h", 1))
         assertEquals("Late", WidgetLockOptionsParser.formatTinyDeadlineBadge("Overdue 1d", 2))
         assertEquals("Clear", WidgetLockOptionsParser.formatTinyDeadlineBadge(null, 0))
+    }
+
+    @Test
+    fun liveNotificationUsesSystemChronometerForRunningCountdownAndShortTextOnlyForPausedOrOvertime() {
+        assertFalse(
+            WorkSessionNotificationHelper.shouldSetShortCriticalText(
+                remainingSeconds = 1200L,
+                overtimeSeconds = 0L,
+                isPaused = false
+            )
+        )
+        assertTrue(
+            WorkSessionNotificationHelper.shouldSetShortCriticalText(
+                remainingSeconds = 1200L,
+                overtimeSeconds = 0L,
+                isPaused = true
+            )
+        )
+        assertTrue(
+            WorkSessionNotificationHelper.shouldSetShortCriticalText(
+                remainingSeconds = 0L,
+                overtimeSeconds = 45L,
+                isPaused = false
+            )
+        )
+    }
+
+    @Test
+    fun widgetBuildStateFiltersOverdueWhenHideOverdueInTodayEnabledAndBuildsInboxScheduleLists() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 14, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val now = cal.timeInMillis
+        val yesterday = now - 86_400_000L
+        val tomorrow = now + 86_400_000L
+        val project = Project(id = "p1", name = "Courses", colorKey = ProjectColor.INDIGO.name)
+
+        val overdue = WorkItem(
+            id = "overdue_1",
+            projectId = "p1",
+            title = "Overdue homework",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = yesterday,
+            deadlineMillis = yesterday
+        )
+        val today = WorkItem(
+            id = "today_1",
+            projectId = "p1",
+            title = "Practice exam",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = now + 3_600_000L
+        )
+        val inboxTask = WorkItem(
+            id = "inbox_1",
+            projectId = "",
+            title = "Buy notebook",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = tomorrow
+        )
+
+        val shown = WidgetSnapshotCodec.buildState(
+            isSignedIn = true,
+            userName = "Alex",
+            projects = listOf(project),
+            workItems = listOf(overdue, today, inboxTask),
+            nowMillis = now,
+            hideOverdueInToday = false,
+            keepOverdueOnOriginalDate = true
+        )
+        assertEquals(listOf("overdue_1", "today_1"), shown.todayAgendaItems.map { it.id })
+        assertEquals(listOf("inbox_1"), shown.inboxItems.map { it.id })
+        assertEquals(listOf("overdue_1", "today_1", "inbox_1"), shown.scheduleItems.map { it.id })
+
+        val hidden = WidgetSnapshotCodec.buildState(
+            isSignedIn = true,
+            userName = "Alex",
+            projects = listOf(project),
+            workItems = listOf(overdue, today, inboxTask),
+            nowMillis = now,
+            hideOverdueInToday = true,
+            keepOverdueOnOriginalDate = false
+        )
+        assertEquals(listOf("today_1"), hidden.todayAgendaItems.map { it.id })
+        assertTrue(hidden.hideOverdueInToday)
     }
 }

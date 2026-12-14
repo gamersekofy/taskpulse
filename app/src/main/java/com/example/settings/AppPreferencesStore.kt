@@ -76,6 +76,7 @@ data class UserPreferences(
     val liveUpdateAlertsEnabled: Boolean = true,
     val keepOverdueOnOriginalDate: Boolean = false,
     val hideOverdueInFocusSwitcher: Boolean = false,
+    val hideOverdueInToday: Boolean = false,
     val overdueSettingsUpdatedAtMillis: Long = 0L,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val themeColorPreset: AppThemeColorPreset = AppThemeColorPreset.DYNAMIC,
@@ -98,6 +99,7 @@ class AppPreferencesStore(private val context: Context) {
         val LIVE_UPDATE_ALERTS_ENABLED = booleanPreferencesKey("live_update_alerts_enabled")
         val KEEP_OVERDUE_ON_ORIGINAL_DATE = booleanPreferencesKey("keep_overdue_on_original_date")
         val HIDE_OVERDUE_IN_FOCUS_SWITCHER = booleanPreferencesKey("hide_overdue_in_focus_switcher")
+        val HIDE_OVERDUE_IN_TODAY = booleanPreferencesKey("hide_overdue_in_today")
         val OVERDUE_SETTINGS_UPDATED_AT = longPreferencesKey("overdue_settings_updated_at")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_COLOR_PRESET = stringPreferencesKey("theme_color_preset")
@@ -166,9 +168,20 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun setHideOverdueInToday(
+        enabled: Boolean,
+        updatedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        context.taskPulseDataStore.edit {
+            it[Keys.HIDE_OVERDUE_IN_TODAY] = enabled
+            it[Keys.OVERDUE_SETTINGS_UPDATED_AT] = updatedAtMillis.coerceAtLeast(1L)
+        }
+    }
+
     suspend fun applySyncedOverdueSettings(
         keepOverdueOnOriginalDate: Boolean,
         hideOverdueInFocusSwitcher: Boolean,
+        hideOverdueInToday: Boolean = false,
         updatedAtMillis: Long
     ) {
         if (updatedAtMillis <= 0L) return
@@ -177,6 +190,7 @@ class AppPreferencesStore(private val context: Context) {
             if (updatedAtMillis > currentUpdatedAt) {
                 prefs[Keys.KEEP_OVERDUE_ON_ORIGINAL_DATE] = keepOverdueOnOriginalDate
                 prefs[Keys.HIDE_OVERDUE_IN_FOCUS_SWITCHER] = hideOverdueInFocusSwitcher
+                prefs[Keys.HIDE_OVERDUE_IN_TODAY] = hideOverdueInToday
                 prefs[Keys.OVERDUE_SETTINGS_UPDATED_AT] = updatedAtMillis
             }
         }
@@ -234,6 +248,7 @@ class AppPreferencesStore(private val context: Context) {
                 liveUpdateAlertsEnabled = prefs[Keys.LIVE_UPDATE_ALERTS_ENABLED] ?: true,
                 keepOverdueOnOriginalDate = prefs[Keys.KEEP_OVERDUE_ON_ORIGINAL_DATE] ?: false,
                 hideOverdueInFocusSwitcher = prefs[Keys.HIDE_OVERDUE_IN_FOCUS_SWITCHER] ?: false,
+                hideOverdueInToday = prefs[Keys.HIDE_OVERDUE_IN_TODAY] ?: false,
                 overdueSettingsUpdatedAtMillis = prefs[Keys.OVERDUE_SETTINGS_UPDATED_AT] ?: 0L,
                 themeMode = AppThemeMode.safeValueOf(prefs[Keys.THEME_MODE]),
                 themeColorPreset = AppThemeColorPreset.safeValueOf(prefs[Keys.THEME_COLOR_PRESET]),

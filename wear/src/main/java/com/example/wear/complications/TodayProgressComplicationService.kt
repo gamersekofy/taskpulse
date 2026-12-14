@@ -96,7 +96,6 @@ class TodayProgressComplicationService : SuspendingComplicationDataSourceService
                 contentDescription = desc
             )
                 .setText(shortText)
-                .setTitle(shortTitle)
                 .setMonochromaticImage(icon)
                 .setTapAction(tapAction)
                 .build()

@@ -4,20 +4,21 @@ import androidx.wear.protolayout.DimensionBuilders
 import androidx.wear.protolayout.LayoutElementBuilders
 import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.protolayout.material3.ButtonDefaults
-import androidx.wear.protolayout.material3.CardDefaults
 import androidx.wear.protolayout.material3.MaterialScope
 import androidx.wear.protolayout.material3.Typography
 import androidx.wear.protolayout.material3.primaryLayout
 import androidx.wear.protolayout.material3.text
 import androidx.wear.protolayout.material3.textButton
-import androidx.wear.protolayout.material3.titleCard
 import androidx.wear.protolayout.modifiers.clickable
 import androidx.wear.protolayout.types.LayoutString
 import androidx.wear.tiles.Material3TileService
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
 import com.example.shared.SharedTimeFormatting
+import com.example.shared.SharedWorkspaceFilter
 import com.example.wear.data.WatchSyncCoordinator
+import com.example.wear.data.WatchWorkPriority
+import com.example.wear.data.priorityEnum
 import com.example.wear.surfaces.WatchSurfaceDataSelector
 import com.example.wear.surfaces.WatchSurfaceUpdater
 
@@ -30,7 +31,7 @@ class TodayAgendaTileService : Material3TileService() {
         val now = System.currentTimeMillis()
         val summary = WatchSurfaceDataSelector.selectTodayAgenda(data, now)
 
-        val openScheduleClickable = protoLayoutScope.clickable(
+        val openTodayClickable = protoLayoutScope.clickable(
             pendingIntent = WatchSurfaceUpdater.launchAppPendingIntent(
                 context = applicationContext,
                 requestCode = 7200,
@@ -55,7 +56,7 @@ class TodayAgendaTileService : Material3TileService() {
                 )
             },
             mainSlot = {
-                val visibleItems = summary.openTodayItems.take(2)
+                val visibleItems = summary.openTodayItems.take(3)
                 if (visibleItems.isEmpty()) {
                     text(
                         text = LayoutString(
@@ -73,7 +74,7 @@ class TodayAgendaTileService : Material3TileService() {
                         if (index > 0) {
                             col.addContent(
                                 LayoutElementBuilders.Spacer.Builder()
-                                    .setHeight(DimensionBuilders.dp(6f))
+                                    .setHeight(DimensionBuilders.dp(3f))
                                     .build()
                             )
                         }
@@ -85,7 +86,9 @@ class TodayAgendaTileService : Material3TileService() {
                             ),
                             id = "today_item_${item.id}"
                         )
+                        val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(item, now)
                         val timeText = when {
+                            isOverdue -> "Overdue"
                             item.scheduledStartMillis > 0L && item.scheduleHasTime ->
                                 SharedTimeFormatting.formatTimeOnly(item.scheduledStartMillis)
                             item.deadlineMillis > 0L ->
@@ -93,26 +96,20 @@ class TodayAgendaTileService : Material3TileService() {
                             else ->
                                 "${item.effectiveWorkPeriods}×${item.effectiveWorkMinutes}m"
                         }
+                        val trailingColor = if (isOverdue) colorScheme.error else colorScheme.onSurfaceVariant
+                        val dotColor = when {
+                            isOverdue -> colorScheme.error.prop
+                            item.priorityEnum() == WatchWorkPriority.HIGH -> colorScheme.error.prop
+                            item.priorityEnum() == WatchWorkPriority.MEDIUM -> colorScheme.primary.prop
+                            else -> colorScheme.secondary.prop
+                        }
                         col.addContent(
-                            titleCard(
-                                onClick = itemClickable,
-                                colors = with(CardDefaults) { filledTonalCardColors() },
-                                title = {
-                                    text(
-                                        text = LayoutString(item.title),
-                                        typography = Typography.LABEL_MEDIUM,
-                                        color = colorScheme.onSurface,
-                                        maxLines = 1
-                                    )
-                                },
-                                content = {
-                                    text(
-                                        text = LayoutString("${data.projectNameFor(item.projectId)} • $timeText"),
-                                        typography = Typography.BODY_SMALL,
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
+                            compactSingleLineRow(
+                                clickable = itemClickable,
+                                dotColor = dotColor,
+                                title = item.title,
+                                trailingLabel = timeText,
+                                trailingColor = trailingColor
                             )
                         )
                     }
@@ -121,7 +118,7 @@ class TodayAgendaTileService : Material3TileService() {
             },
             bottomSlot = {
                 textButton(
-                    onClick = openScheduleClickable,
+                    onClick = openTodayClickable,
                     width = DimensionBuilders.expand(),
                     colors = with(ButtonDefaults) { filledTonalButtonColors() },
                     labelContent = {

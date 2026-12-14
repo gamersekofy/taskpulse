@@ -89,6 +89,7 @@ import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.computeFocusAdaptiveMetrics
@@ -153,6 +154,8 @@ fun ScheduleScreen(
     onDuplicateItem: (WorkItem) -> Unit,
     onDeleteItem: (WorkItem) -> Unit,
     onAddWorkItem: () -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -351,6 +354,11 @@ fun ScheduleScreen(
         var isCalendarExpanded by rememberSaveable(isTabletSplit) { mutableStateOf(isTabletSplit) }
         val timelineSpacing = if (connectedCards) 2.dp else if (density.isCompact) 6.dp else 8.dp
 
+        PulsePullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
         if (isTabletSplit) {
             Row(
                 modifier = Modifier
@@ -764,6 +772,7 @@ fun ScheduleScreen(
                     }
                 }
             }
+        }
         }
     }
 

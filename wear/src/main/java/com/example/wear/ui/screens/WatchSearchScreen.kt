@@ -56,6 +56,7 @@ import com.example.wear.data.icon
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.components.WatchFilterPillBar
 import com.example.wear.ui.components.WatchProjectBadge
+import com.example.wear.ui.components.WatchPullToRefreshContainer
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.components.rememberWatchTextInputLauncher
@@ -73,7 +74,9 @@ fun WatchSearchPage(
     onUpdateSearchFilter: ((SharedTaskSearchFilter) -> Unit)? = null,
     onClearSearchFilters: (() -> Unit)? = null,
     onInspectItem: (SharedWorkItem) -> Unit,
-    onToggleFocus: (SharedWorkItem) -> Unit
+    onToggleFocus: (SharedWorkItem) -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -210,7 +213,12 @@ fun WatchSearchPage(
         }.joinToString(" • ")
     }
 
-    ScreenScaffold(scrollState = listState) { contentPadding ->
+    WatchPullToRefreshContainer(
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = onRefresh
+    ) {
+        ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
@@ -416,6 +424,7 @@ fun WatchSearchPage(
                 }
             }
         }
+    }
     }
 }
 

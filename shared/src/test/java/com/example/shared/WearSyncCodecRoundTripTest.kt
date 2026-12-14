@@ -158,6 +158,7 @@ class WearSyncCodecRoundTripTest {
             archived = true,
             keepOverdueOnOriginalDate = true,
             hideOverdueInFocusSwitcher = true,
+            hideOverdueInToday = true,
             settingsUpdatedAtMillis = 5_050_505L
         )
 
@@ -195,6 +196,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.archived", expected.archived, actual.archived)
         assertEquals("$label.keepOverdueOnOriginalDate", expected.keepOverdueOnOriginalDate, actual.keepOverdueOnOriginalDate)
         assertEquals("$label.hideOverdueInFocusSwitcher", expected.hideOverdueInFocusSwitcher, actual.hideOverdueInFocusSwitcher)
+        assertEquals("$label.hideOverdueInToday", expected.hideOverdueInToday, actual.hideOverdueInToday)
         assertEquals("$label.settingsUpdatedAtMillis", expected.settingsUpdatedAtMillis, actual.settingsUpdatedAtMillis)
     }
 
@@ -220,7 +222,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "WearCommand gained a field: extend sentinelCommand() AND assertCommandEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            33,
+            34,
             WearCommand::class.java.declaredFields.count { it.name != "Companion" }
         )
     }
@@ -238,6 +240,7 @@ class WearSyncCodecRoundTripTest {
             userPhotoUrl = "https://example.com/avatar.png",
             keepOverdueOnOriginalDate = true,
             hideOverdueInFocusSwitcher = true,
+            hideOverdueInToday = true,
             settingsUpdatedAtMillis = 987_654_321L,
             publishedAtMillis = 1_234_567_890L,
             projects = listOf(project),
@@ -252,6 +255,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(snapshot.userPhotoUrl, decoded.userPhotoUrl)
         assertEquals(snapshot.keepOverdueOnOriginalDate, decoded.keepOverdueOnOriginalDate)
         assertEquals(snapshot.hideOverdueInFocusSwitcher, decoded.hideOverdueInFocusSwitcher)
+        assertEquals(snapshot.hideOverdueInToday, decoded.hideOverdueInToday)
         assertEquals(snapshot.settingsUpdatedAtMillis, decoded.settingsUpdatedAtMillis)
         assertEquals(snapshot.publishedAtMillis, decoded.publishedAtMillis)
         assertEquals("expected exactly one project", 1, decoded.projects.size)

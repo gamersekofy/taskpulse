@@ -9,6 +9,8 @@ import androidx.wear.tiles.TileService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
+import com.example.shared.SharedWorkspaceFilter
+import com.example.shared.TodayProgressCalculator
 import com.example.wear.WatchMainActivity
 import com.example.wear.complications.FocusComplicationService
 import com.example.wear.complications.NextDeadlineComplicationService
@@ -18,9 +20,12 @@ import com.example.wear.data.WatchWorkPriority
 import com.example.wear.data.WatchWorkStatus
 import com.example.wear.data.priorityEnum
 import com.example.wear.data.statusEnum
-import com.example.wear.tiles.DeadlineRadarTileService
 import com.example.wear.tiles.QuickCaptureTileService
+import com.example.wear.tiles.ScheduleTileService
 import com.example.wear.tiles.TodayAgendaTileService
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class TodayAgendaSummary(
     val activeItem: SharedWorkItem?,
@@ -31,6 +36,12 @@ data class TodayAgendaSummary(
     val progressFraction: Float
         get() = if (totalTodayCount <= 0) 0f else (completedTodayCount.toFloat() / totalTodayCount.toFloat()).coerceIn(0f, 1f)
 }
+
+data class SchedulePreviewEntry(
+    val item: SharedWorkItem,
+    val dayLabel: String,
+    val isOverdueDay: Boolean
+)
 
 object WatchSurfaceDataSelector {
 
@@ -52,43 +63,80 @@ object WatchSurfaceDataSelector {
     }
 
     fun selectTodayAgenda(data: WatchDashboardData, nowMillis: Long): TodayAgendaSummary {
-        val todayStart = SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
-        val tomorrowStart = SharedTimeFormatting.startOfDayOffsetMillis(1, todayStart)
-
-        val todayItems = data.workItems.filter { item ->
-            val status = item.statusEnum()
-            val isTodayWindow = (item.scheduledStartMillis in todayStart until tomorrowStart) ||
-                (item.deadlineMillis in todayStart until tomorrowStart)
-            when (status) {
-                WatchWorkStatus.IN_PROGRESS, WatchWorkStatus.PAUSED -> true
-                WatchWorkStatus.DONE -> isTodayWindow || (item.updatedAtMillis in todayStart until tomorrowStart)
-                WatchWorkStatus.TODO -> isTodayWindow
-            }
+        val progress = TodayProgressCalculator.compute(
+            workItems = data.workItems,
+            nowMillis = nowMillis
+        )
+        val agenda = SharedWorkspaceFilter.buildTodayAgenda(
+            activeWorkItems = data.workItems,
+            nowMillis = nowMillis
+        )
+        val openTodayItems = if (data.hideOverdueInToday) {
+            agenda.todayItems
+        } else {
+            agenda.overdueItems + agenda.todayItems
         }
-
-        val completedCount = todayItems.count { it.statusEnum() == WatchWorkStatus.DONE }
-        val openSorted = todayItems
-            .filter { it.statusEnum() != WatchWorkStatus.DONE }
-            .sortedWith(
-                compareBy<SharedWorkItem> {
-                    when (it.statusEnum()) {
-                        WatchWorkStatus.IN_PROGRESS -> 0
-                        WatchWorkStatus.PAUSED -> 1
-                        else -> 2
-                    }
-                }.thenBy {
-                    if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else Long.MAX_VALUE
-                }.thenBy {
-                    if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE
-                }
-            )
 
         return TodayAgendaSummary(
             activeItem = data.activeRunningItem,
-            openTodayItems = openSorted,
-            completedTodayCount = completedCount,
-            totalTodayCount = todayItems.size
+            openTodayItems = openTodayItems,
+            completedTodayCount = progress.doneCount,
+            totalTodayCount = progress.totalCount
         )
+    }
+
+    fun selectSchedulePreview(
+        data: WatchDashboardData,
+        nowMillis: Long = System.currentTimeMillis(),
+        maxItems: Int = 3
+    ): List<SchedulePreviewEntry> {
+        if (maxItems <= 0) return emptyList()
+        val timeline = SharedWorkspaceFilter.buildContinuousScheduleTimeline(
+            activeWorkItems = data.workItems,
+            nowMillis = nowMillis,
+            horizonDays = 60,
+            keepOverdueOnOriginalDate = data.keepOverdueOnOriginalDate
+        )
+        val result = ArrayList<SchedulePreviewEntry>(maxItems)
+        val dateFormat = SimpleDateFormat("MMM d", Locale.getDefault())
+
+        for (day in timeline.days) {
+            if (day.items.isEmpty()) continue
+            val dayLabel = when (day.dayOffset) {
+                -1 -> "Yest."
+                0 -> "Today"
+                1 -> "Tom."
+                else -> dateFormat.format(Date(day.dayStartMillis))
+            }
+            for (item in day.items) {
+                result += SchedulePreviewEntry(
+                    item = item,
+                    dayLabel = dayLabel,
+                    isOverdueDay = day.dayOffset < 0 || SharedWorkspaceFilter.isWorkItemOverdue(item, nowMillis)
+                )
+                if (result.size >= maxItems) return result
+            }
+        }
+
+        for (item in timeline.beyondHorizonItems) {
+            result += SchedulePreviewEntry(
+                item = item,
+                dayLabel = "60d+",
+                isOverdueDay = false
+            )
+            if (result.size >= maxItems) return result
+        }
+
+        for (item in timeline.unscheduledBacklog) {
+            result += SchedulePreviewEntry(
+                item = item,
+                dayLabel = "Anytime",
+                isOverdueDay = false
+            )
+            if (result.size >= maxItems) return result
+        }
+
+        return result
     }
 
     fun selectDeadlineRadar(data: WatchDashboardData, maxItems: Int = 3): List<SharedWorkItem> {
@@ -110,7 +158,7 @@ object WatchSurfaceUpdater {
         runCatching {
             val updater = TileService.getUpdater(appContext)
             updater.requestUpdate(TodayAgendaTileService::class.java)
-            updater.requestUpdate(DeadlineRadarTileService::class.java)
+            updater.requestUpdate(ScheduleTileService::class.java)
             updater.requestUpdate(QuickCaptureTileService::class.java)
         }
         val complicationClasses = listOf(

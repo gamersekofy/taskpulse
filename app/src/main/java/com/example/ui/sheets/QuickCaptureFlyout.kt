@@ -76,6 +76,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -493,17 +494,22 @@ internal fun QuickCaptureFlyoutContent(
         activeChipPopup = null
     }
 
-    // Inline pill styling matching Todoist's translucent highlighted NLP tags
-    val schedulePillBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f)
+    // Inline pill styling matching Todoist's firm, high-contrast highlighted NLP tags
+    val schedulePillBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
     val schedulePillFg = MaterialTheme.colorScheme.onPrimaryContainer
-    val deadlinePillBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.56f)
+    val schedulePillBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+    val deadlinePillBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.90f)
     val deadlinePillFg = MaterialTheme.colorScheme.onErrorContainer
-    val projectPillBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+    val deadlinePillBorder = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+    val projectPillBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.94f)
     val projectPillFg = MaterialTheme.colorScheme.onTertiaryContainer
-    val priorityPillBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.68f)
+    val projectPillBorder = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.42f)
+    val priorityPillBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f)
     val priorityPillFg = MaterialTheme.colorScheme.onErrorContainer
-    val metaPillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+    val priorityPillBorder = MaterialTheme.colorScheme.error.copy(alpha = 0.50f)
+    val metaPillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
     val metaPillFg = MaterialTheme.colorScheme.onSecondaryContainer
+    val metaPillBorder = MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
 
     fun pillColorsFor(category: NlpTokenCategory): Pair<Color, Color> = when (category) {
         NlpTokenCategory.SCHEDULE -> schedulePillBg to schedulePillFg
@@ -512,6 +518,15 @@ internal fun QuickCaptureFlyoutContent(
         NlpTokenCategory.PRIORITY -> priorityPillBg to priorityPillFg
         NlpTokenCategory.DURATION,
         NlpTokenCategory.RECURRENCE -> metaPillBg to metaPillFg
+    }
+
+    fun pillBorderFor(category: NlpTokenCategory): Color = when (category) {
+        NlpTokenCategory.SCHEDULE -> schedulePillBorder
+        NlpTokenCategory.DEADLINE -> deadlinePillBorder
+        NlpTokenCategory.PROJECT -> projectPillBorder
+        NlpTokenCategory.PRIORITY -> priorityPillBorder
+        NlpTokenCategory.DURATION,
+        NlpTokenCategory.RECURRENCE -> metaPillBorder
     }
 
     val inlineHighlightVisualTransformation = remember(
@@ -704,18 +719,21 @@ internal fun QuickCaptureFlyoutContent(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .padding(vertical = 2.dp)
                                 .drawBehind {
                                     val layout = textLayoutResult ?: return@drawBehind
                                     val len = layout.layoutInput.text.length
                                     if (len == 0 || activeHighlightSpans.isEmpty()) return@drawBehind
-                                    val padX = 3.dp.toPx()
-                                    val insetY = 1.dp.toPx()
-                                    val corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                                    val padX = 4.dp.toPx()
+                                    val expandY = 1.dp.toPx()
+                                    val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                                    val borderStroke = Stroke(width = 1.dp.toPx())
                                     for (span in activeHighlightSpans) {
                                         val s = span.start.coerceIn(0, len)
                                         val e = span.endExclusive.coerceIn(s, len)
                                         if (s >= e) continue
                                         val (pillBg, _) = pillColorsFor(span.category)
+                                        val pillBorder = pillBorderFor(span.category)
                                         val startLine = layout.getLineForOffset(s)
                                         val endLine = layout.getLineForOffset((e - 1).coerceAtLeast(s))
                                         for (line in startLine..endLine) {
@@ -724,16 +742,25 @@ internal fun QuickCaptureFlyoutContent(
                                             if (lineStart >= lineEnd) continue
                                             val firstBox = layout.getBoundingBox(lineStart.coerceIn(0, len - 1))
                                             val lastBox = layout.getBoundingBox((lineEnd - 1).coerceIn(lineStart, len - 1))
-                                            val top = layout.getLineTop(line) + insetY
-                                            val bottom = layout.getLineBottom(line) - insetY
-                                            val left = (minOf(firstBox.left, lastBox.left) - padX).coerceAtLeast(0f)
+                                            val top = layout.getLineTop(line) - expandY
+                                            val bottom = layout.getLineBottom(line) + expandY
+                                            val left = (minOf(firstBox.left, lastBox.left) - padX).coerceAtLeast(-2.dp.toPx())
                                             val right = maxOf(firstBox.right, lastBox.right) + padX
                                             if (right > left && bottom > top) {
+                                                val boxSize = Size(right - left, bottom - top)
+                                                val topLeft = Offset(left, top)
                                                 drawRoundRect(
                                                     color = pillBg,
-                                                    topLeft = Offset(left, top),
-                                                    size = Size(right - left, bottom - top),
+                                                    topLeft = topLeft,
+                                                    size = boxSize,
                                                     cornerRadius = corner
+                                                )
+                                                drawRoundRect(
+                                                    color = pillBorder,
+                                                    topLeft = topLeft,
+                                                    size = boxSize,
+                                                    cornerRadius = corner,
+                                                    style = borderStroke
                                                 )
                                             }
                                         }

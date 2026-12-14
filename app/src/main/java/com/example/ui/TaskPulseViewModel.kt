@@ -138,8 +138,35 @@ class TaskPulseViewModel(
     private val _focusCoachingState = MutableStateFlow(FocusCoachingUiState())
     val focusCoachingState: StateFlow<FocusCoachingUiState> = _focusCoachingState.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     private var workloadJob: Job? = null
     private var focusCoachingJob: Job? = null
+
+    fun refreshFromCloud(onSynced: (suspend () -> Unit)? = null) {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            val startedAt = System.currentTimeMillis()
+            try {
+                repository.fetchProjectsOnce(currentUserId)
+                repository.fetchWorkItemsOnce(currentUserId)
+                onSynced?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Pull-to-refresh sync failed", e)
+                emitMessage(e.localizedMessage ?: "Couldn't refresh right now")
+            } finally {
+                val elapsed = System.currentTimeMillis() - startedAt
+                if (elapsed < 450L) {
+                    delay(450L - elapsed)
+                }
+                _isRefreshing.value = false
+            }
+        }
+    }
 
     val tickerMillis: StateFlow<Long> = flow {
         while (true) {

@@ -194,8 +194,14 @@ object WatchPomodoroNotificationHelper {
         )
 
         val overallThousand = (snap.overallFraction * 1000f).toInt().coerceIn(0, 1000)
+        val smallIconRes = if (isBreak) R.drawable.ic_notification_break else R.drawable.ic_notification_pulse
         val targetEpochWhen = if (remainingSeconds > 0L) {
-            nowMillis + remainingSeconds * 1000L
+            if (item.sessionStartedAtMillis > 0L) {
+                (item.sessionStartedAtMillis + (snap.phaseDurationSeconds - item.phaseElapsedSeconds) * 1000L)
+                    .coerceAtLeast(nowMillis)
+            } else {
+                nowMillis + remainingSeconds * 1000L
+            }
         } else {
             nowMillis - overtimeSeconds * 1000L
         }
@@ -233,7 +239,7 @@ object WatchPomodoroNotificationHelper {
                 val secondaryIntent = if (snap.nextSlot != null) nextIntent else completeIntent
 
                 val builder = Notification.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_notification_pulse)
+                    .setSmallIcon(smallIconRes)
                     .setContentTitle(item.title)
                     .setSubText(subHeader)
                     .setContentText(statusBody)
@@ -283,7 +289,7 @@ object WatchPomodoroNotificationHelper {
 
         // Wear OS 4-6 (including Samsung One UI Watch API 36): Ongoing Activity + Live TimerPart
         val compatBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_pulse)
+            .setSmallIcon(smallIconRes)
             .setContentTitle(item.title)
             .setSubText(subHeader)
             .setContentText(statusBody)
@@ -317,8 +323,8 @@ object WatchPomodoroNotificationHelper {
                 .build()
 
             val ongoingActivity = OngoingActivity.Builder(context.applicationContext, NOTIFICATION_ID, compatBuilder)
-                .setStaticIcon(R.drawable.ic_notification_pulse)
-                .setAnimatedIcon(R.drawable.ic_notification_pulse)
+                .setStaticIcon(smallIconRes)
+                .setAnimatedIcon(smallIconRes)
                 .setTouchIntent(contentIntent)
                 .setTitle(item.title)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -385,7 +391,7 @@ object WatchPomodoroNotificationHelper {
 
         val timeText = SharedTimeFormatting.formatDurationClock(remainingSeconds)
         val notif = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_pulse)
+            .setSmallIcon(if (isBreak) R.drawable.ic_notification_break else R.drawable.ic_notification_pulse)
             .setContentTitle(if (isBreak) "Break ending soon" else "Focus period ending")
             .setContentText("\"$title\" • $timeText left")
             .setAutoCancel(true)
@@ -426,7 +432,7 @@ object WatchPomodoroNotificationHelper {
         }
 
         val notif = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_pulse)
+            .setSmallIcon(if (nextSlot?.isBreak == true) R.drawable.ic_notification_break else R.drawable.ic_notification_pulse)
             .setContentTitle(alertTitle)
             .setContentText(body)
             .setAutoCancel(true)

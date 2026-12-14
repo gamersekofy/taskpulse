@@ -46,6 +46,7 @@ data class WearSyncSnapshot(
     val userPhotoUrl: String = "",
     val keepOverdueOnOriginalDate: Boolean = false,
     val hideOverdueInFocusSwitcher: Boolean = false,
+    val hideOverdueInToday: Boolean = false,
     val settingsUpdatedAtMillis: Long = 0L,
     val publishedAtMillis: Long = 0L,
     val projects: List<SharedProject> = emptyList(),
@@ -85,6 +86,7 @@ data class WearCommand(
     val archived: Boolean = false,
     val keepOverdueOnOriginalDate: Boolean = false,
     val hideOverdueInFocusSwitcher: Boolean = false,
+    val hideOverdueInToday: Boolean = false,
     val settingsUpdatedAtMillis: Long = 0L
 )
 
@@ -98,6 +100,7 @@ object WearSyncCodec {
             put("userPhotoUrl", snapshot.userPhotoUrl)
             put("keepOverdueOnOriginalDate", snapshot.keepOverdueOnOriginalDate)
             put("hideOverdueInFocusSwitcher", snapshot.hideOverdueInFocusSwitcher)
+            put("hideOverdueInToday", snapshot.hideOverdueInToday)
             put("settingsUpdatedAtMillis", snapshot.settingsUpdatedAtMillis)
             put("publishedAtMillis", snapshot.publishedAtMillis)
             put("projects", JSONArray().apply {
@@ -237,6 +240,7 @@ object WearSyncCodec {
                 userPhotoUrl = root.optString("userPhotoUrl"),
                 keepOverdueOnOriginalDate = root.optBoolean("keepOverdueOnOriginalDate", false),
                 hideOverdueInFocusSwitcher = root.optBoolean("hideOverdueInFocusSwitcher", false),
+                hideOverdueInToday = root.optBoolean("hideOverdueInToday", false),
                 settingsUpdatedAtMillis = root.optLong("settingsUpdatedAtMillis", 0L),
                 publishedAtMillis = root.optLong("publishedAtMillis", 0L),
                 projects = projects,
@@ -281,6 +285,7 @@ object WearSyncCodec {
             put("archived", cmd.archived)
             put("keepOverdueOnOriginalDate", cmd.keepOverdueOnOriginalDate)
             put("hideOverdueInFocusSwitcher", cmd.hideOverdueInFocusSwitcher)
+            put("hideOverdueInToday", cmd.hideOverdueInToday)
             put("settingsUpdatedAtMillis", cmd.settingsUpdatedAtMillis)
         }.toString()
     }
@@ -326,6 +331,7 @@ object WearSyncCodec {
                 archived = obj.optBoolean("archived", false),
                 keepOverdueOnOriginalDate = obj.optBoolean("keepOverdueOnOriginalDate", false),
                 hideOverdueInFocusSwitcher = obj.optBoolean("hideOverdueInFocusSwitcher", false),
+                hideOverdueInToday = obj.optBoolean("hideOverdueInToday", false),
                 settingsUpdatedAtMillis = obj.optLong("settingsUpdatedAtMillis", 0L)
             )
         } catch (_: Exception) {

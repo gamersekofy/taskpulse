@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -96,6 +97,7 @@ import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.consumeSecondaryClickForContextMenu
@@ -149,6 +151,8 @@ fun ProjectsScreen(
     projectSortOrders: Map<String, ProjectItemSortOrder> = emptyMap(),
     onSetProjectSortOrder: ((String, ProjectItemSortOrder) -> Unit)? = null,
     onNavigateBackFromJump: (() -> Unit)? = null,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -256,6 +260,11 @@ fun ProjectsScreen(
             smallestScreenWidthDp = configuration.smallestScreenWidthDp
         ).isTabletSplit
 
+        PulsePullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
         if (isTwoPane) {
             BackHandler(enabled = onNavigateBackFromJump != null || activeViewingArchived) {
                 if (onNavigateBackFromJump != null) {
@@ -443,6 +452,7 @@ fun ProjectsScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -851,11 +861,18 @@ private fun ProjectDetailPane(
     ) {
         item {
             Card(
-                shape = RoundedCornerShape(30.dp),
+                shape = cardShapeForGroup(
+                    position = CardGroupPosition.SINGLE,
+                    connected = connectedCards,
+                    standardCornerRadius = density.cardCornerRadius
+                ),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(
+                    width = if (connectedCards) 0.75.dp else 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = sectionGapExtra)
@@ -866,88 +883,35 @@ private fun ProjectDetailPane(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        if (canNavigateBack) {
+                            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to projects")
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = accentVibrant,
+                            contentColor = accentOnVibrant,
+                            modifier = Modifier.size(40.dp)
                         ) {
-                            if (canNavigateBack) {
-                                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to projects")
-                                }
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = accentVibrant,
-                                contentColor = accentOnVibrant,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (isInbox) Icons.Rounded.Inbox else project.icon.vector,
-                                        contentDescription = null
-                                    )
-                                }
-                            }
-                            Text(
-                                text = project.name,
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (!isInbox) {
-                            Row {
-                                if (!isReadOnly) {
-                                    IconButton(
-                                        onClick = {
-                                            haptics.select()
-                                            onEditProject(project)
-                                        },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit project")
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            haptics.confirm()
-                                            onArchiveProject(project)
-                                        },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("detail_archive_project_icon")
-                                    ) {
-                                        Icon(Icons.Outlined.Archive, contentDescription = "Archive project")
-                                    }
-                                } else {
-                                    IconButton(
-                                        onClick = {
-                                            haptics.confirm()
-                                            onUnarchiveProject(project)
-                                        },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("detail_unarchive_project_icon")
-                                    ) {
-                                        Icon(Icons.Outlined.Unarchive, contentDescription = "Unarchive project")
-                                    }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        haptics.reject()
-                                        confirmDelete = true
-                                    },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete project")
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isInbox) Icons.Rounded.Inbox else project.icon.vector,
+                                    contentDescription = null
+                                )
                             }
                         }
+                        Text(
+                            text = project.name,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     if (isReadOnly) {
@@ -970,6 +934,98 @@ private fun ProjectDetailPane(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+
+                    if (!isInbox) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("project_detail_actions_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!isReadOnly) {
+                                val editInteraction = remember { MutableInteractionSource() }
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.select()
+                                        onEditProject(project)
+                                    },
+                                    shapes = ButtonDefaults.shapes(),
+                                    interactionSource = editInteraction,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .bouncyPressScale(editInteraction)
+                                        .testTag("detail_edit_project_button")
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Edit", style = MaterialTheme.typography.labelLarge)
+                                }
+
+                                val archiveInteraction = remember { MutableInteractionSource() }
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.confirm()
+                                        onArchiveProject(project)
+                                    },
+                                    shapes = ButtonDefaults.shapes(),
+                                    interactionSource = archiveInteraction,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .bouncyPressScale(archiveInteraction)
+                                        .testTag("detail_archive_project_icon")
+                                ) {
+                                    Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Archive", style = MaterialTheme.typography.labelLarge)
+                                }
+                            } else {
+                                val unarchiveInteraction = remember { MutableInteractionSource() }
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.confirm()
+                                        onUnarchiveProject(project)
+                                    },
+                                    shapes = ButtonDefaults.shapes(),
+                                    interactionSource = unarchiveInteraction,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .bouncyPressScale(unarchiveInteraction)
+                                        .testTag("detail_unarchive_project_icon")
+                                ) {
+                                    Icon(Icons.Outlined.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Unarchive", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+
+                            val deleteInteraction = remember { MutableInteractionSource() }
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.reject()
+                                    confirmDelete = true
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                ),
+                                interactionSource = deleteInteraction,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .bouncyPressScale(deleteInteraction)
+                                    .testTag("detail_delete_project_button")
+                            ) {
+                                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Delete", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
 
                     Row(
@@ -999,54 +1055,43 @@ private fun ProjectDetailPane(
                         amplitude = { 0f }
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isReadOnly) {
-                            FilledTonalButton(
-                                onClick = {
-                                    haptics.confirm()
-                                    onUnarchiveProject(project)
-                                },
-                                shapes = ButtonDefaults.shapes(),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("unarchive_project_button")
-                            ) {
-                                Icon(Icons.Outlined.Unarchive, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Unarchive Project")
+                    if (!isReadOnly || project.deadlineMillis > 0L) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!isReadOnly) {
+                                val addInteraction = remember { MutableInteractionSource() }
+                                Button(
+                                    onClick = {
+                                        haptics.select()
+                                        onAddWorkItem(targetProjectIdForNewItem)
+                                    },
+                                    shapes = ButtonDefaults.shapes(),
+                                    interactionSource = addInteraction,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .bouncyPressScale(addInteraction)
+                                        .testTag("add_item_in_project_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add Work Item")
+                                }
+                            } else {
+                                Spacer(Modifier.width(1.dp))
                             }
-                        } else {
-                            val addInteraction = remember { MutableInteractionSource() }
-                            Button(
-                                onClick = {
-                                    haptics.select()
-                                    onAddWorkItem(targetProjectIdForNewItem)
-                                },
-                                shapes = ButtonDefaults.shapes(),
-                                interactionSource = addInteraction,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .bouncyPressScale(addInteraction)
-                                    .testTag("add_item_in_project_button")
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Add Work Item")
-                            }
-                        }
 
-                        if (project.deadlineMillis > 0L) {
-                            Spacer(Modifier.width(10.dp))
-                            Box(modifier = Modifier.testTag("project_detail_deadline_badge")) {
-                                DeadlineBadge(
-                                    deadlineMillis = project.deadlineMillis,
-                                    nowMillis = nowMillis,
-                                    isDone = stats.totalCount > 0 && stats.doneCount == stats.totalCount
-                                )
+                            if (project.deadlineMillis > 0L) {
+                                Spacer(Modifier.width(10.dp))
+                                Box(modifier = Modifier.testTag("project_detail_deadline_badge")) {
+                                    DeadlineBadge(
+                                        deadlineMillis = project.deadlineMillis,
+                                        nowMillis = nowMillis,
+                                        isDone = stats.totalCount > 0 && stats.doneCount == stats.totalCount
+                                    )
+                                }
                             }
                         }
                     }

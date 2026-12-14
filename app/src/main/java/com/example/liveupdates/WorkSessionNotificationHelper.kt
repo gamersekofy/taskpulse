@@ -41,6 +41,12 @@ object WorkSessionNotificationHelper {
     const val ACTION_NEXT_PHASE = "com.example.liveupdates.ACTION_NEXT_PHASE"
     const val ACTION_COMPLETE_SESSION = "com.example.liveupdates.ACTION_COMPLETE"
 
+    internal fun shouldSetShortCriticalText(
+        remainingSeconds: Long,
+        overtimeSeconds: Long,
+        isPaused: Boolean
+    ): Boolean = isPaused || overtimeSeconds > 0L
+
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
@@ -191,6 +197,22 @@ object WorkSessionNotificationHelper {
         )
 
         val overallThousand = (snap.overallFraction * 1000f).toInt().coerceIn(0, 1000)
+        val smallIconRes = if (isBreak) R.drawable.ic_notification_break else R.drawable.ic_notification_pulse
+        val targetEpochWhen = if (remainingSeconds > 0L) {
+            if (item.sessionStartedAtMillis > 0L) {
+                (item.sessionStartedAtMillis + (snap.phaseDurationSeconds - item.phaseElapsedSeconds) * 1000L)
+                    .coerceAtLeast(nowMillis)
+            } else {
+                nowMillis + remainingSeconds * 1000L
+            }
+        } else {
+            nowMillis - overtimeSeconds * 1000L
+        }
+        val useShortCriticalText = shouldSetShortCriticalText(
+            remainingSeconds = remainingSeconds,
+            overtimeSeconds = overtimeSeconds,
+            isPaused = false
+        )
 
         if (Build.VERSION.SDK_INT >= 36) {
             val palette = resolveSegmentPalette(context)
@@ -207,13 +229,6 @@ object WorkSessionNotificationHelper {
                         setProgressPoints(restPoints)
                     }
                 }
-
-            val shortChip = TimeFormatting.formatLiveChipText(
-                remainingSeconds = remainingSeconds,
-                overtimeSeconds = overtimeSeconds,
-                isPaused = false,
-                isBreak = isBreak
-            )
 
             val pauseAction = Notification.Action.Builder(
                 Icon.createWithResource(context, R.drawable.ic_notification_pulse),
@@ -236,14 +251,16 @@ object WorkSessionNotificationHelper {
             ).build()
 
             val builder = Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification_pulse)
+                .setSmallIcon(smallIconRes)
                 .setContentTitle(item.title)
                 .setSubText(subHeader)
                 .setContentText(statusBody)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setShowWhen(false)
-                .setUsesChronometer(false)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(remainingSeconds > 0L)
+                .setWhen(targetEpochWhen)
                 .setContentIntent(contentIntent)
                 // The Wear companion posts its own richer, Wear-native Live Update for the same
                 // session. Mirroring this phone notification onto the watch too is what produced
@@ -251,23 +268,34 @@ object WorkSessionNotificationHelper {
                 // otherwise the user would lose the watch notification entirely.
                 .setLocalOnly(WatchPresenceCache.isWatchAppReachable())
                 .setRequestPromotedOngoing(true)
-                .setShortCriticalText(shortChip)
                 .setStyle(progressStyle)
                 .addAction(pauseAction)
                 .addAction(secondaryAction)
+
+            if (useShortCriticalText) {
+                val shortChip = TimeFormatting.formatLiveChipText(
+                    remainingSeconds = remainingSeconds,
+                    overtimeSeconds = overtimeSeconds,
+                    isPaused = false,
+                    isBreak = isBreak
+                )
+                builder.setShortCriticalText(shortChip)
+            }
 
             return builder.build()
         }
 
         val compatBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_pulse)
+            .setSmallIcon(smallIconRes)
             .setContentTitle(item.title)
             .setSubText(subHeader)
             .setContentText(statusBody)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setUsesChronometer(false)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(remainingSeconds > 0L)
+            .setWhen(targetEpochWhen)
             .setContentIntent(contentIntent)
             .setProgress(1000, overallThousand, false)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
@@ -403,7 +431,7 @@ object WorkSessionNotificationHelper {
         val body = "\"$title\" has $timeText left in this ${if (isBreak) "break" else "work period"}."
 
         val notif = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_pulse)
+            .setSmallIcon(if (isBreak) R.drawable.ic_notification_break else R.drawable.ic_notification_pulse)
             .setContentTitle(alertTitle)
             .setContentText(body)
             .setAutoCancel(true)
@@ -444,7 +472,7 @@ object WorkSessionNotificationHelper {
         }
 
         val notif = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_pulse)
+            .setSmallIcon(if (nextSlot?.isBreak == true) R.drawable.ic_notification_break else R.drawable.ic_notification_pulse)
             .setContentTitle(alertTitle)
             .setContentText(body)
             .setAutoCancel(true)

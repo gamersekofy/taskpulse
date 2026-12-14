@@ -292,11 +292,15 @@ private fun AuthenticatedTaskPulse(
     val viewingArchivedProjects by viewModel.viewingArchivedProjects.collectAsStateWithLifecycle()
     val projectItemFilters by viewModel.projectItemFilters.collectAsStateWithLifecycle()
     val projectSortOrders by viewModel.projectSortOrders.collectAsStateWithLifecycle()
-    val hideOverdueInToday by viewModel.hideOverdueInToday.collectAsStateWithLifecycle()
+    val hideOverdueInToday = userPrefs.hideOverdueInToday
+    LaunchedEffect(hideOverdueInToday) {
+        viewModel.setHideOverdueInToday(hideOverdueInToday)
+    }
     val searchFilter by viewModel.searchFilter.collectAsStateWithLifecycle()
     val selectedFocusItemId by viewModel.selectedFocusItemId.collectAsStateWithLifecycle()
     val workloadInsightState by viewModel.workloadInsightState.collectAsStateWithLifecycle()
     val focusCoachingState by viewModel.focusCoachingState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val saveableStateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -401,7 +405,8 @@ private fun AuthenticatedTaskPulse(
         user.email,
         userPhotoUrl,
         userPrefs.keepOverdueOnOriginalDate,
-        userPrefs.hideOverdueInFocusSwitcher
+        userPrefs.hideOverdueInFocusSwitcher,
+        userPrefs.hideOverdueInToday
     ) {
         if (successData != null) {
             withContext(Dispatchers.IO) {
@@ -409,7 +414,9 @@ private fun AuthenticatedTaskPulse(
                     context = context,
                     userName = user.displayName ?: user.email ?: "",
                     projects = successData.projects,
-                    workItems = successData.workItems
+                    workItems = successData.workItems,
+                    hideOverdueInToday = userPrefs.hideOverdueInToday,
+                    keepOverdueOnOriginalDate = userPrefs.keepOverdueOnOriginalDate
                 )
                 PhoneWearSyncManager.publishSnapshot(
                     context = context,
@@ -849,6 +856,24 @@ private fun AuthenticatedTaskPulse(
 
                     is UiState.Success -> {
                         val data = state.data
+                        val onRefreshWorkspace: () -> Unit = {
+                            viewModel.refreshFromCloud {
+                                withContext(Dispatchers.IO) {
+                                    WidgetSnapshotStore.syncFromRepository(context)
+                                    PhoneWearSyncManager.publishFromRepository(context)
+                                }
+                                if (userPrefs.workloadSuggestionsEnabled) {
+                                    viewModel.ensureWorkloadInsight(
+                                        data = data,
+                                        nowMillis = System.currentTimeMillis(),
+                                        hideOverdue = hideOverdueInToday,
+                                        suggestionsEnabled = true,
+                                        aiCoreEnabled = userPrefs.aiCoreSuggestionsEnabled,
+                                        forceRefresh = true
+                                    )
+                                }
+                            }
+                        }
                         saveableStateHolder.SaveableStateProvider(currentDestination.name) {
                             when (currentDestination) {
                                 PulseDestination.FOCUS -> FocusScreen(
@@ -896,6 +921,8 @@ private fun AuthenticatedTaskPulse(
                                         defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                         showWorkItemEditor = true
                                     },
+                                    isRefreshing = isRefreshing,
+                                    onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
@@ -903,7 +930,10 @@ private fun AuthenticatedTaskPulse(
                                     data = data,
                                     nowMillis = nowMillis,
                                     hideOverdue = hideOverdueInToday,
-                                    onSetHideOverdue = viewModel::setHideOverdueInToday,
+                                    onSetHideOverdue = { hide ->
+                                        viewModel.setHideOverdueInToday(hide)
+                                        scope.launch { prefsStore.setHideOverdueInToday(hide) }
+                                    },
                                     onStartOrPauseItem = startOrPauseHandler,
                                     onAdvancePhase = { viewModel.advancePhase(it) },
                                     onCompleteItem = { viewModel.completeSession(it) },
@@ -936,6 +966,8 @@ private fun AuthenticatedTaskPulse(
                                             forceRefresh = forceRefresh
                                         )
                                     },
+                                    isRefreshing = isRefreshing,
+                                    onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
@@ -958,6 +990,8 @@ private fun AuthenticatedTaskPulse(
                                         defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                         showWorkItemEditor = true
                                     },
+                                    isRefreshing = isRefreshing,
+                                    onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
@@ -1017,6 +1051,8 @@ private fun AuthenticatedTaskPulse(
                                     } else {
                                         null
                                     },
+                                    isRefreshing = isRefreshing,
+                                    onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
@@ -1045,6 +1081,8 @@ private fun AuthenticatedTaskPulse(
                                     onSetDueWindow = viewModel::setSearchDueWindow,
                                     onToggleProjectId = viewModel::toggleSearchProjectId,
                                     onClearAll = viewModel::clearAllSearch,
+                                    isRefreshing = isRefreshing,
+                                    onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
                             }

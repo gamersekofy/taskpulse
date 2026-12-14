@@ -43,6 +43,7 @@ import com.example.R
 import com.example.data.PomodoroPhase
 import com.example.data.ProjectColor
 import com.example.data.WorkStatus
+import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.TimeFormatting
 import kotlin.math.roundToInt
 
@@ -223,8 +224,20 @@ private fun TodayAgendaWidgetRoot(
                 maxLines = 1
             )
 
+            val visibleTodayItems = if (state.hideOverdueInToday) {
+                state.todayAgendaItems.filterNot {
+                    SharedWorkspaceFilter.isWorkItemOverdue(
+                        status = it.status,
+                        scheduledStartMillis = it.scheduledStartMillis,
+                        deadlineMillis = it.deadlineMillis,
+                        nowMillis = nowMillis
+                    )
+                }
+            } else {
+                state.todayAgendaItems
+            }
             Spacer(modifier = GlanceModifier.height(8.dp))
-            if (state.todayAgendaItems.isEmpty()) {
+            if (visibleTodayItems.isEmpty()) {
                 Box(
                     modifier = GlanceModifier
                         .fillMaxWidth()
@@ -252,7 +265,7 @@ private fun TodayAgendaWidgetRoot(
                         .defaultWeight()
                 ) {
                     items(
-                        items = state.todayAgendaItems,
+                        items = visibleTodayItems,
                         itemId = { item -> item.id.hashCode().toLong() }
                     ) { item ->
                         TodayAgendaRow(
@@ -273,8 +286,15 @@ private fun TodayAgendaRow(
     nowMillis: Long,
     is24Hour: Boolean
 ) {
+    val isOverdue = !item.isDone && SharedWorkspaceFilter.isWorkItemOverdue(
+        status = item.status,
+        scheduledStartMillis = item.scheduledStartMillis,
+        deadlineMillis = item.deadlineMillis,
+        nowMillis = nowMillis
+    )
     val subline = when {
         item.isDone -> "${item.projectName} • Completed"
+        isOverdue -> "Overdue • ${item.projectName}"
         item.scheduledStartMillis > 0L -> "${item.projectName} • ${
             TimeFormatting.formatScheduleWindow(
                 startMillis = item.scheduledStartMillis,
@@ -300,7 +320,11 @@ private fun TodayAgendaRow(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .background(
-                    if (item.isDone) GlanceTheme.colors.surfaceVariant else GlanceTheme.colors.secondaryContainer
+                    when {
+                        item.isDone -> GlanceTheme.colors.surfaceVariant
+                        isOverdue -> GlanceTheme.colors.errorContainer
+                        else -> GlanceTheme.colors.secondaryContainer
+                    }
                 )
                 .cornerRadius(14.dp)
                 .clickable(actionStartActivity<MainActivity>())
@@ -311,7 +335,11 @@ private fun TodayAgendaRow(
                 Text(
                     text = item.title,
                     style = TextStyle(
-                        color = if (item.isDone) GlanceTheme.colors.onSurfaceVariant else GlanceTheme.colors.onSecondaryContainer,
+                        color = when {
+                            item.isDone -> GlanceTheme.colors.onSurfaceVariant
+                            isOverdue -> GlanceTheme.colors.onErrorContainer
+                            else -> GlanceTheme.colors.onSecondaryContainer
+                        },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     ),
@@ -320,7 +348,7 @@ private fun TodayAgendaRow(
                 Text(
                     text = subline,
                     style = TextStyle(
-                        color = GlanceTheme.colors.onSurfaceVariant,
+                        color = if (isOverdue) GlanceTheme.colors.error else GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 11.sp
                     ),
                     maxLines = 1

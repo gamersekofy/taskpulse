@@ -2,6 +2,7 @@ package com.example.wear.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.shared.NlpParsedTask
 import com.example.shared.ProjectItemSortOrder
 import com.example.shared.SearchDueWindow
@@ -17,8 +18,11 @@ import com.example.wear.data.WatchThemeColorPreset
 import com.example.wear.data.WatchUserPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 
 class WatchViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -27,6 +31,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
 
     val dashboardData: StateFlow<WatchDashboardData> = coordinator.dashboardData
     val events: SharedFlow<String> = coordinator.events
+    val isRefreshing: StateFlow<Boolean> = coordinator.isRefreshing
     val userPreferences: StateFlow<WatchUserPreferences> = preferencesStore.preferences
 
     private val _projectFilters = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -35,8 +40,13 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     private val _projectSortOrders = MutableStateFlow<Map<String, ProjectItemSortOrder>>(emptyMap())
     val projectSortOrders: StateFlow<Map<String, ProjectItemSortOrder>> = _projectSortOrders.asStateFlow()
 
-    private val _hideOverdueInToday = MutableStateFlow(false)
-    val hideOverdueInToday: StateFlow<Boolean> = _hideOverdueInToday.asStateFlow()
+    val hideOverdueInToday: StateFlow<Boolean> = preferencesStore.preferences
+        .map { it.hideOverdueInToday }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = preferencesStore.preferences.value.hideOverdueInToday
+        )
 
     private val _searchFilter = MutableStateFlow(SharedTaskSearchFilter())
     val searchFilter: StateFlow<SharedTaskSearchFilter> = _searchFilter.asStateFlow()
@@ -66,7 +76,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHideOverdueInToday(hide: Boolean) {
-        _hideOverdueInToday.value = hide
+        coordinator.updateOverdueSettings(hideOverdueInToday = hide)
     }
 
     fun updateSearchQuery(query: String) {
@@ -114,6 +124,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestSyncFromPhone() = coordinator.requestSyncFromPhone()
+    fun refreshWorkspace() = coordinator.refreshWorkspace()
     fun requestPhoneAuthSignIn() = coordinator.requestPhoneAuthSignIn()
 
     fun startSession(item: SharedWorkItem) {

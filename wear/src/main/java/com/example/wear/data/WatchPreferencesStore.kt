@@ -35,6 +35,7 @@ data class WatchUserPreferences(
     val themeColorPreset: WatchThemeColorPreset = WatchThemeColorPreset.DYNAMIC,
     val keepOverdueOnOriginalDate: Boolean = false,
     val hideOverdueInFocusSwitcher: Boolean = false,
+    val hideOverdueInToday: Boolean = false,
     val overdueSettingsUpdatedAtMillis: Long = 0L
 )
 
@@ -54,6 +55,7 @@ class WatchPreferencesStore(context: Context) {
             themeColorPreset = WatchThemeColorPreset.safeValueOf(rawThemeColor),
             keepOverdueOnOriginalDate = prefs.getBoolean(KEY_KEEP_OVERDUE_ON_ORIGINAL_DATE, false),
             hideOverdueInFocusSwitcher = prefs.getBoolean(KEY_HIDE_OVERDUE_IN_FOCUS_SWITCHER, false),
+            hideOverdueInToday = prefs.getBoolean(KEY_HIDE_OVERDUE_IN_TODAY, false),
             overdueSettingsUpdatedAtMillis = prefs.getLong(KEY_OVERDUE_SETTINGS_UPDATED_AT, 0L)
         )
     }
@@ -71,17 +73,20 @@ class WatchPreferencesStore(context: Context) {
     fun setOverdueSettingsLocal(
         keepOverdueOnOriginalDate: Boolean,
         hideOverdueInFocusSwitcher: Boolean,
+        hideOverdueInToday: Boolean = _preferences.value.hideOverdueInToday,
         updatedAtMillis: Long = System.currentTimeMillis()
     ) {
         val safeTs = updatedAtMillis.coerceAtLeast(1L)
         prefs.edit()
             .putBoolean(KEY_KEEP_OVERDUE_ON_ORIGINAL_DATE, keepOverdueOnOriginalDate)
             .putBoolean(KEY_HIDE_OVERDUE_IN_FOCUS_SWITCHER, hideOverdueInFocusSwitcher)
+            .putBoolean(KEY_HIDE_OVERDUE_IN_TODAY, hideOverdueInToday)
             .putLong(KEY_OVERDUE_SETTINGS_UPDATED_AT, safeTs)
             .apply()
         _preferences.value = _preferences.value.copy(
             keepOverdueOnOriginalDate = keepOverdueOnOriginalDate,
             hideOverdueInFocusSwitcher = hideOverdueInFocusSwitcher,
+            hideOverdueInToday = hideOverdueInToday,
             overdueSettingsUpdatedAtMillis = safeTs
         )
     }
@@ -89,6 +94,7 @@ class WatchPreferencesStore(context: Context) {
     fun applySyncedOverdueSettings(
         keepOverdueOnOriginalDate: Boolean,
         hideOverdueInFocusSwitcher: Boolean,
+        hideOverdueInToday: Boolean = false,
         updatedAtMillis: Long
     ): Boolean {
         if (updatedAtMillis <= 0L) return false
@@ -97,6 +103,7 @@ class WatchPreferencesStore(context: Context) {
         setOverdueSettingsLocal(
             keepOverdueOnOriginalDate = keepOverdueOnOriginalDate,
             hideOverdueInFocusSwitcher = hideOverdueInFocusSwitcher,
+            hideOverdueInToday = hideOverdueInToday,
             updatedAtMillis = updatedAtMillis
         )
         return true
@@ -108,6 +115,7 @@ class WatchPreferencesStore(context: Context) {
         private const val KEY_THEME_COLOR_PRESET = "watch_theme_color_preset"
         private const val KEY_KEEP_OVERDUE_ON_ORIGINAL_DATE = "keep_overdue_on_original_date"
         private const val KEY_HIDE_OVERDUE_IN_FOCUS_SWITCHER = "hide_overdue_in_focus_switcher"
+        private const val KEY_HIDE_OVERDUE_IN_TODAY = "hide_overdue_in_today"
         private const val KEY_OVERDUE_SETTINGS_UPDATED_AT = "overdue_settings_updated_at"
 
         @Volatile

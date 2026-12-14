@@ -1,11 +1,14 @@
 package com.example.wear
 
+import androidx.wear.watchface.complications.data.ComplicationType
+import androidx.wear.watchface.complications.data.RangedValueComplicationData
 import com.example.shared.OfflineNlpTaskParser
 import com.example.shared.SchedulingValidators
 import com.example.shared.SharedProject
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.shared.WearSyncCodec
+import com.example.wear.complications.TodayProgressComplicationService
 import com.example.wear.data.WatchDashboardData
 import com.example.wear.surfaces.WatchSurfaceDataSelector
 import org.junit.Assert.assertEquals
@@ -14,6 +17,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
@@ -83,11 +87,18 @@ class WatchSurfaceAndAuthTest {
     }
 
     @Test
-    fun todayAgendaAndDeadlineRadarSelectCorrectItemsAndProgress() {
+    fun todayAgendaAndSchedulePreviewSelectCorrectItemsAndHonorSettings() {
         val now = 1_700_000_000_000L
         val todayStart = SharedTimeFormatting.startOfDayOffsetMillis(0, now)
+        val yesterdayStart = SharedTimeFormatting.startOfDayOffsetMillis(-1, todayStart)
         val tomorrowStart = SharedTimeFormatting.startOfDayOffsetMillis(1, todayStart)
 
+        val overdueTask = SharedWorkItem(
+            id = "overdue",
+            title = "Overdue item",
+            status = "TODO",
+            scheduledStartMillis = yesterdayStart + 3_600_000L
+        )
         val doneToday = SharedWorkItem(
             id = "done",
             title = "Done today",
@@ -116,17 +127,38 @@ class WatchSurfaceAndAuthTest {
         )
 
         val data = WatchDashboardData(
-            workItems = listOf(doneToday, openToday, futureDeadline, noDeadline)
+            workItems = listOf(overdueTask, doneToday, openToday, futureDeadline, noDeadline),
+            keepOverdueOnOriginalDate = true,
+            hideOverdueInToday = false
         )
 
-        val agenda = WatchSurfaceDataSelector.selectTodayAgenda(data, now)
-        assertEquals(1, agenda.completedTodayCount)
-        assertEquals(2, agenda.totalTodayCount)
-        assertEquals(0.5f, agenda.progressFraction, 0.001f)
-        assertEquals(listOf("today_open"), agenda.openTodayItems.map { it.id })
+        val agendaWithOverdue = WatchSurfaceDataSelector.selectTodayAgenda(data, now)
+        assertEquals(1, agendaWithOverdue.completedTodayCount)
+        assertEquals(2, agendaWithOverdue.totalTodayCount)
+        assertEquals(0.5f, agendaWithOverdue.progressFraction, 0.001f)
+        assertEquals(listOf("overdue", "today_open"), agendaWithOverdue.openTodayItems.map { it.id })
+
+        val agendaHiddenOverdue = WatchSurfaceDataSelector.selectTodayAgenda(
+            data.copy(hideOverdueInToday = true),
+            now
+        )
+        assertEquals(listOf("today_open"), agendaHiddenOverdue.openTodayItems.map { it.id })
+
+        val schedulePreview = WatchSurfaceDataSelector.selectSchedulePreview(data, now, maxItems = 3)
+        assertEquals(listOf("overdue", "today_open", "future_dl"), schedulePreview.map { it.item.id })
+        assertEquals(true, schedulePreview.first().isOverdueDay)
 
         val radar = WatchSurfaceDataSelector.selectDeadlineRadar(data, maxItems = 2)
         assertEquals(listOf("today_open", "future_dl"), radar.map { it.id })
+    }
+
+    @Test
+    fun todayProgressComplicationRangedValueOmitsTodayTitle() {
+        val service = Robolectric.setupService(TodayProgressComplicationService::class.java)
+        val ranged = service.getPreviewData(ComplicationType.RANGED_VALUE) as? RangedValueComplicationData
+        assertNotNull(ranged)
+        assertNull(ranged?.title)
+        assertEquals("3/5", ranged?.text?.getTextAt(service.resources, java.time.Instant.EPOCH).toString())
     }
 
     @Test

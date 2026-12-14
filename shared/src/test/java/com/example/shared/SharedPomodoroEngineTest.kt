@@ -72,8 +72,10 @@ class SharedPomodoroEngineTest {
     @Test
     fun liveChipFormattingFitsWearBadgeLimits() {
         assertEquals("25m", SharedTimeFormatting.formatLiveChipText(1500L, 0L, isPaused = false, isBreak = false))
-        assertEquals("R 5m", SharedTimeFormatting.formatLiveChipText(300L, 0L, isPaused = false, isBreak = true))
+        assertEquals("5m", SharedTimeFormatting.formatLiveChipText(300L, 0L, isPaused = false, isBreak = true))
         assertEquals("+3m", SharedTimeFormatting.formatLiveChipText(0L, 180L, isPaused = false, isBreak = false))
         assertEquals("Paused", SharedTimeFormatting.formatLiveChipText(600L, 0L, isPaused = true))
+        assertEquals("05:00", SharedTimeFormatting.formatDurationClock(300L))
+        assertEquals("1:05:00", SharedTimeFormatting.formatDurationClock(3900L))
     }
 }

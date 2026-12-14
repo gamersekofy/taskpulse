@@ -66,20 +66,19 @@ object SharedTimeFormatting {
         remainingSeconds: Long,
         overtimeSeconds: Long,
         isPaused: Boolean,
-        isBreak: Boolean = false
+        @Suppress("UNUSED_PARAMETER") isBreak: Boolean = false
     ): String {
         if (isPaused) return "Paused"
         if (overtimeSeconds > 0L) {
             val mins = (overtimeSeconds / 60L).coerceAtLeast(1L)
             return if (mins >= 60L) "+${mins / 60L}h" else "+${mins}m"
         }
-        val prefix = if (isBreak) "R " else ""
         val core = when {
             remainingSeconds >= 3600L -> "${remainingSeconds / 3600L}h${(remainingSeconds % 3600L) / 60L}m"
             remainingSeconds >= 60L -> "${(remainingSeconds + 59L) / 60L}m"
             else -> "${remainingSeconds}s"
         }
-        return "$prefix$core".take(6)
+        return core.take(6)
     }
 
     fun formatTimeOnly(millis: Long, is24Hour: Boolean = false): String {

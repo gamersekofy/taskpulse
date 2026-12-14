@@ -249,6 +249,7 @@ private fun WatchAppRoot(
     val searchFilter by watchViewModel.searchFilter.collectAsStateWithLifecycle()
     val pendingQuickAddDraft by watchViewModel.pendingQuickAddDraft.collectAsStateWithLifecycle()
     val selectedFocusCandidateId by watchViewModel.selectedFocusCandidateId.collectAsStateWithLifecycle()
+    val isRefreshing by watchViewModel.isRefreshing.collectAsStateWithLifecycle()
     var activeStepperCount by remember { mutableIntStateOf(0) }
 
     // Keep a single stable MutableState for ambient clock so leaf readers recompose without
@@ -428,7 +429,9 @@ private fun WatchAppRoot(
                                                 onCompleteSession = { watchViewModel.completeSession(it) },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) },
-                                                onOpenFocusSwitcher = { navController.navigate(WatchRoutes.FOCUS_SWITCHER) }
+                                                onOpenFocusSwitcher = { navController.navigate(WatchRoutes.FOCUS_SWITCHER) },
+                                                isRefreshing = isRefreshing,
+                                                onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
 
                                             1 -> WatchTodayPage(
@@ -440,7 +443,9 @@ private fun WatchAppRoot(
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onToggleFocus = toggleFocusWithPermission,
                                                 onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
-                                                onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) }
+                                                onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) },
+                                                isRefreshing = isRefreshing,
+                                                onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
 
                                             2 -> WatchSchedulePage(
@@ -454,7 +459,9 @@ private fun WatchAppRoot(
                                                     navController.navigate(WatchRoutes.scheduleDatePicker(seedMillis))
                                                 },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                                onToggleFocus = toggleFocusWithPermission
+                                                onToggleFocus = toggleFocusWithPermission,
+                                                isRefreshing = isRefreshing,
+                                                onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
 
                                             3 -> WatchProjectsPage(
@@ -464,7 +471,9 @@ private fun WatchAppRoot(
                                                 onArchiveProject = { proj ->
                                                     watchViewModel.setProjectArchived(proj.id, archived = true)
                                                 },
-                                                onAddProject = { navController.navigate(WatchRoutes.editProject()) }
+                                                onAddProject = { navController.navigate(WatchRoutes.editProject()) },
+                                                isRefreshing = isRefreshing,
+                                                onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
 
                                             else -> WatchSearchPage(
@@ -473,7 +482,9 @@ private fun WatchAppRoot(
                                                 onUpdateSearchFilter = { watchViewModel.setSearchFilter(it) },
                                                 onClearSearchFilters = { watchViewModel.clearSearchFilters() },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                                onToggleFocus = toggleFocusWithPermission
+                                                onToggleFocus = toggleFocusWithPermission,
+                                                isRefreshing = isRefreshing,
+                                                onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
                                         }
                                     }

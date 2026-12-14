@@ -96,18 +96,18 @@
         </service>
 
         <service
-            android:name=".tiles.DeadlineRadarTileService"
-            android:description="@string/tile_deadlines_description"
+            android:name=".tiles.ScheduleTileService"
+            android:description="@string/tile_schedule_description"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
-            android:label="@string/tile_deadlines_label"
+            android:label="@string/tile_schedule_label"
             android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter>
                 <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
             </intent-filter>
             <meta-data
                 android:name="androidx.wear.tiles.PREVIEW"
-                android:resource="@drawable/tile_preview_deadlines" />
+                android:resource="@drawable/tile_preview_schedule" />
         </service>
 
         <service

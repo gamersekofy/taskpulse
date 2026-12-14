@@ -89,7 +89,11 @@ class WidgetSnapshotCodecTest {
             todayTotalCount = 8,
             todayPlannedMinutes = 275L,
             todayAgendaItems = listOf(sentinelItem("today1")),
+            inboxItems = listOf(sentinelItem("inbox1")),
+            scheduleItems = listOf(sentinelItem("sched1"), sentinelItem("sched2")),
             urgentDeadlineItems = listOf(sentinelItem("urgent1"), sentinelItem("urgent2")),
+            hideOverdueInToday = true,
+            keepOverdueOnOriginalDate = true,
             updatedAtMillis = 4_567_890L
         )
 
@@ -102,6 +106,8 @@ class WidgetSnapshotCodecTest {
         assertEquals(state.todayDoneCount, decoded.todayDoneCount)
         assertEquals(state.todayTotalCount, decoded.todayTotalCount)
         assertEquals(state.todayPlannedMinutes, decoded.todayPlannedMinutes)
+        assertEquals(state.hideOverdueInToday, decoded.hideOverdueInToday)
+        assertEquals(state.keepOverdueOnOriginalDate, decoded.keepOverdueOnOriginalDate)
         assertEquals(state.updatedAtMillis, decoded.updatedAtMillis)
 
         assertItemEquals(state.heroItem!!, decoded.heroItem!!, "heroItem")
@@ -109,6 +115,12 @@ class WidgetSnapshotCodecTest {
         state.upNextItems.forEachIndexed { i, item -> assertItemEquals(item, decoded.upNextItems[i], "upNextItems[$i]") }
         assertEquals(1, decoded.todayAgendaItems.size)
         assertItemEquals(state.todayAgendaItems[0], decoded.todayAgendaItems[0], "todayAgendaItems[0]")
+        assertEquals(1, decoded.inboxItems.size)
+        assertItemEquals(state.inboxItems[0], decoded.inboxItems[0], "inboxItems[0]")
+        assertEquals(2, decoded.scheduleItems.size)
+        state.scheduleItems.forEachIndexed { i, item ->
+            assertItemEquals(item, decoded.scheduleItems[i], "scheduleItems[$i]")
+        }
         assertEquals(2, decoded.urgentDeadlineItems.size)
         state.urgentDeadlineItems.forEachIndexed { i, item ->
             assertItemEquals(item, decoded.urgentDeadlineItems[i], "urgentDeadlineItems[$i]")

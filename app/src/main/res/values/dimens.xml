@@ -26,10 +26,10 @@
     <integer name="widget_capture_target_cell_width">4</integer>
     <integer name="widget_capture_target_cell_height">1</integer>
 
-    <dimen name="widget_deadlines_min_width">220dp</dimen>
-    <dimen name="widget_deadlines_min_height">140dp</dimen>
-    <dimen name="widget_deadlines_min_resize_width">180dp</dimen>
-    <dimen name="widget_deadlines_min_resize_height">110dp</dimen>
-    <integer name="widget_deadlines_target_cell_width">4</integer>
-    <integer name="widget_deadlines_target_cell_height">2</integer>
+    <dimen name="widget_task_list_min_width">220dp</dimen>
+    <dimen name="widget_task_list_min_height">140dp</dimen>
+    <dimen name="widget_task_list_min_resize_width">180dp</dimen>
+    <dimen name="widget_task_list_min_resize_height">110dp</dimen>
+    <integer name="widget_task_list_target_cell_width">4</integer>
+    <integer name="widget_task_list_target_cell_height">3</integer>
 </resources>

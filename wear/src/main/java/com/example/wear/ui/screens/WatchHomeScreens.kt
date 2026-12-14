@@ -108,6 +108,7 @@ import com.example.wear.ui.components.WatchLinearProgressBar
 import com.example.wear.ui.components.WatchOverdueChip
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
+import com.example.wear.ui.components.WatchPullToRefreshContainer
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.theme.WatchBreakMintColor
@@ -134,7 +135,9 @@ fun WatchFocusPage(
     onCompleteSession: (SharedWorkItem) -> Unit,
     onInspectItem: (SharedWorkItem) -> Unit,
     onOpenAccount: () -> Unit,
-    onOpenFocusSwitcher: () -> Unit = {}
+    onOpenFocusSwitcher: () -> Unit = {},
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     val activeItem = data.activeRunningItem
     if (isAmbient && activeItem != null) {
@@ -179,8 +182,13 @@ fun WatchFocusPage(
         chosen ?: data.pausedItem ?: focusCandidates.firstOrNull()
     }
 
-    ScreenScaffold(
-        scrollState = listState,
+    WatchPullToRefreshContainer(
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = onRefresh
+    ) {
+        ScreenScaffold(
+            scrollState = listState,
         edgeButton = {
             EdgeButton(
                 onClick = {
@@ -228,7 +236,7 @@ fun WatchFocusPage(
                         start = 0.dp,
                         end = 0.dp,
                         top = 0.dp,
-                        bottom = contentPadding.calculateBottomPadding() + 54.dp
+                        bottom = contentPadding.calculateBottomPadding() + 4.dp
                     )
                 } else {
                     WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding)
@@ -377,6 +385,7 @@ fun WatchFocusPage(
             }
             }
         }
+    }
     }
 }
 
@@ -1049,7 +1058,9 @@ fun WatchTodayPage(
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit,
     onAddWorkItem: () -> Unit,
-    onQuickAdd: () -> Unit
+    onQuickAdd: () -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -1075,7 +1086,12 @@ fun WatchTodayPage(
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now))
     }
 
-    ScreenScaffold(scrollState = listState) { contentPadding ->
+    WatchPullToRefreshContainer(
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = onRefresh
+    ) {
+        ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
@@ -1285,6 +1301,7 @@ fun WatchTodayPage(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1293,16 +1310,23 @@ fun WatchProjectsPage(
     onOpenProject: (String) -> Unit,
     onOpenArchived: () -> Unit = {},
     onArchiveProject: (SharedProject) -> Unit = {},
-    onAddProject: () -> Unit
+    onAddProject: () -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
-    ScreenScaffold(
-        scrollState = listState
-    ) { contentPadding ->
+    WatchPullToRefreshContainer(
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = onRefresh
+    ) {
+        ScreenScaffold(
+            scrollState = listState
+        ) { contentPadding ->
         TransformingLazyColumn(
             state = listState,
             contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
@@ -1501,6 +1525,7 @@ fun WatchProjectsPage(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1679,7 +1704,9 @@ fun WatchSchedulePage(
     onConsumePickedDate: () -> Unit = {},
     onPickDateRequested: (Long) -> Unit = {},
     onInspectItem: (SharedWorkItem) -> Unit,
-    onToggleFocus: (SharedWorkItem) -> Unit
+    onToggleFocus: (SharedWorkItem) -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -1744,8 +1771,13 @@ fun WatchSchedulePage(
         derivedStateOf { listState.anchorItemIndex < todayStartItemIndex }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        ScreenScaffold(
+    WatchPullToRefreshContainer(
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = onRefresh
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            ScreenScaffold(
             scrollState = listState
         ) { contentPadding ->
             TransformingLazyColumn(
@@ -1915,6 +1947,7 @@ fun WatchSchedulePage(
                 )
             }
         }
+    }
     }
 }
 

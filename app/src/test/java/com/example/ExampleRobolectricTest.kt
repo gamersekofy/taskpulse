@@ -9,7 +9,10 @@ import com.example.data.ProjectColor
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.ui.TimeFormatting
+import com.example.widget.TaskListWidgetFilter
+import com.example.widget.TaskListWidgetPrefsStore
 import com.example.widget.WidgetSnapshotCodec
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -74,7 +77,7 @@ class ExampleRobolectricTest {
         assertEquals(PomodoroSlotState.COMPLETED, snapBreak.slots[0].state)
         assertEquals(PomodoroSlotState.ACTIVE, snapBreak.slots[1].state)
         assertEquals("Work 2", snapBreak.nextSlot?.label)
-        assertEquals("R 3m", TimeFormatting.formatLiveChipText(180L, 0L, isPaused = false, isBreak = true))
+        assertEquals("3m", TimeFormatting.formatLiveChipText(180L, 0L, isPaused = false, isBreak = true))
     }
 
     @Test
@@ -167,5 +170,20 @@ class ExampleRobolectricTest {
         assertEquals(false, decoded.todayAgendaItems.first().scheduleHasTime)
         assertEquals(1, decoded.urgentDeadlineItems.size)
         assertEquals("today_open", decoded.urgentDeadlineItems.first().id)
+    }
+
+    @Test
+    fun `task list widget filter prefs store persists per widget id`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals(TaskListWidgetFilter.TODAY, TaskListWidgetPrefsStore.readFilter(context, 404))
+
+        TaskListWidgetPrefsStore.setFilter(context, 404, TaskListWidgetFilter.INBOX)
+        TaskListWidgetPrefsStore.setFilter(context, 405, TaskListWidgetFilter.SCHEDULE)
+
+        assertEquals(TaskListWidgetFilter.INBOX, TaskListWidgetPrefsStore.readFilter(context, 404))
+        assertEquals(TaskListWidgetFilter.SCHEDULE, TaskListWidgetPrefsStore.readFilter(context, 405))
+
+        TaskListWidgetPrefsStore.clearFilter(context, 404)
+        assertEquals(TaskListWidgetFilter.TODAY, TaskListWidgetPrefsStore.readFilter(context, 404))
     }
 }

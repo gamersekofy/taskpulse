@@ -597,22 +597,30 @@ internal fun TodayLockWidgetContent(
 }
 
 @Composable
-internal fun DeadlinesLockWidgetContent(
+internal fun TaskListLockWidgetContent(
     state: TaskPulseWidgetState,
+    filter: TaskListWidgetFilter,
     config: WidgetSurfaceConfig
 ) {
-    val context = LocalContext.current
-    val is24Hour = TimeFormatting.is24Hour(context)
     val nowMillis = System.currentTimeMillis()
-    val firstUrgent = state.urgentDeadlineItems.firstOrNull()
-    val countdown = firstUrgent?.let {
-        TimeFormatting.formatDeadlineCountdown(
-            deadlineMillis = it.deadlineMillis,
-            nowMillis = nowMillis,
-            isDone = false,
-            is24Hour = is24Hour
-        )
-    }
+    val items = when (filter) {
+        TaskListWidgetFilter.INBOX -> state.inboxItems
+        TaskListWidgetFilter.TODAY -> if (state.hideOverdueInToday) {
+            state.todayAgendaItems.filterNot {
+                com.example.shared.SharedWorkspaceFilter.isWorkItemOverdue(
+                    status = it.status,
+                    scheduledStartMillis = it.scheduledStartMillis,
+                    deadlineMillis = it.deadlineMillis,
+                    nowMillis = nowMillis
+                )
+            }
+        } else {
+            state.todayAgendaItems
+        }
+        TaskListWidgetFilter.SCHEDULE -> state.scheduleItems
+    }.filterNot { it.isDone }
+
+    val firstItem = items.firstOrNull()
     val palette = lockWidgetPalette(
         isMonotone = config.isMonotone,
         colorfulAccent = GlanceTheme.colors.primary
@@ -621,11 +629,10 @@ internal fun DeadlinesLockWidgetContent(
     if (config.bucket == WidgetLayoutBucket.TINY_LOCK) {
         val badge = if (!state.isSignedIn) {
             "Sign in"
+        } else if (items.isEmpty()) {
+            "Clear"
         } else {
-            WidgetLockOptionsParser.formatTinyDeadlineBadge(
-                countdownLabel = countdown?.label,
-                urgentCount = state.urgentDeadlineItems.size
-            )
+            "${items.size} open"
         }
         LockSurfaceContainer(palette = palette, isTiny = true) {
             Column(
@@ -634,8 +641,8 @@ internal fun DeadlinesLockWidgetContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Image(
-                    provider = ImageProvider(R.drawable.ic_widget_calendar),
-                    contentDescription = "Deadline radar",
+                    provider = ImageProvider(R.drawable.ic_widget_check),
+                    contentDescription = filter.title,
                     colorFilter = ColorFilter.tint(palette.accentTint),
                     modifier = GlanceModifier.size(18.dp)
                 )
@@ -660,7 +667,7 @@ internal fun DeadlinesLockWidgetContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
-                provider = ImageProvider(R.drawable.ic_widget_calendar),
+                provider = ImageProvider(R.drawable.ic_widget_check),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(palette.accentTint),
                 modifier = GlanceModifier.size(16.dp)
@@ -670,7 +677,7 @@ internal fun DeadlinesLockWidgetContent(
                 when {
                     !state.isSignedIn -> {
                         Text(
-                            text = "Sign in • Deadlines",
+                            text = "Sign in • ${filter.title}",
                             style = TextStyle(
                                 color = palette.primaryText,
                                 fontSize = 12.sp,
@@ -679,9 +686,9 @@ internal fun DeadlinesLockWidgetContent(
                             maxLines = 1
                         )
                     }
-                    firstUrgent == null || countdown == null -> {
+                    firstItem == null -> {
                         Text(
-                            text = "Deadlines clear",
+                            text = "${filter.title} clear",
                             style = TextStyle(
                                 color = palette.primaryText,
                                 fontSize = 12.sp,
@@ -690,7 +697,7 @@ internal fun DeadlinesLockWidgetContent(
                             maxLines = 1
                         )
                         Text(
-                            text = "Tap to schedule work",
+                            text = "Tap to capture a task",
                             style = TextStyle(
                                 color = palette.secondaryText,
                                 fontSize = 10.sp
@@ -700,7 +707,7 @@ internal fun DeadlinesLockWidgetContent(
                     }
                     else -> {
                         Text(
-                            text = firstUrgent.title,
+                            text = firstItem.title,
                             style = TextStyle(
                                 color = palette.primaryText,
                                 fontSize = 12.sp,
@@ -709,7 +716,7 @@ internal fun DeadlinesLockWidgetContent(
                             maxLines = 1
                         )
                         Text(
-                            text = "${countdown.label} • ${state.urgentDeadlineItems.size} due",
+                            text = "${filter.title} • ${items.size} open",
                             style = TextStyle(
                                 color = palette.secondaryText,
                                 fontSize = 10.sp

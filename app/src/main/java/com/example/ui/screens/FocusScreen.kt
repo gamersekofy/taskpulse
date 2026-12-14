@@ -76,6 +76,7 @@ import com.example.shared.TodayProgressCalculator
 import com.example.ui.DashboardData
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.LiveSessionHeroCard
+import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberExpressiveHaptics
@@ -86,6 +87,7 @@ import com.example.ui.theme.CardGroupPosition
 import com.example.ui.theme.LocalConnectedListCards
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalPulseDensity
+import com.example.ui.theme.cardShapeForGroup
 
 @Composable
 fun FocusScreen(
@@ -112,6 +114,8 @@ fun FocusScreen(
     onDuplicateItem: (WorkItem) -> Unit,
     onDeleteItem: (WorkItem) -> Unit,
     onCreateWorkItem: () -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -191,6 +195,11 @@ fun FocusScreen(
         val connectedCards = LocalConnectedListCards.current
         val itemSpacing = if (connectedCards) 2.dp else density.listSpacing
         val sectionGapExtra = if (connectedCards) (density.listSpacing - 2.dp).coerceAtLeast(0.dp) else 0.dp
+        PulsePullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
         if (isTabletSplit) {
             Row(
                 modifier = Modifier
@@ -362,6 +371,7 @@ fun FocusScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -409,12 +419,21 @@ private fun FocusHeroSection(
                 compactMode = compactMode
             )
         } else {
+            val density = LocalPulseDensity.current
+            val connectedCards = LocalConnectedListCards.current
             Card(
-                shape = RoundedCornerShape(30.dp),
+                shape = cardShapeForGroup(
+                    position = CardGroupPosition.SINGLE,
+                    connected = connectedCards,
+                    standardCornerRadius = density.cardCornerRadius
+                ),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(
+                    width = if (connectedCards) 0.75.dp else 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("idle_focus_hero_card")
@@ -422,8 +441,8 @@ private fun FocusHeroSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(if (compactMode) 16.dp else 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(if (compactMode || density.isCompact) density.cardPadding else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
                 ) {
                     Text(
                         text = if (topQueueItem != null) "Ready for a focus session?" else "Plan your next sprint",
@@ -752,11 +771,20 @@ private fun FocusAiCoachingBanner(
     }
 
     val coaching = if (onRequestCoaching != null) cachedCoaching else localCoaching
+    val density = LocalPulseDensity.current
+    val connectedCards = LocalConnectedListCards.current
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = cardShapeForGroup(
+            position = CardGroupPosition.SINGLE,
+            connected = connectedCards,
+            standardCornerRadius = density.cardCornerRadius
+        ),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            width = if (connectedCards) 0.75.dp else 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = modifier
             .fillMaxWidth()
             .testTag("focus_coaching_banner")
@@ -764,7 +792,7 @@ private fun FocusAiCoachingBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(density.cardPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
