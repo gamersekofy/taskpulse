@@ -15,12 +15,8 @@ val FrauncesDisplayFamily = FontFamily(
     Font(R.font.fraunces, FontWeight.ExtraBold)
 )
 
-// High-contrast editorial italic serif inspired by Material 3 Expressive hero typography
-val EditorialItalicFamily = FontFamily(
-    Font(R.font.fraunces, FontWeight.SemiBold, FontStyle.Italic),
-    Font(R.font.fraunces, FontWeight.Bold, FontStyle.Italic),
-    Font(R.font.fraunces, FontWeight.ExtraBold, FontStyle.Italic)
-)
+// Bundled Fraunces font ships an upright variable face; keep upright display weights consistent.
+val EditorialItalicFamily = FrauncesDisplayFamily
 
 // Tall ultra-condensed display numerals inspired by Material 3 Expressive clock cards
 val AntonioCondensedFamily = FontFamily(
@@ -83,41 +79,36 @@ val MonoBadgeStyle = TextStyle(
 
 val TaskPulseTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = EditorialItalicFamily,
+        fontFamily = FrauncesDisplayFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontStyle = FontStyle.Italic,
-        fontSize = 44.sp,
-        lineHeight = 50.sp,
+        fontSize = 46.sp,
+        lineHeight = 52.sp,
         letterSpacing = (-0.8).sp
     ),
     displaySmall = TextStyle(
-        fontFamily = EditorialItalicFamily,
+        fontFamily = FrauncesDisplayFamily,
         fontWeight = FontWeight.Bold,
-        fontStyle = FontStyle.Italic,
+        fontSize = 36.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-0.6).sp
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = FrauncesDisplayFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         lineHeight = 40.sp,
         letterSpacing = (-0.5).sp
     ),
-    headlineLarge = TextStyle(
-        fontFamily = EditorialItalicFamily,
-        fontWeight = FontWeight.Bold,
-        fontStyle = FontStyle.Italic,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.4).sp
-    ),
     headlineMedium = TextStyle(
-        fontFamily = EditorialItalicFamily,
+        fontFamily = FrauncesDisplayFamily,
         fontWeight = FontWeight.Bold,
-        fontStyle = FontStyle.Italic,
-        fontSize = 27.sp,
-        lineHeight = 33.sp,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
         letterSpacing = (-0.3).sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = EditorialItalicFamily,
+        fontFamily = FrauncesDisplayFamily,
         fontWeight = FontWeight.SemiBold,
-        fontStyle = FontStyle.Italic,
         fontSize = 23.sp,
         lineHeight = 29.sp,
         letterSpacing = (-0.2).sp

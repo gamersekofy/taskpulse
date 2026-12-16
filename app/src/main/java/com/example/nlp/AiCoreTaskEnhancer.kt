@@ -90,13 +90,13 @@ object AiCoreTaskEnhancer {
             Build.MANUFACTURER?.takeIf { it.isNotBlank() },
             Build.MODEL?.takeIf { it.isNotBlank() }
         ).joinToString(" ").ifBlank { "Android Device" }
-        val androidLabel = "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT} (API ${Build.VERSION.SDK_INT})"
+        val androidLabel = "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT}"
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return AiCoreDiagnosticInfo(
                 status = AiCoreSupportStatus.UNSUPPORTED_ANDROID,
-                headline = "Offline Engine Active",
-                summary = "Android 8.0+ is required for AICore probing. Instant on-device parsing works everywhere.",
+                headline = "On-device AI unavailable",
+                summary = "This Android version doesn't support on-device AI. Task parsing still works offline.",
                 deviceModel = deviceModel,
                 androidVersionLabel = androidLabel
             )
@@ -109,7 +109,7 @@ object AiCoreTaskEnhancer {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
-                    Log.d(TAG, "AICore status check failed: ${t.message}")
+                    Log.d(TAG, "On-device AI status check failed: ${t.message}")
                     null
                 }
             }
@@ -119,29 +119,29 @@ object AiCoreTaskEnhancer {
         return when (mapped) {
             AiCoreSupportStatus.AVAILABLE -> AiCoreDiagnosticInfo(
                 status = mapped,
-                headline = "Android AICore Ready",
-                summary = "Gemini Nano is installed and available on this device for phrasing refinement.",
+                headline = "On-device AI ready",
+                summary = "Installed and ready for suggestions and task cleanup.",
                 deviceModel = deviceModel,
                 androidVersionLabel = androidLabel
             )
             AiCoreSupportStatus.DOWNLOADABLE -> AiCoreDiagnosticInfo(
                 status = mapped,
-                headline = "AICore Model Downloadable",
-                summary = "This device supports Gemini Nano, and the system model can be downloaded by AICore.",
+                headline = "Model available",
+                summary = "Supported on this device once the system downloads the model.",
                 deviceModel = deviceModel,
                 androidVersionLabel = androidLabel
             )
             AiCoreSupportStatus.DOWNLOADING -> AiCoreDiagnosticInfo(
                 status = mapped,
-                headline = "AICore Model Downloading",
-                summary = "Android AICore is currently downloading the on-device language model in the background.",
+                headline = "Downloading model",
+                summary = "The on-device AI model is downloading in the background.",
                 deviceModel = deviceModel,
                 androidVersionLabel = androidLabel
             )
             else -> AiCoreDiagnosticInfo(
                 status = mapped,
-                headline = "AICore Not Detected",
-                summary = "On-device AICore is unavailable on this hardware. TaskPulse uses the fast local rule engine seamlessly.",
+                headline = "On-device AI unavailable",
+                summary = "Not supported on this device. Task parsing still works offline.",
                 deviceModel = deviceModel,
                 androidVersionLabel = androidLabel
             )
@@ -588,11 +588,11 @@ object AiCoreTaskEnhancer {
             return AiWorkloadInsight(
                 recommendedItemId = null,
                 recommendedTitle = null,
-                headline = "Clear day ahead",
+                headline = "All clear today",
                 rationale = if (hideOverdue) {
-                    "Nothing scheduled for today. Unhide overdue items or add a session to plan today."
+                    "Nothing scheduled today."
                 } else {
-                    "No open tasks on today's schedule. Add or capture something whenever you're ready."
+                    "Nothing left on today's schedule."
                 },
                 totalPlannedMinutes = 0L,
                 usedAiCore = false
@@ -608,10 +608,10 @@ object AiCoreTaskEnhancer {
         }
         val overduePrefix = if (top.id in overdueOpenIds) "overdue • " else ""
         val rationale = if (second != null) {
-            "Start with \"${top.title}\" ($overduePrefix$projName), then queue \"${second.title}\"."
+            "Start with \"${top.title}\" ($overduePrefix$projName), then \"${second.title}\"."
         } else {
             val remainingMins = top.remainingPomodoroMinutes(nowMillis).coerceAtLeast(top.effectiveWorkMinutes.toLong())
-            "Start \"${top.title}\" in $projName (${top.effectiveWorkPeriods}×${top.effectiveWorkMinutes}m, ${remainingMins}m left)."
+            "Start \"${top.title}\" in $projName (${top.effectiveWorkPeriods}×${top.effectiveWorkMinutes}m, ${remainingMins}m focus left)."
         }
         return AiWorkloadInsight(
             recommendedItemId = top.id,
@@ -655,17 +655,20 @@ object AiCoreTaskEnhancer {
             } else {
                 "none"
             }
+            val deadlineDelta = formatTimeUntilDeadline(item.deadlineMillis, nowMillis)
             val scopeTag = if (item.id in scoped.overdueIds) "OVERDUE" else "TODAY"
             val cadence = if (item.isRecurring) item.recurrenceSummary() else "once"
-            "- id=${item.id} | title=${item.title} | proj=$proj | scope=$scopeTag | status=${item.status} | prio=${item.priority} | period=${snap.currentPeriodIndex}/${snap.totalWorkPeriods} | minsLeft=${minsLeft}m | due=$due | repeat=$cadence"
+            "- id=${item.id} | title=${item.title} | proj=$proj | scope=$scopeTag | status=${item.status} | prio=${item.priority} | period=${snap.currentPeriodIndex}/${snap.totalWorkPeriods} | workTimerMinutesLeft=$minsLeft | deadline=$due | timeUntilDeadline=$deadlineDelta | repeat=$cadence"
         }
         val prompt = """
-            You are TaskPulse's practical daily coach. Only consider the TODAY/OVERDUE tasks listed below (never invent other tasks).
-            Choose recommendedId and suggest a realistic work order that references exact task titles, projects, deadlines, or remaining minutes.
-            NEVER use vague boilerplate like "high-priority, time-sensitive task" or "needs immediate attention". Be concrete and motivating.
+            You are TaskPulse's practical daily planner. Only consider the TODAY/OVERDUE tasks listed below (never invent other tasks).
+            Choose recommendedId and suggest what to tackle next using exact task titles, projects, deadlines, or focus timer length.
+            CRITICAL: workTimerMinutesLeft is the planned focus session timer length — NOT how long until the deadline.
+            NEVER claim a task is due in workTimerMinutesLeft minutes or say "X minutes left before the deadline" unless timeUntilDeadline is actually that short. Always read timeUntilDeadline for deadline urgency.
+            NEVER use vague boilerplate like "high-priority, time-sensitive task" or "needs immediate attention". Be concrete and brief.
             Output ONLY raw JSON: {"recommendedId":"id","headline":"3-6 words","rationale":"1 crisp sentence under 24 words"}
             Now: $nowStr
-            Today progress: ${progress.doneCount}/${progress.totalCount} done, ${progress.focusedTodayMinutes}m focused today, ${progress.plannedMinutesLeft}m left.
+            Today progress: ${progress.doneCount}/${progress.totalCount} done, ${progress.focusedTodayMinutes}m focused today, ${progress.plannedMinutesLeft}m focus time left.
             Today candidates:
             $taskLines
         """.trimIndent()
@@ -676,13 +679,65 @@ object AiCoreTaskEnhancer {
             }
         } ?: return local
 
-        return parseWorkloadInsightJson(rawJson, candidates, local)
+        return parseWorkloadInsightJson(rawJson, candidates, local, nowMillis)
+    }
+
+    internal fun formatTimeUntilDeadline(deadlineMillis: Long, nowMillis: Long): String {
+        if (deadlineMillis <= 0L) return "none"
+        val diffMinutes = (deadlineMillis - nowMillis) / 60_000L
+        if (diffMinutes < 0L) return "overdue by ${formatDeltaMinutes(-diffMinutes)}"
+        if (diffMinutes < 1L) return "due now"
+        return "in ${formatDeltaMinutes(diffMinutes)}"
+    }
+
+    private fun formatDeltaMinutes(totalMinutes: Long): String {
+        val days = totalMinutes / (24L * 60L)
+        if (days >= 1L) return "$days ${if (days == 1L) "day" else "days"}"
+        val hours = totalMinutes / 60L
+        if (hours >= 1L) return "$hours ${if (hours == 1L) "hour" else "hours"}"
+        return "$totalMinutes ${if (totalMinutes == 1L) "minute" else "minutes"}"
+    }
+
+    internal fun conflatesTimerWithDeadline(
+        text: String,
+        workTimerMinutesLeft: Long,
+        deadlineMillis: Long,
+        nowMillis: Long
+    ): Boolean {
+        if (deadlineMillis <= 0L || workTimerMinutesLeft <= 0L) return false
+        val actualMinutesUntilDeadline = (deadlineMillis - nowMillis) / 60_000L
+        if (actualMinutesUntilDeadline <= workTimerMinutesLeft + 60L) return false
+        val lower = text.lowercase(Locale.US)
+        val mentionsDeadline = lower.contains("deadline") ||
+            Regex("""\bdue\s+in\b""").containsMatchIn(lower) ||
+            Regex("""\bbefore\s+(the\s+)?due\b""").containsMatchIn(lower) ||
+            Regex("""\buntil\s+(the\s+)?(deadline|due)\b""").containsMatchIn(lower)
+        if (!mentionsDeadline) return false
+        val minuteRegex = Regex("""\b$workTimerMinutesLeft\s*(min|mins|minute|minutes|m)\b""")
+        if (minuteRegex.containsMatchIn(lower)) return true
+        if (workTimerMinutesLeft >= 60L && workTimerMinutesLeft % 60L == 0L) {
+            val hrs = workTimerMinutesLeft / 60L
+            val hourRegex = Regex("""\b$hrs\s*(hr|hrs|hour|hours|h)\b""")
+            if (hourRegex.containsMatchIn(lower)) return true
+        }
+        return false
+    }
+
+    private fun itemConflatesTimerWithDeadline(text: String, item: WorkItem?, nowMillis: Long): Boolean {
+        if (item == null || item.deadlineMillis <= 0L) return false
+        val totalRemaining = item.remainingPomodoroMinutes(nowMillis)
+        val phaseRemaining = ((item.computePomodoroSnapshot(nowMillis).phaseRemainingSeconds + 59L) / 60L)
+        val blockMins = item.effectiveWorkMinutes.toLong()
+        return conflatesTimerWithDeadline(text, totalRemaining, item.deadlineMillis, nowMillis) ||
+            conflatesTimerWithDeadline(text, phaseRemaining, item.deadlineMillis, nowMillis) ||
+            conflatesTimerWithDeadline(text, blockMins, item.deadlineMillis, nowMillis)
     }
 
     internal fun parseWorkloadInsightJson(
         rawJson: String,
         candidates: List<WorkItem>,
-        fallback: AiWorkloadInsight
+        fallback: AiWorkloadInsight,
+        nowMillis: Long = System.currentTimeMillis()
     ): AiWorkloadInsight {
         val cleaned = rawJson
             .replace("```json", "", ignoreCase = true)
@@ -700,6 +755,12 @@ object AiCoreTaskEnhancer {
             ?: fallback.headline
         val rationale = obj.optString("rationale", "").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
             ?: return fallback
+        val targetItem = matched ?: candidates.firstOrNull { it.id == fallback.recommendedItemId }
+        if (itemConflatesTimerWithDeadline(rationale, targetItem, nowMillis) ||
+            itemConflatesTimerWithDeadline(headline, targetItem, nowMillis)
+        ) {
+            return fallback
+        }
         return fallback.copy(
             recommendedItemId = matched?.id ?: fallback.recommendedItemId,
             recommendedTitle = matched?.title ?: fallback.recommendedTitle,
@@ -754,7 +815,7 @@ object AiCoreTaskEnhancer {
                 "One ${activeOrTopItem.effectiveWorkMinutes}m block on \"${activeOrTopItem.title}\"$ctx gets it rolling$streak."
             }
             else ->
-                "Capture or schedule a task whenever you're ready for a fresh focus sprint."
+                "Add a task to start focusing."
         }
         return AiFocusCoaching(
             headline = headline,
@@ -788,10 +849,12 @@ object AiCoreTaskEnhancer {
         val taskDesc = activeOrTopItem?.let {
             val minsLeft = it.remainingPomodoroMinutes(nowMillis)
             val dueStr = if (it.deadlineMillis > 0L) SharedTimeFormatting.formatDateTime(it.deadlineMillis, it.deadlineHasTime) else "none"
-            "Focused task: '${it.title}' (project=$projLabel, status=${it.status}, phase=${snap?.currentPhase}, period=${snap?.currentPeriodIndex}/${snap?.totalWorkPeriods}, block=${it.effectiveWorkMinutes}m, left=${minsLeft}m, due=$dueStr)."
+            val dueDelta = formatTimeUntilDeadline(it.deadlineMillis, nowMillis)
+            "Focused task: '${it.title}' (project=$projLabel, status=${it.status}, phase=${snap?.currentPhase}, period=${snap?.currentPeriodIndex}/${snap?.totalWorkPeriods}, block=${it.effectiveWorkMinutes}m, workTimerMinutesLeft=$minsLeft, deadline=$dueStr, timeUntilDeadline=$dueDelta)."
         } ?: "No task currently selected."
         val prompt = """
-            Give one grounded, specific Pomodoro focus nudge based on the user's real progress. Avoid generic clichés and emojis.
+            Give one grounded, specific focus nudge based on the user's real progress. Avoid generic clichés and emojis.
+            CRITICAL: workTimerMinutesLeft is the planned focus session length — NOT time until the deadline. Use timeUntilDeadline for deadline urgency.
             Output ONLY raw JSON: {"headline":"2-5 words","message":"1 crisp sentence under 20 words"}
             $taskDesc
             Daily context: $openTodayCount open today, $overdueCount overdue, $completedTodayCount completed today, ${focusedTodayMinutes}m focused today.
@@ -803,12 +866,14 @@ object AiCoreTaskEnhancer {
             }
         } ?: return local
 
-        return parseFocusCoachingJson(rawJson, local)
+        return parseFocusCoachingJson(rawJson, local, activeOrTopItem, nowMillis)
     }
 
     internal fun parseFocusCoachingJson(
         rawJson: String,
-        fallback: AiFocusCoaching
+        fallback: AiFocusCoaching,
+        activeOrTopItem: WorkItem? = null,
+        nowMillis: Long = System.currentTimeMillis()
     ): AiFocusCoaching {
         val cleaned = rawJson
             .replace("```json", "", ignoreCase = true)
@@ -824,6 +889,11 @@ object AiCoreTaskEnhancer {
             ?: fallback.headline
         val message = obj.optString("message", "").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
             ?: return fallback
+        if (itemConflatesTimerWithDeadline(message, activeOrTopItem, nowMillis) ||
+            itemConflatesTimerWithDeadline(headline, activeOrTopItem, nowMillis)
+        ) {
+            return fallback
+        }
         return AiFocusCoaching(
             headline = headline,
             message = message,

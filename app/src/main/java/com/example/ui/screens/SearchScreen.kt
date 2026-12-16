@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -246,7 +245,7 @@ fun SearchScreen(
                         val sanitized = raw.replace("\n", "")
                         if (sanitized.length <= 100) setQueryValue(sanitized)
                     },
-                    placeholder = { Text("Search tasks, notes, or projects...") },
+                    placeholder = { Text("Search tasks...") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = null)
                     },
@@ -274,8 +273,7 @@ fun SearchScreen(
 
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -472,7 +470,7 @@ fun SearchScreen(
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         ) {
                             Text(
-                                text = "Fuzzy matches included",
+                                text = "Close matches",
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
@@ -485,13 +483,13 @@ fun SearchScreen(
         if (results.isEmpty()) {
             item(span = StaggeredGridItemSpan.FullLine) {
                 EmptyStateCard(
-                    title = if (activeFilter.isDefault) "No work items yet" else "No matching tasks",
+                    title = if (activeFilter.isDefault) "No tasks yet" else "No matching tasks",
                     subtitle = if (activeFilter.isDefault) {
-                        "Add a work item to start tracking Pomodoro sessions and deadlines."
+                        "Add a task to get started."
                     } else {
-                        "Try adjusting your search query or resetting active filters."
+                        "Try another search or clear filters."
                     },
-                    actionLabel = if (activeFilter.isDefault) "Add Work Item" else "Clear Filters",
+                    actionLabel = if (activeFilter.isDefault) "Add task" else "Clear filters",
                     onAction = if (activeFilter.isDefault) onCreateWorkItem else resetFilters
                 )
             }

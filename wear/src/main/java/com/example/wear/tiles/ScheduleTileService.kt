@@ -1,5 +1,6 @@
 package com.example.wear.tiles
 
+import android.text.format.DateFormat
 import androidx.wear.protolayout.ColorBuilders
 import androidx.wear.protolayout.DimensionBuilders
 import androidx.wear.protolayout.LayoutElementBuilders
@@ -8,17 +9,20 @@ import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.protolayout.material3.ButtonDefaults
 import androidx.wear.protolayout.material3.MaterialScope
 import androidx.wear.protolayout.material3.Typography
+import androidx.wear.protolayout.material3.icon
 import androidx.wear.protolayout.material3.primaryLayout
 import androidx.wear.protolayout.material3.text
-import androidx.wear.protolayout.material3.textButton
+import androidx.wear.protolayout.material3.textEdgeButton
 import androidx.wear.protolayout.modifiers.clickable
 import androidx.wear.protolayout.types.LayoutColor
 import androidx.wear.protolayout.types.LayoutString
+import androidx.wear.protolayout.types.dp
 import androidx.wear.tiles.Material3TileService
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
+import com.example.wear.R
 import com.example.wear.data.WatchSyncCoordinator
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.data.priorityEnum
@@ -32,7 +36,9 @@ class ScheduleTileService : Material3TileService() {
     ): TileBuilders.Tile {
         val data = WatchSyncCoordinator.getInstance(applicationContext).getFreshDashboardForSurface()
         val now = System.currentTimeMillis()
-        val entries = WatchSurfaceDataSelector.selectSchedulePreview(data, nowMillis = now, maxItems = 3)
+        val is24Hour = DateFormat.is24HourFormat(applicationContext)
+        val isLarge = deviceConfiguration.screenHeightDp >= 225f
+        val entries = WatchSurfaceDataSelector.selectSchedulePreview(data, nowMillis = now, maxItems = 2)
 
         val openScheduleClickable = protoLayoutScope.clickable(
             pendingIntent = WatchSurfaceUpdater.launchAppPendingIntent(
@@ -43,22 +49,25 @@ class ScheduleTileService : Material3TileService() {
             id = "open_schedule"
         )
 
+        val rowHeight = if (isLarge) 54f else 45f
+        val rowGap = if (isLarge) 6f else 4f
+
         val layout = primaryLayout(
             titleSlot = {
-                text(
-                    text = LayoutString("Schedule"),
-                    typography = Typography.TITLE_SMALL,
-                    color = colorScheme.primary,
-                    maxLines = 1
+                expressiveTileHeader(
+                    iconResId = R.drawable.ic_tile_calendar,
+                    resourceId = "ic_tile_calendar",
+                    title = "Schedule",
+                    isLarge = isLarge
                 )
             },
             mainSlot = {
                 if (entries.isEmpty()) {
-                    text(
-                        text = LayoutString("No upcoming items"),
-                        typography = Typography.BODY_MEDIUM,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 2
+                    expressiveEmptyPill(
+                        clickable = openScheduleClickable,
+                        title = "All clear",
+                        subtitle = "No upcoming tasks",
+                        height = if (isLarge) 64f else 54f
                     )
                 } else {
                     val col = LayoutElementBuilders.Column.Builder()
@@ -67,18 +76,18 @@ class ScheduleTileService : Material3TileService() {
                         if (index > 0) {
                             col.addContent(
                                 LayoutElementBuilders.Spacer.Builder()
-                                    .setHeight(DimensionBuilders.dp(3f))
+                                    .setHeight(DimensionBuilders.dp(rowGap))
                                     .build()
                             )
                         }
                         val item = entry.item
-                        val timeSuffix = if (item.scheduledStartMillis > 0L && item.scheduleHasTime) {
-                            "${entry.dayLabel} ${SharedTimeFormatting.formatTimeOnly(item.scheduledStartMillis)}"
+                        val subtitle = if (item.scheduledStartMillis > 0L && item.scheduleHasTime) {
+                            "${entry.dayLabel} • ${SharedTimeFormatting.formatTimeOnly(item.scheduledStartMillis, is24Hour)}"
                         } else {
                             entry.dayLabel
                         }
                         val metaColor = if (entry.isOverdueDay) colorScheme.error else colorScheme.onSurfaceVariant
-                        val dotColor = tilePriorityDotColor(item, entry.isOverdueDay)
+                        val ringColor = tilePriorityRingColor(item, entry.isOverdueDay)
                         val itemClickable = protoLayoutScope.clickable(
                             pendingIntent = WatchSurfaceUpdater.launchAppPendingIntent(
                                 context = applicationContext,
@@ -88,12 +97,14 @@ class ScheduleTileService : Material3TileService() {
                             id = "schedule_item_${item.id}"
                         )
                         col.addContent(
-                            compactSingleLineRow(
+                            expressiveSchedulePill(
                                 clickable = itemClickable,
-                                dotColor = dotColor,
+                                ringColor = ringColor,
                                 title = item.title,
-                                trailingLabel = timeSuffix,
-                                trailingColor = metaColor
+                                subtitle = subtitle,
+                                subtitleColor = metaColor,
+                                height = rowHeight,
+                                isLarge = isLarge
                             )
                         )
                     }
@@ -101,13 +112,12 @@ class ScheduleTileService : Material3TileService() {
                 }
             },
             bottomSlot = {
-                textButton(
+                textEdgeButton(
                     onClick = openScheduleClickable,
-                    width = DimensionBuilders.expand(),
-                    colors = with(ButtonDefaults) { filledTonalButtonColors() },
+                    colors = with(ButtonDefaults) { filledButtonColors() },
                     labelContent = {
                         text(
-                            text = LayoutString("Open Schedule"),
+                            text = LayoutString("More"),
                             typography = Typography.LABEL_MEDIUM,
                             maxLines = 1
                         )
@@ -117,49 +127,141 @@ class ScheduleTileService : Material3TileService() {
         )
 
         return TileBuilders.Tile.Builder()
-            .setResourcesVersion("schedule_${now / 60_000L}")
+            .setResourcesVersion(RESOURCES_VERSION)
             .setFreshnessIntervalMillis(900_000L)
             .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(layout))
             .build()
     }
 
-    private fun MaterialScope.tilePriorityDotColor(
+    private fun MaterialScope.tilePriorityRingColor(
         item: SharedWorkItem,
         isOverdue: Boolean
     ): ColorBuilders.ColorProp = when {
         isOverdue -> colorScheme.error.prop
         item.priorityEnum() == WatchWorkPriority.HIGH -> colorScheme.error.prop
         item.priorityEnum() == WatchWorkPriority.MEDIUM -> colorScheme.primary.prop
-        else -> colorScheme.secondary.prop
+        else -> colorScheme.primaryDim.prop
+    }
+
+    private companion object {
+        const val RESOURCES_VERSION = "schedule_v2"
     }
 }
 
-internal fun MaterialScope.compactSingleLineRow(
-    clickable: ModifiersBuilders.Clickable,
-    dotColor: ColorBuilders.ColorProp,
+internal fun MaterialScope.expressiveTileHeader(
+    iconResId: Int,
+    resourceId: String,
     title: String,
-    trailingLabel: String,
-    trailingColor: LayoutColor
+    isLarge: Boolean
 ): LayoutElementBuilders.LayoutElement {
-    val weightedTitleWidth = DimensionBuilders.weight(1f)
+    val badgeSize = if (isLarge) 24f else 20f
+    val iconSize = if (isLarge) 14f else 12f
+    val gap = if (isLarge) 3f else 2f
+
+    return LayoutElementBuilders.Column.Builder()
+        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+        .addContent(
+            LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.dp(badgeSize))
+                .setHeight(DimensionBuilders.dp(badgeSize))
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .setModifiers(
+                    ModifiersBuilders.Modifiers.Builder()
+                        .setBackground(
+                            ModifiersBuilders.Background.Builder()
+                                .setColor(colorScheme.primary.prop)
+                                .setCorner(
+                                    ModifiersBuilders.Corner.Builder()
+                                        .setRadius(DimensionBuilders.dp(badgeSize / 2f))
+                                        .build()
+                                )
+                                .build()
+                        )
+                        .build()
+                )
+                .addContent(
+                    icon(
+                        resource = WatchSurfaceUpdater.imageRes(iconResId),
+                        protoLayoutResourceId = resourceId,
+                        width = iconSize.dp,
+                        height = iconSize.dp,
+                        tintColor = colorScheme.onPrimary
+                    )
+                )
+                .build()
+        )
+        .addContent(
+            LayoutElementBuilders.Spacer.Builder()
+                .setHeight(DimensionBuilders.dp(gap))
+                .build()
+        )
+        .addContent(
+            text(
+                text = LayoutString(title),
+                typography = Typography.TITLE_SMALL,
+                color = colorScheme.onSurface,
+                maxLines = 1
+            )
+        )
+        .build()
+}
+
+private fun MaterialScope.expressiveSchedulePill(
+    clickable: ModifiersBuilders.Clickable,
+    ringColor: ColorBuilders.ColorProp,
+    title: String,
+    subtitle: String,
+    subtitleColor: LayoutColor,
+    height: Float,
+    isLarge: Boolean
+): LayoutElementBuilders.LayoutElement {
+    val ringSize = if (isLarge) 22f else 18f
+    val ringStroke = if (isLarge) 2.2f else 2f
+
+    val textCol = LayoutElementBuilders.Column.Builder()
+        .setWidth(DimensionBuilders.weight(1f))
+        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+        .addContent(
+            text(
+                text = LayoutString(title),
+                typography = if (isLarge) Typography.LABEL_LARGE else Typography.LABEL_MEDIUM,
+                color = colorScheme.onSurface,
+                maxLines = 1
+            )
+        )
+        .addContent(
+            text(
+                text = LayoutString(subtitle),
+                typography = Typography.BODY_SMALL,
+                color = subtitleColor,
+                maxLines = 1
+            )
+        )
+        .build()
 
     val row = LayoutElementBuilders.Row.Builder()
         .setWidth(DimensionBuilders.expand())
         .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
         .addContent(
             LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.dp(6f))
-                .setHeight(DimensionBuilders.dp(6f))
+                .setWidth(DimensionBuilders.dp(ringSize))
+                .setHeight(DimensionBuilders.dp(ringSize))
                 .setModifiers(
                     ModifiersBuilders.Modifiers.Builder()
                         .setBackground(
                             ModifiersBuilders.Background.Builder()
-                                .setColor(dotColor)
                                 .setCorner(
                                     ModifiersBuilders.Corner.Builder()
-                                        .setRadius(DimensionBuilders.dp(3f))
+                                        .setRadius(DimensionBuilders.dp(ringSize / 2f))
                                         .build()
                                 )
+                                .build()
+                        )
+                        .setBorder(
+                            ModifiersBuilders.Border.Builder()
+                                .setWidth(DimensionBuilders.dp(ringStroke))
+                                .setColor(ringColor)
                                 .build()
                         )
                         .build()
@@ -168,41 +270,15 @@ internal fun MaterialScope.compactSingleLineRow(
         )
         .addContent(
             LayoutElementBuilders.Spacer.Builder()
-                .setWidth(DimensionBuilders.dp(6f))
+                .setWidth(DimensionBuilders.dp(if (isLarge) 10f else 8f))
                 .build()
         )
-        .addContent(
-            LayoutElementBuilders.Box.Builder()
-                .setWidth(weightedTitleWidth)
-                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
-                .addContent(
-                    text(
-                        text = LayoutString(title),
-                        typography = Typography.LABEL_MEDIUM,
-                        color = colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                )
-                .build()
-        )
-        .addContent(
-            LayoutElementBuilders.Spacer.Builder()
-                .setWidth(DimensionBuilders.dp(6f))
-                .build()
-        )
-        .addContent(
-            text(
-                text = LayoutString(trailingLabel),
-                typography = Typography.BODY_SMALL,
-                color = trailingColor,
-                maxLines = 1
-            )
-        )
+        .addContent(textCol)
         .build()
 
     return LayoutElementBuilders.Box.Builder()
         .setWidth(DimensionBuilders.expand())
-        .setHeight(DimensionBuilders.dp(30f))
+        .setHeight(DimensionBuilders.dp(height))
         .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
         .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
         .setModifiers(
@@ -213,21 +289,75 @@ internal fun MaterialScope.compactSingleLineRow(
                         .setColor(colorScheme.surfaceContainer.prop)
                         .setCorner(
                             ModifiersBuilders.Corner.Builder()
-                                .setRadius(DimensionBuilders.dp(15f))
+                                .setRadius(DimensionBuilders.dp(height / 2f))
                                 .build()
                         )
                         .build()
                 )
                 .setPadding(
                     ModifiersBuilders.Padding.Builder()
-                        .setStart(DimensionBuilders.dp(10f))
-                        .setEnd(DimensionBuilders.dp(10f))
-                        .setTop(DimensionBuilders.dp(2f))
-                        .setBottom(DimensionBuilders.dp(2f))
+                        .setStart(DimensionBuilders.dp(if (isLarge) 14f else 12f))
+                        .setEnd(DimensionBuilders.dp(if (isLarge) 14f else 12f))
                         .build()
                 )
                 .build()
         )
         .addContent(row)
+        .build()
+}
+
+private fun MaterialScope.expressiveEmptyPill(
+    clickable: ModifiersBuilders.Clickable,
+    title: String,
+    subtitle: String,
+    height: Float
+): LayoutElementBuilders.LayoutElement {
+    return LayoutElementBuilders.Box.Builder()
+        .setWidth(DimensionBuilders.expand())
+        .setHeight(DimensionBuilders.dp(height))
+        .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+        .setModifiers(
+            ModifiersBuilders.Modifiers.Builder()
+                .setClickable(clickable)
+                .setBackground(
+                    ModifiersBuilders.Background.Builder()
+                        .setColor(colorScheme.surfaceContainer.prop)
+                        .setCorner(
+                            ModifiersBuilders.Corner.Builder()
+                                .setRadius(DimensionBuilders.dp(height / 2f))
+                                .build()
+                        )
+                        .build()
+                )
+                .setPadding(
+                    ModifiersBuilders.Padding.Builder()
+                        .setStart(DimensionBuilders.dp(16f))
+                        .setEnd(DimensionBuilders.dp(16f))
+                        .build()
+                )
+                .build()
+        )
+        .addContent(
+            LayoutElementBuilders.Column.Builder()
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .addContent(
+                    text(
+                        text = LayoutString(title),
+                        typography = Typography.LABEL_LARGE,
+                        color = colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                )
+                .addContent(
+                    text(
+                        text = LayoutString(subtitle),
+                        typography = Typography.BODY_SMALL,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                )
+                .build()
+        )
         .build()
 }

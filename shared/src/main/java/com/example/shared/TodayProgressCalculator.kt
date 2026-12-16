@@ -50,7 +50,11 @@ object TodayProgressCalculator {
         val ratio = if (totalCount == 0) 0f else (doneCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
         val plannedMinutesLeft = todayCohort
             .filter { it.status != "DONE" }
-            .sumOf { it.totalWorkMinutes }
+            .sumOf { item ->
+                val remainingSeconds = (item.totalWorkMinutes * 60L - item.liveElapsedSeconds(nowMillis))
+                    .coerceAtLeast(0L)
+                (remainingSeconds + 59L) / 60L
+            }
         val focusedTodayMinutes = todayCohort.sumOf { it.liveElapsedSeconds(nowMillis) } / 60L
 
         return TodayProgressSummary(

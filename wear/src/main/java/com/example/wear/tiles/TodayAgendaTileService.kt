@@ -1,24 +1,27 @@
 package com.example.wear.tiles
 
+import androidx.wear.protolayout.ColorBuilders
 import androidx.wear.protolayout.DimensionBuilders
 import androidx.wear.protolayout.LayoutElementBuilders
+import androidx.wear.protolayout.ModifiersBuilders
 import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.protolayout.material3.ButtonDefaults
 import androidx.wear.protolayout.material3.MaterialScope
 import androidx.wear.protolayout.material3.Typography
+import androidx.wear.protolayout.material3.icon
 import androidx.wear.protolayout.material3.primaryLayout
 import androidx.wear.protolayout.material3.text
-import androidx.wear.protolayout.material3.textButton
+import androidx.wear.protolayout.material3.textEdgeButton
 import androidx.wear.protolayout.modifiers.clickable
 import androidx.wear.protolayout.types.LayoutString
+import androidx.wear.protolayout.types.dp
 import androidx.wear.tiles.Material3TileService
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
 import com.example.shared.SharedTimeFormatting
-import com.example.shared.SharedWorkspaceFilter
+import com.example.wear.R
 import com.example.wear.data.WatchSyncCoordinator
-import com.example.wear.data.WatchWorkPriority
-import com.example.wear.data.priorityEnum
+import com.example.wear.surfaces.TodayAgendaSummary
 import com.example.wear.surfaces.WatchSurfaceDataSelector
 import com.example.wear.surfaces.WatchSurfaceUpdater
 
@@ -29,6 +32,7 @@ class TodayAgendaTileService : Material3TileService() {
     ): TileBuilders.Tile {
         val data = WatchSyncCoordinator.getInstance(applicationContext).getFreshDashboardForSurface()
         val now = System.currentTimeMillis()
+        val isLarge = deviceConfiguration.screenHeightDp >= 225f
         val summary = WatchSurfaceDataSelector.selectTodayAgenda(data, now)
 
         val openTodayClickable = protoLayoutScope.clickable(
@@ -42,88 +46,27 @@ class TodayAgendaTileService : Material3TileService() {
 
         val layout = primaryLayout(
             titleSlot = {
-                val pct = (summary.progressFraction * 100f).toInt()
-                val header = if (summary.totalTodayCount > 0) {
-                    "Today • ${summary.completedTodayCount}/${summary.totalTodayCount} ($pct%)"
-                } else {
-                    "Today's Plan"
-                }
-                text(
-                    text = LayoutString(header),
-                    typography = Typography.TITLE_SMALL,
-                    color = colorScheme.primary,
-                    maxLines = 1
+                expressiveTileHeader(
+                    iconResId = R.drawable.ic_tile_check,
+                    resourceId = "ic_tile_check",
+                    title = "Today",
+                    isLarge = isLarge
                 )
             },
             mainSlot = {
-                val visibleItems = summary.openTodayItems.take(3)
-                if (visibleItems.isEmpty()) {
-                    text(
-                        text = LayoutString(
-                            if (summary.totalTodayCount > 0) "All today's tasks complete!"
-                            else "Nothing scheduled for today"
-                        ),
-                        typography = Typography.BODY_MEDIUM,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 2
-                    )
-                } else {
-                    val col = LayoutElementBuilders.Column.Builder()
-                        .setWidth(DimensionBuilders.expand())
-                    visibleItems.forEachIndexed { index, item ->
-                        if (index > 0) {
-                            col.addContent(
-                                LayoutElementBuilders.Spacer.Builder()
-                                    .setHeight(DimensionBuilders.dp(3f))
-                                    .build()
-                            )
-                        }
-                        val itemClickable = protoLayoutScope.clickable(
-                            pendingIntent = WatchSurfaceUpdater.launchAppPendingIntent(
-                                context = applicationContext,
-                                requestCode = 7210 + index,
-                                openItemId = item.id
-                            ),
-                            id = "today_item_${item.id}"
-                        )
-                        val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(item, now)
-                        val timeText = when {
-                            isOverdue -> "Overdue"
-                            item.scheduledStartMillis > 0L && item.scheduleHasTime ->
-                                SharedTimeFormatting.formatTimeOnly(item.scheduledStartMillis)
-                            item.deadlineMillis > 0L ->
-                                SharedTimeFormatting.formatDeadlineCountdown(item.deadlineMillis, now, false).label
-                            else ->
-                                "${item.effectiveWorkPeriods}×${item.effectiveWorkMinutes}m"
-                        }
-                        val trailingColor = if (isOverdue) colorScheme.error else colorScheme.onSurfaceVariant
-                        val dotColor = when {
-                            isOverdue -> colorScheme.error.prop
-                            item.priorityEnum() == WatchWorkPriority.HIGH -> colorScheme.error.prop
-                            item.priorityEnum() == WatchWorkPriority.MEDIUM -> colorScheme.primary.prop
-                            else -> colorScheme.secondary.prop
-                        }
-                        col.addContent(
-                            compactSingleLineRow(
-                                clickable = itemClickable,
-                                dotColor = dotColor,
-                                title = item.title,
-                                trailingLabel = timeText,
-                                trailingColor = trailingColor
-                            )
-                        )
-                    }
-                    col.build()
-                }
+                todayProgressHeroCard(
+                    clickable = openTodayClickable,
+                    summary = summary,
+                    isLarge = isLarge
+                )
             },
             bottomSlot = {
-                textButton(
+                textEdgeButton(
                     onClick = openTodayClickable,
-                    width = DimensionBuilders.expand(),
                     colors = with(ButtonDefaults) { filledTonalButtonColors() },
                     labelContent = {
                         text(
-                            text = LayoutString("Open Today"),
+                            text = LayoutString("Open"),
                             typography = Typography.LABEL_MEDIUM,
                             maxLines = 1
                         )
@@ -133,9 +76,203 @@ class TodayAgendaTileService : Material3TileService() {
         )
 
         return TileBuilders.Tile.Builder()
-            .setResourcesVersion("today_${now / 60_000L}")
+            .setResourcesVersion(RESOURCES_VERSION)
             .setFreshnessIntervalMillis(900_000L)
             .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(layout))
             .build()
+    }
+
+    private fun MaterialScope.todayProgressHeroCard(
+        clickable: ModifiersBuilders.Clickable,
+        summary: TodayAgendaSummary,
+        isLarge: Boolean
+    ): LayoutElementBuilders.LayoutElement {
+        val hasTasks = summary.totalTodayCount > 0
+        val cardHeight = if (isLarge) 98f else 80f
+        val arcSize = if (isLarge) 64f else 52f
+        val arcThickness = if (isLarge) 7f else 6f
+        val centerCircleSize = if (isLarge) 30f else 24f
+        val checkIconSize = if (isLarge) 16f else 13f
+
+        val containerColor = if (hasTasks) colorScheme.primaryContainer.prop else colorScheme.surfaceContainer.prop
+        val primaryTextColor = if (hasTasks) colorScheme.onPrimaryContainer else colorScheme.onSurface
+        val secondaryTextColor = if (hasTasks) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+        val trackBaseArgb = if (hasTasks) colorScheme.onPrimaryContainer.prop.argb else colorScheme.onSurfaceVariant.prop.argb
+        val trackColor = ColorBuilders.argb((trackBaseArgb and 0x00FFFFFF) or 0x3D000000)
+
+        val arcBox = LayoutElementBuilders.Box.Builder()
+            .setWidth(DimensionBuilders.dp(arcSize))
+            .setHeight(DimensionBuilders.dp(arcSize))
+            .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+            .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+            .addContent(
+                LayoutElementBuilders.Arc.Builder()
+                    .setAnchorAngle(DimensionBuilders.degrees(0f))
+                    .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
+                    .addContent(
+                        LayoutElementBuilders.ArcLine.Builder()
+                            .setLength(DimensionBuilders.degrees(ARC_SWEEP_DEGREES))
+                            .setThickness(DimensionBuilders.dp(arcThickness))
+                            .setColor(trackColor)
+                            .setStrokeCap(
+                                LayoutElementBuilders.StrokeCapProp.Builder()
+                                    .setValue(LayoutElementBuilders.STROKE_CAP_ROUND)
+                                    .build()
+                            )
+                            .build()
+                    )
+                    .build()
+            )
+
+        if (summary.progressFraction > 0f) {
+            val sweep = (ARC_SWEEP_DEGREES * summary.progressFraction).coerceIn(14f, ARC_SWEEP_DEGREES)
+            arcBox.addContent(
+                LayoutElementBuilders.Arc.Builder()
+                    .setAnchorAngle(DimensionBuilders.degrees(-ARC_SWEEP_DEGREES / 2f))
+                    .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
+                    .addContent(
+                        LayoutElementBuilders.ArcLine.Builder()
+                            .setLength(DimensionBuilders.degrees(sweep))
+                            .setThickness(DimensionBuilders.dp(arcThickness))
+                            .setColor(colorScheme.primary.prop)
+                            .setStrokeCap(
+                                LayoutElementBuilders.StrokeCapProp.Builder()
+                                    .setValue(LayoutElementBuilders.STROKE_CAP_ROUND)
+                                    .build()
+                            )
+                            .build()
+                    )
+                    .build()
+            )
+        }
+
+        arcBox.addContent(
+            LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.dp(centerCircleSize))
+                .setHeight(DimensionBuilders.dp(centerCircleSize))
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .setModifiers(
+                    ModifiersBuilders.Modifiers.Builder()
+                        .setBackground(
+                            ModifiersBuilders.Background.Builder()
+                                .setColor(colorScheme.primary.prop)
+                                .setCorner(
+                                    ModifiersBuilders.Corner.Builder()
+                                        .setRadius(DimensionBuilders.dp(centerCircleSize / 2f))
+                                        .build()
+                                )
+                                .build()
+                        )
+                        .build()
+                )
+                .addContent(
+                    icon(
+                        resource = WatchSurfaceUpdater.imageRes(R.drawable.ic_tile_check),
+                        protoLayoutResourceId = "ic_tile_check",
+                        width = checkIconSize.dp,
+                        height = checkIconSize.dp,
+                        tintColor = colorScheme.onPrimary
+                    )
+                )
+                .build()
+        )
+
+        val statsCol = LayoutElementBuilders.Column.Builder()
+            .setWidth(DimensionBuilders.weight(1f))
+            .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+
+        if (hasTasks) {
+            val noun = if (summary.totalTodayCount == 1) "task" else "tasks"
+            statsCol.addContent(
+                text(
+                    text = LayoutString("${summary.completedTodayCount}"),
+                    typography = if (isLarge) Typography.DISPLAY_MEDIUM else Typography.DISPLAY_SMALL,
+                    color = primaryTextColor,
+                    maxLines = 1
+                )
+            )
+            statsCol.addContent(
+                text(
+                    text = LayoutString("of ${summary.totalTodayCount} $noun"),
+                    typography = if (isLarge) Typography.BODY_MEDIUM else Typography.BODY_SMALL,
+                    color = secondaryTextColor,
+                    maxLines = 1
+                )
+            )
+            if (summary.plannedMinutesLeft > 0L) {
+                statsCol.addContent(
+                    text(
+                        text = LayoutString("${SharedTimeFormatting.formatMinutesCompact(summary.plannedMinutesLeft)} left"),
+                        typography = Typography.BODY_SMALL,
+                        color = secondaryTextColor,
+                        maxLines = 1
+                    )
+                )
+            }
+        } else {
+            statsCol.addContent(
+                text(
+                    text = LayoutString("All clear"),
+                    typography = Typography.TITLE_MEDIUM,
+                    color = primaryTextColor,
+                    maxLines = 1
+                )
+            )
+            statsCol.addContent(
+                text(
+                    text = LayoutString("Nothing due"),
+                    typography = Typography.BODY_SMALL,
+                    color = secondaryTextColor,
+                    maxLines = 1
+                )
+            )
+        }
+
+        val row = LayoutElementBuilders.Row.Builder()
+            .setWidth(DimensionBuilders.expand())
+            .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+            .addContent(arcBox.build())
+            .addContent(
+                LayoutElementBuilders.Spacer.Builder()
+                    .setWidth(DimensionBuilders.dp(if (isLarge) 12f else 10f))
+                    .build()
+            )
+            .addContent(statsCol.build())
+            .build()
+
+        return LayoutElementBuilders.Box.Builder()
+            .setWidth(DimensionBuilders.expand())
+            .setHeight(DimensionBuilders.dp(cardHeight))
+            .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+            .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+            .setModifiers(
+                ModifiersBuilders.Modifiers.Builder()
+                    .setClickable(clickable)
+                    .setBackground(
+                        ModifiersBuilders.Background.Builder()
+                            .setColor(containerColor)
+                            .setCorner(
+                                ModifiersBuilders.Corner.Builder()
+                                    .setRadius(DimensionBuilders.dp(cardHeight / 2f))
+                                    .build()
+                            )
+                            .build()
+                    )
+                    .setPadding(
+                        ModifiersBuilders.Padding.Builder()
+                            .setStart(DimensionBuilders.dp(if (isLarge) 16f else 12f))
+                            .setEnd(DimensionBuilders.dp(if (isLarge) 16f else 12f))
+                            .build()
+                    )
+                    .build()
+            )
+            .addContent(row)
+            .build()
+    }
+
+    private companion object {
+        const val RESOURCES_VERSION = "today_v2"
+        const val ARC_SWEEP_DEGREES = 270f
     }
 }

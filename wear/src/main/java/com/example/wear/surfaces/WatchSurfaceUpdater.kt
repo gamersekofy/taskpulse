@@ -31,7 +31,8 @@ data class TodayAgendaSummary(
     val activeItem: SharedWorkItem?,
     val openTodayItems: List<SharedWorkItem>,
     val completedTodayCount: Int,
-    val totalTodayCount: Int
+    val totalTodayCount: Int,
+    val plannedMinutesLeft: Long = 0L
 ) {
     val progressFraction: Float
         get() = if (totalTodayCount <= 0) 0f else (completedTodayCount.toFloat() / totalTodayCount.toFloat()).coerceIn(0f, 1f)
@@ -81,7 +82,8 @@ object WatchSurfaceDataSelector {
             activeItem = data.activeRunningItem,
             openTodayItems = openTodayItems,
             completedTodayCount = progress.doneCount,
-            totalTodayCount = progress.totalCount
+            totalTodayCount = progress.totalCount,
+            plannedMinutesLeft = progress.plannedMinutesLeft
         )
     }
 
@@ -103,9 +105,9 @@ object WatchSurfaceDataSelector {
         for (day in timeline.days) {
             if (day.items.isEmpty()) continue
             val dayLabel = when (day.dayOffset) {
-                -1 -> "Yest."
+                -1 -> "Yesterday"
                 0 -> "Today"
-                1 -> "Tom."
+                1 -> "Tomorrow"
                 else -> dateFormat.format(Date(day.dayStartMillis))
             }
             for (item in day.items) {
@@ -121,7 +123,7 @@ object WatchSurfaceDataSelector {
         for (item in timeline.beyondHorizonItems) {
             result += SchedulePreviewEntry(
                 item = item,
-                dayLabel = "60d+",
+                dayLabel = "Later",
                 isOverdueDay = false
             )
             if (result.size >= maxItems) return result

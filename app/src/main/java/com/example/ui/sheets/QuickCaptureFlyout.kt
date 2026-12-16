@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -61,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,7 +76,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -101,12 +100,14 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -238,7 +239,6 @@ fun QuickCaptureFlyoutSheet(
                             defaultProjectId = defaultProjectId,
                             onQuickCreate = { parsed, notes ->
                                 onQuickCreate(parsed, notes)
-                                onDismiss()
                             },
                             onRefine = { draft ->
                                 onDismiss()
@@ -284,8 +284,8 @@ internal fun QuickCaptureFlyoutContent(
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
     var aiEnhanced by remember { mutableStateOf<NlpParsedTask?>(null) }
-    var aiStatusLabel by remember { mutableStateOf<String?>(null) }
-    var aiStatusProminent by remember { mutableStateOf(false) }
+    var addedFeedbackNonce by remember { mutableIntStateOf(0) }
+    var showAddedHint by remember { mutableStateOf(false) }
 
     // Fallback overrides only used when explicitly needed (e.g. caller defaultProjectId or >1y custom dates)
     var fallbackProjectId by remember(defaultProjectId) { mutableStateOf(defaultProjectId) }
@@ -306,11 +306,17 @@ internal fun QuickCaptureFlyoutContent(
     }
 
     val rawInput = inputValue.text
+    LaunchedEffect(addedFeedbackNonce) {
+        if (addedFeedbackNonce > 0) {
+            showAddedHint = true
+            delay(1400L)
+            showAddedHint = false
+        }
+    }
+
     LaunchedEffect(rawInput) {
         if (rawInput.isBlank()) {
             aiEnhanced = null
-            aiStatusLabel = null
-            aiStatusProminent = false
         }
     }
 
@@ -324,16 +330,9 @@ internal fun QuickCaptureFlyoutContent(
 
     LaunchedEffect(rawInput, data.projects, smartCaptureAiEnabled) {
         aiEnhanced = null
-        aiStatusLabel = null
-        aiStatusProminent = false
         val trimmed = rawInput.trim()
-        if (trimmed.length >= 6) {
-            if (!smartCaptureAiEnabled) {
-                aiStatusLabel = "Local NLP"
-                return@LaunchedEffect
-            }
+        if (trimmed.length >= 6 && smartCaptureAiEnabled) {
             delay(450L)
-            aiStatusLabel = "AI reading…"
             val snapshotOffline = AiCoreTaskEnhancer.parseInstant(trimmed, data.projects, nowMillis)
             val outcome: AiCoreEnhanceOutcome = AiCoreTaskEnhancer.enhanceWithAiCoreOutcome(
                 rawInput = trimmed,
@@ -342,21 +341,8 @@ internal fun QuickCaptureFlyoutContent(
                 nowMillis = nowMillis,
                 enabled = true
             )
-            when (outcome.state) {
-                AiCoreEnhancementState.ENHANCED -> {
-                    aiEnhanced = outcome.parsedTask
-                    aiStatusLabel = "AI refined"
-                    aiStatusProminent = true
-                }
-                AiCoreEnhancementState.NO_CHANGES -> {
-                    aiStatusLabel = "AICore ready"
-                    aiStatusProminent = false
-                }
-                AiCoreEnhancementState.TIMED_OUT,
-                AiCoreEnhancementState.UNAVAILABLE -> {
-                    aiStatusLabel = "Local NLP"
-                    aiStatusProminent = false
-                }
+            if (outcome.state == AiCoreEnhancementState.ENHANCED) {
+                aiEnhanced = outcome.parsedTask
             }
         }
     }
@@ -440,6 +426,9 @@ internal fun QuickCaptureFlyoutContent(
             manualScheduleFallbackMillis = null
             manualDeadlineFallbackMillis = null
             fallbackProjectId = defaultProjectId
+            addedFeedbackNonce++
+            titleFocusRequester.requestFocus()
+            keyboardController?.show()
         }
     }
 
@@ -494,22 +483,17 @@ internal fun QuickCaptureFlyoutContent(
         activeChipPopup = null
     }
 
-    // Inline pill styling matching Todoist's firm, high-contrast highlighted NLP tags
-    val schedulePillBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
+    // Solid, borderless tonal highlight fills with crisp contrast
+    val schedulePillBg = MaterialTheme.colorScheme.primaryContainer
     val schedulePillFg = MaterialTheme.colorScheme.onPrimaryContainer
-    val schedulePillBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-    val deadlinePillBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.90f)
+    val deadlinePillBg = MaterialTheme.colorScheme.errorContainer
     val deadlinePillFg = MaterialTheme.colorScheme.onErrorContainer
-    val deadlinePillBorder = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-    val projectPillBg = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.94f)
+    val projectPillBg = MaterialTheme.colorScheme.tertiaryContainer
     val projectPillFg = MaterialTheme.colorScheme.onTertiaryContainer
-    val projectPillBorder = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.42f)
-    val priorityPillBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f)
+    val priorityPillBg = MaterialTheme.colorScheme.errorContainer
     val priorityPillFg = MaterialTheme.colorScheme.onErrorContainer
-    val priorityPillBorder = MaterialTheme.colorScheme.error.copy(alpha = 0.50f)
-    val metaPillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
+    val metaPillBg = MaterialTheme.colorScheme.secondaryContainer
     val metaPillFg = MaterialTheme.colorScheme.onSecondaryContainer
-    val metaPillBorder = MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
 
     fun pillColorsFor(category: NlpTokenCategory): Pair<Color, Color> = when (category) {
         NlpTokenCategory.SCHEDULE -> schedulePillBg to schedulePillFg
@@ -518,15 +502,6 @@ internal fun QuickCaptureFlyoutContent(
         NlpTokenCategory.PRIORITY -> priorityPillBg to priorityPillFg
         NlpTokenCategory.DURATION,
         NlpTokenCategory.RECURRENCE -> metaPillBg to metaPillFg
-    }
-
-    fun pillBorderFor(category: NlpTokenCategory): Color = when (category) {
-        NlpTokenCategory.SCHEDULE -> schedulePillBorder
-        NlpTokenCategory.DEADLINE -> deadlinePillBorder
-        NlpTokenCategory.PROJECT -> projectPillBorder
-        NlpTokenCategory.PRIORITY -> priorityPillBorder
-        NlpTokenCategory.DURATION,
-        NlpTokenCategory.RECURRENCE -> metaPillBorder
     }
 
     val inlineHighlightVisualTransformation = remember(
@@ -600,27 +575,23 @@ internal fun QuickCaptureFlyoutContent(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Quick Capture",
+                        text = "Quick add",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    aiStatusLabel?.let { statusText ->
+                    AnimatedVisibility(
+                        visible = showAddedHint,
+                        enter = fadeIn(tween(140)),
+                        exit = fadeOut(tween(220))
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (aiStatusProminent) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            contentColor = if (aiStatusProminent) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.testTag("quick_capture_ai_status_chip")
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.testTag("quick_capture_added_hint")
                         ) {
                             Text(
-                                text = statusText,
+                                text = "Added",
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
@@ -702,7 +673,12 @@ internal fun QuickCaptureFlyoutContent(
                 onTextLayout = { textLayoutResult = it },
                 visualTransformation = inlineHighlightVisualTransformation,
                 textStyle = MaterialTheme.typography.titleMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    lineHeight = 28.sp,
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.None
+                    )
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -712,7 +688,7 @@ internal fun QuickCaptureFlyoutContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 46.dp)
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -722,45 +698,73 @@ internal fun QuickCaptureFlyoutContent(
                                 .padding(vertical = 2.dp)
                                 .drawBehind {
                                     val layout = textLayoutResult ?: return@drawBehind
-                                    val len = layout.layoutInput.text.length
+                                    val fullText = layout.layoutInput.text
+                                    val len = fullText.length
                                     if (len == 0 || activeHighlightSpans.isEmpty()) return@drawBehind
-                                    val padX = 4.dp.toPx()
-                                    val expandY = 1.dp.toPx()
-                                    val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                                    val borderStroke = Stroke(width = 1.dp.toPx())
+                                    val desiredPadX = 2.5.dp.toPx()
+                                    val minGapPx = 1.5.dp.toPx()
+                                    val minLeftEdgePx = -1.dp.toPx()
+                                    val insetY = 1.dp.toPx()
+                                    val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                                    val highlightedChar = BooleanArray(len)
+                                    for (sp in activeHighlightSpans) {
+                                        val hs = sp.start.coerceIn(0, len)
+                                        val he = sp.endExclusive.coerceIn(hs, len)
+                                        for (idx in hs until he) {
+                                            if (!fullText[idx].isWhitespace()) {
+                                                highlightedChar[idx] = true
+                                            }
+                                        }
+                                    }
                                     for (span in activeHighlightSpans) {
                                         val s = span.start.coerceIn(0, len)
                                         val e = span.endExclusive.coerceIn(s, len)
                                         if (s >= e) continue
                                         val (pillBg, _) = pillColorsFor(span.category)
-                                        val pillBorder = pillBorderFor(span.category)
                                         val startLine = layout.getLineForOffset(s)
                                         val endLine = layout.getLineForOffset((e - 1).coerceAtLeast(s))
                                         for (line in startLine..endLine) {
-                                            val lineStart = if (line == startLine) s else layout.getLineStart(line)
-                                            val lineEnd = if (line == endLine) e else layout.getLineEnd(line, visibleEnd = true)
-                                            if (lineStart >= lineEnd) continue
-                                            val firstBox = layout.getBoundingBox(lineStart.coerceIn(0, len - 1))
-                                            val lastBox = layout.getBoundingBox((lineEnd - 1).coerceIn(lineStart, len - 1))
-                                            val top = layout.getLineTop(line) - expandY
-                                            val bottom = layout.getLineBottom(line) + expandY
-                                            val left = (minOf(firstBox.left, lastBox.left) - padX).coerceAtLeast(-2.dp.toPx())
-                                            val right = maxOf(firstBox.right, lastBox.right) + padX
+                                            val rowStart = layout.getLineStart(line)
+                                            val rowEnd = layout.getLineEnd(line, visibleEnd = true).coerceAtMost(len)
+                                            var segStart = if (line == startLine) s else rowStart
+                                            var segEnd = if (line == endLine) e else rowEnd
+                                            while (segStart < segEnd && fullText[segStart].isWhitespace()) segStart++
+                                            while (segEnd > segStart && fullText[segEnd - 1].isWhitespace()) segEnd--
+                                            if (segStart >= segEnd) continue
+                                            val firstBox = layout.getBoundingBox(segStart.coerceIn(0, len - 1))
+                                            val lastBox = layout.getBoundingBox((segEnd - 1).coerceIn(segStart, len - 1))
+                                            val rawLeft = minOf(firstBox.left, lastBox.left)
+                                            val rawRight = maxOf(firstBox.right, lastBox.right)
+
+                                            var prevIdx = segStart - 1
+                                            while (prevIdx >= rowStart && fullText[prevIdx].isWhitespace()) prevIdx--
+                                            val prevCharRight = if (prevIdx >= rowStart) layout.getBoundingBox(prevIdx).right else null
+                                            val prevIsHighlighted = prevIdx >= rowStart && highlightedChar[prevIdx]
+
+                                            var nextIdx = segEnd
+                                            while (nextIdx < rowEnd && fullText[nextIdx].isWhitespace()) nextIdx++
+                                            val nextCharLeft = if (nextIdx < rowEnd) layout.getBoundingBox(nextIdx).left else null
+                                            val nextIsHighlighted = nextIdx < rowEnd && highlightedChar[nextIdx]
+
+                                            val (left, right) = clampHighlightHorizontalPads(
+                                                rawLeft = rawLeft,
+                                                rawRight = rawRight,
+                                                prevCharRight = prevCharRight,
+                                                prevIsHighlighted = prevIsHighlighted,
+                                                nextCharLeft = nextCharLeft,
+                                                nextIsHighlighted = nextIsHighlighted,
+                                                desiredPadPx = desiredPadX,
+                                                minGapPx = minGapPx,
+                                                minLeftEdgePx = minLeftEdgePx
+                                            )
+                                            val top = layout.getLineTop(line) + insetY
+                                            val bottom = layout.getLineBottom(line) - insetY
                                             if (right > left && bottom > top) {
-                                                val boxSize = Size(right - left, bottom - top)
-                                                val topLeft = Offset(left, top)
                                                 drawRoundRect(
                                                     color = pillBg,
-                                                    topLeft = topLeft,
-                                                    size = boxSize,
+                                                    topLeft = Offset(left, top),
+                                                    size = Size(right - left, bottom - top),
                                                     cornerRadius = corner
-                                                )
-                                                drawRoundRect(
-                                                    color = pillBorder,
-                                                    topLeft = topLeft,
-                                                    size = boxSize,
-                                                    cornerRadius = corner,
-                                                    style = borderStroke
                                                 )
                                             }
                                         }
@@ -770,7 +774,13 @@ internal fun QuickCaptureFlyoutContent(
                             if (inputValue.text.isEmpty()) {
                                 Text(
                                     text = "Task name",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        lineHeight = 28.sp,
+                                        lineHeightStyle = LineHeightStyle(
+                                            alignment = LineHeightStyle.Alignment.Center,
+                                            trim = LineHeightStyle.Trim.None
+                                        )
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                                 )
                             }
@@ -1132,7 +1142,6 @@ internal fun QuickCaptureFlyoutContent(
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     shadowElevation = 10.dp,
                     tonalElevation = 6.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .widthIn(min = 220.dp, max = 300.dp)
                         .heightIn(max = 280.dp)
@@ -1695,4 +1704,36 @@ private fun formatPresetFriendlyDate(
         hasTime = hasTime,
         is24Hour = is24Hour
     )
+}
+
+internal fun clampHighlightHorizontalPads(
+    rawLeft: Float,
+    rawRight: Float,
+    prevCharRight: Float?,
+    prevIsHighlighted: Boolean,
+    nextCharLeft: Float?,
+    nextIsHighlighted: Boolean,
+    desiredPadPx: Float,
+    minGapPx: Float,
+    minLeftEdgePx: Float
+): Pair<Float, Float> {
+    val maxLeftFromPrev = if (prevCharRight != null) {
+        val avail = (rawLeft - prevCharRight) - minGapPx
+        if (prevIsHighlighted) avail / 2f else avail
+    } else {
+        desiredPadPx
+    }
+    val leftPad = minOf(desiredPadPx, maxLeftFromPrev).coerceAtLeast(0f)
+
+    val maxRightFromNext = if (nextCharLeft != null) {
+        val avail = (nextCharLeft - rawRight) - minGapPx
+        if (nextIsHighlighted) avail / 2f else avail
+    } else {
+        desiredPadPx
+    }
+    val rightPad = minOf(desiredPadPx, maxRightFromNext).coerceAtLeast(0f)
+
+    val clampedLeft = (rawLeft - leftPad).coerceAtLeast(minLeftEdgePx)
+    val clampedRight = rawRight + rightPad
+    return clampedLeft to clampedRight
 }

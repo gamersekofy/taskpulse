@@ -1,6 +1,10 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Spring
@@ -24,6 +28,16 @@ class ExpressiveHaptics(
     private val view: View,
     private val enabled: Boolean = true
 ) {
+    private fun resolveVibrator(): Vibrator? = runCatching {
+        val ctx = view.context ?: return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }.getOrNull()
+
     fun sliderStep() {
         if (!enabled) return
         val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -67,6 +81,84 @@ class ExpressiveHaptics(
             HapticFeedbackConstants.LONG_PRESS
         }
         view.performHapticFeedback(code)
+    }
+
+    /** Soft progressive tick while dragging down toward the pull-to-refresh detent. */
+    fun pullTick(progress: Float) {
+        if (!enabled) return
+        val clamped = progress.coerceIn(0f, 1f)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vibrator = resolveVibrator()
+            if (vibrator != null && vibrator.hasVibrator()) {
+                val played = runCatching {
+                    val primitive = VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                    if (vibrator.areAllPrimitivesSupported(primitive)) {
+                        val scale = 0.28f + clamped * 0.42f
+                        val effect = VibrationEffect.startComposition()
+                            .addPrimitive(primitive, scale)
+                            .compose()
+                        vibrator.vibrate(effect)
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                if (played) return
+            }
+        }
+        sliderStep()
+    }
+
+    /** Crisp two-stage detent pulse when crossing the pull-to-refresh threshold. */
+    fun pullThresholdCross() {
+        if (!enabled) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val vibrator = resolveVibrator()
+            if (vibrator != null && vibrator.hasVibrator()) {
+                val played = runCatching {
+                    val tick = VibrationEffect.Composition.PRIMITIVE_TICK
+                    val click = VibrationEffect.Composition.PRIMITIVE_CLICK
+                    if (vibrator.areAllPrimitivesSupported(tick, click)) {
+                        val effect = VibrationEffect.startComposition()
+                            .addPrimitive(tick, 0.5f)
+                            .addPrimitive(click, 0.85f, 22)
+                            .compose()
+                        vibrator.vibrate(effect)
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                if (played) return
+            }
+            view.performHapticFeedback(HapticFeedbackConstants.GESTURE_START)
+            return
+        }
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    /** Gentle release confirmation when a pull-to-refresh begins syncing. */
+    fun pullRelease() {
+        if (!enabled) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val vibrator = resolveVibrator()
+            if (vibrator != null && vibrator.hasVibrator()) {
+                val played = runCatching {
+                    val tick = VibrationEffect.Composition.PRIMITIVE_TICK
+                    if (vibrator.areAllPrimitivesSupported(tick)) {
+                        val effect = VibrationEffect.startComposition()
+                            .addPrimitive(tick, 0.55f)
+                            .compose()
+                        vibrator.vibrate(effect)
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                if (played) return
+            }
+        }
+        confirm()
     }
 }
 

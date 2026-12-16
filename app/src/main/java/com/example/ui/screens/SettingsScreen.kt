@@ -7,7 +7,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,6 +109,8 @@ import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
 import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.theme.ExpressiveCloverShape
+import com.example.ui.theme.ExpressiveCookieShape
 
 internal enum class SettingsCategory(
     val title: String,
@@ -119,31 +120,31 @@ internal enum class SettingsCategory(
 ) {
     APPEARANCE(
         title = "Appearance",
-        subtitle = "Theme, color palette, typography & density",
+        subtitle = "Theme, colors, text size & layout",
         icon = Icons.Rounded.Palette,
         testTag = "settings_category_appearance"
     ),
     FOCUS_SCHEDULING(
         title = "Focus & Scheduling",
-        subtitle = "Pomodoro defaults, overdue items & haptics",
+        subtitle = "Timer defaults, overdue tasks & haptics",
         icon = Icons.Rounded.Timer,
         testTag = "settings_category_focus"
     ),
     LIVE_UPDATES(
         title = "Live Updates & Alerts",
-        subtitle = "Ongoing notifications & phase alerts",
+        subtitle = "Live timer & phase alerts",
         icon = Icons.Rounded.NotificationsActive,
         testTag = "settings_category_live_updates"
     ),
     SMART_CAPTURE_AI(
-        title = "Smart Capture & AI",
-        subtitle = "Quick Capture FAB, suggestions & AICore status",
+        title = "Quick Add & AI",
+        subtitle = "Quick add button, suggestions & on-device AI",
         icon = Icons.Rounded.AutoAwesome,
         testTag = "settings_category_smart_capture"
     ),
     ACCOUNT_SYNC(
         title = "Account & Sync",
-        subtitle = "Google account profile & cloud sync",
+        subtitle = "Google account & cloud sync",
         icon = Icons.Rounded.AccountCircle,
         testTag = "settings_category_account"
     )
@@ -304,8 +305,7 @@ fun SettingsScreen(
                     // Left Pane: Category Rail
                     Surface(
                         shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .width(304.dp)
                             .fillMaxHeight()
@@ -556,17 +556,17 @@ private fun buildCategorySummaries(
     val focus = "${preferences.defaultWorkPeriods}×${preferences.defaultWorkMinutes}m work • ${preferences.defaultBreakMinutes}m break"
     val live = when {
         !hasNotificationPermission -> "Permission needed"
-        Build.VERSION.SDK_INT >= 36 && canPostPromotedLiveUpdates -> "Promoted Live Updates active"
-        preferences.liveUpdateAlertsEnabled -> "Live notifications & alerts on"
-        else -> "Live notifications on"
+        Build.VERSION.SDK_INT >= 36 && canPostPromotedLiveUpdates -> "Live timer pinned"
+        preferences.liveUpdateAlertsEnabled -> "Live timer & alerts on"
+        else -> "Live timer on"
     }
     val smartCapture = when {
         !preferences.workloadSuggestionsEnabled -> "Suggestions off"
-        preferences.aiCoreSuggestionsEnabled -> "Suggestions + AICore"
-        else -> "Smart Plan & Coach"
-    } + if (preferences.useQuickCaptureFab) " • Quick FAB" else ""
-    val aiSuffix = if (isCheckingAiCore) "Checking AI…" else aiCoreInfo?.status?.let {
-        if (it == AiCoreSupportStatus.AVAILABLE) " • AICore ready" else ""
+        preferences.aiCoreSuggestionsEnabled -> "On-device AI"
+        else -> "Standard suggestions"
+    } + if (preferences.useQuickCaptureFab) " • Quick add" else ""
+    val aiSuffix = if (isCheckingAiCore) " • Checking…" else aiCoreInfo?.status?.let {
+        if (it == AiCoreSupportStatus.AVAILABLE) " • Ready" else ""
     }.orEmpty()
     val account = userDisplayName?.takeIf { it.isNotBlank() }
         ?: userEmail?.takeIf { it.isNotBlank() }
@@ -703,12 +703,20 @@ private fun PhoneSettingsHubList(
                 SettingsCategory.ACCOUNT_SYNC ->
                     MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
             }
+            val iconShape = when (category) {
+                SettingsCategory.APPEARANCE -> CircleShape
+                SettingsCategory.FOCUS_SCHEDULING -> RoundedCornerShape(14.dp)
+                SettingsCategory.LIVE_UPDATES -> ExpressiveCloverShape
+                SettingsCategory.SMART_CAPTURE_AI -> ExpressiveCookieShape
+                SettingsCategory.ACCOUNT_SYNC -> CircleShape
+            }
             SettingsNavigationRow(
                 title = category.title,
                 subtitle = categorySummaries[category] ?: category.subtitle,
                 icon = category.icon,
                 iconContainerColor = containerColor,
                 iconTint = tintColor,
+                iconShape = iconShape,
                 position = pos,
                 onClick = { onSelectCategory(category) },
                 modifier = Modifier.testTag(category.testTag)
@@ -789,7 +797,7 @@ private fun SettingsCategoryDetailView(
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         SettingsSegmentedChoiceRow(
                             title = "Theme",
-                            subtitle = "Choose light, dark, or match device settings",
+                            subtitle = "Light, dark, or match device",
                             icon = Icons.Rounded.Contrast,
                             iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -807,7 +815,7 @@ private fun SettingsCategoryDetailView(
                         )
                         SettingsSegmentedChoiceRow(
                             title = "Font Size",
-                            subtitle = "Scale typography across lists, titles, and pills",
+                            subtitle = "Adjust text size across the app",
                             icon = Icons.Rounded.FormatSize,
                             iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                             iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -821,9 +829,9 @@ private fun SettingsCategoryDetailView(
                         SettingsSegmentedChoiceRow(
                             title = "Layout Density",
                             subtitle = if (preferences.spacingDensity == UiDensityMode.COMPACT) {
-                                "Compact spacing for denser lists & cards"
+                                "Tighter spacing for lists"
                             } else {
-                                "Relaxed expressive spacing (default)"
+                                "Roomy spacing (default)"
                             },
                             icon = Icons.Rounded.ViewAgenda,
                             iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -836,8 +844,8 @@ private fun SettingsCategoryDetailView(
                             rowTagPrefix = "settings_density"
                         )
                         SettingsToggleRow(
-                            title = "Connected List Boxes",
-                            subtitle = "Join adjacent task cards tightly with rounded outer corners",
+                            title = "Grouped List Cards",
+                            subtitle = "Connect adjacent task cards with rounded outer corners",
                             icon = Icons.Rounded.ViewStream,
                             iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -926,7 +934,7 @@ private fun SettingsCategoryDetailView(
                         (preferences.defaultWorkPeriods - 1).coerceAtLeast(0) * preferences.defaultBreakMinutes
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -1004,10 +1012,10 @@ private fun SettingsCategoryDetailView(
 
             SettingsCategory.LIVE_UPDATES -> {
                 val liveUpdatesSubtitle = when {
-                    !hasNotificationPermission -> "Notifications off • Tap to allow Live Updates"
-                    Build.VERSION.SDK_INT >= 36 && canPostPromotedLiveUpdates -> "Android 16 Promoted Live Updates active"
-                    Build.VERSION.SDK_INT >= 36 -> "Tap to promote Live Updates on lock screen"
-                    else -> "Live ongoing Pomodoro notifications enabled"
+                    !hasNotificationPermission -> "Notifications off • Tap to allow"
+                    Build.VERSION.SDK_INT >= 36 && canPostPromotedLiveUpdates -> "Live timer pinned on lock screen"
+                    Build.VERSION.SDK_INT >= 36 -> "Tap to pin live timer on lock screen"
+                    else -> "Live timer notifications on"
                 }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1044,11 +1052,11 @@ private fun SettingsCategoryDetailView(
 
             SettingsCategory.SMART_CAPTURE_AI -> {
                 item {
-                    SettingsGroupSection(title = "Quick Capture & Suggestions") {
+                    SettingsGroupSection(title = "Quick add & suggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             SettingsToggleRow(
-                                title = "Quick Capture FAB",
-                                subtitle = "Open Quick Capture from the main floating button",
+                                title = "Quick add button",
+                                subtitle = "Open quick add from the main button",
                                 icon = Icons.Rounded.Bolt,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1058,8 +1066,8 @@ private fun SettingsCategoryDetailView(
                                 switchTag = "settings_quick_capture_fab_switch"
                             )
                             SettingsToggleRow(
-                                title = "Workload & Focus Suggestions",
-                                subtitle = "Show daily work order briefing on Today & coaching banner on Focus",
+                                title = "Daily suggestions",
+                                subtitle = "Show helpful picks on Today and Focus",
                                 icon = Icons.Rounded.TipsAndUpdates,
                                 iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1069,11 +1077,11 @@ private fun SettingsCategoryDetailView(
                                 switchTag = "settings_workload_suggestions_switch"
                             )
                             SettingsToggleRow(
-                                title = "AICore-Powered Suggestions",
+                                title = "On-device AI",
                                 subtitle = if (preferences.workloadSuggestionsEnabled) {
-                                    "Use on-device AICore when available; turn off for local Smart Plan & Coach"
+                                    "Use on-device AI for suggestions when available"
                                 } else {
-                                    "Enable Workload & Focus Suggestions above to configure AICore"
+                                    "Turn on daily suggestions above first"
                                 },
                                 icon = Icons.Rounded.Psychology,
                                 iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -1085,8 +1093,8 @@ private fun SettingsCategoryDetailView(
                                 switchTag = "settings_aicore_suggestions_switch"
                             )
                             SettingsToggleRow(
-                                title = "On-Device Task Enhancement",
-                                subtitle = "Refine quick-captured tasks locally when supported",
+                                title = "Smart task cleanup",
+                                subtitle = "Polish quick-added tasks on this device",
                                 icon = Icons.Rounded.AutoAwesome,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1123,7 +1131,7 @@ private fun SettingsCategoryDetailView(
                         )
                         SettingsActionRow(
                             title = "Sign out",
-                            subtitle = "Clear local widget snapshot and sign out of this device",
+                            subtitle = "Clear local data and sign out of this device",
                             icon = Icons.AutoMirrored.Rounded.Logout,
                             iconContainerColor = MaterialTheme.colorScheme.errorContainer,
                             iconTint = MaterialTheme.colorScheme.onErrorContainer,
@@ -1157,11 +1165,11 @@ private fun AiCoreStatusSection(
     }
     val statusBadgeText = when {
         isChecking -> "Checking"
-        diagnosticInfo?.status == AiCoreSupportStatus.AVAILABLE -> "Detected & Ready"
-        diagnosticInfo?.status == AiCoreSupportStatus.DOWNLOADABLE -> "Supported (Downloadable)"
+        diagnosticInfo?.status == AiCoreSupportStatus.AVAILABLE -> "Ready"
+        diagnosticInfo?.status == AiCoreSupportStatus.DOWNLOADABLE -> "Download available"
         diagnosticInfo?.status == AiCoreSupportStatus.DOWNLOADING -> "Downloading"
-        diagnosticInfo?.status == AiCoreSupportStatus.UNSUPPORTED_ANDROID -> "Android < 8.0"
-        else -> "Not Detected"
+        diagnosticInfo?.status == AiCoreSupportStatus.UNSUPPORTED_ANDROID -> "Unavailable"
+        else -> "Unavailable"
     }
     val statusIcon = when (diagnosticInfo?.status) {
         AiCoreSupportStatus.AVAILABLE -> Icons.Rounded.CheckCircle
@@ -1171,10 +1179,10 @@ private fun AiCoreStatusSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        SettingsGroupSection(title = "On-Device AI Status") {
+        SettingsGroupSection(title = "On-device AI") {
             Surface(
                 shape = RoundedCornerShape(26.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("aicore_status_card")
@@ -1212,7 +1220,7 @@ private fun AiCoreStatusSection(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = diagnosticInfo?.headline ?: "Checking Android AICore...",
+                                text = diagnosticInfo?.headline ?: "Checking on-device AI…",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1233,7 +1241,7 @@ private fun AiCoreStatusSection(
 
                     Text(
                         text = diagnosticInfo?.summary
-                            ?: "Querying Android AICore services for local Gemini Nano support...",
+                            ?: "Checking whether this device supports on-device AI…",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1248,16 +1256,16 @@ private fun AiCoreStatusSection(
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isChecking) "Checking..." else "Re-check AICore Support")
+                        Text(if (isChecking) "Checking…" else "Check again")
                     }
                 }
             }
         }
 
-        SettingsGroupSection(title = "Environment Details") {
+        SettingsGroupSection(title = "Details") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SettingsInfoRow(
-                    title = "Device Hardware",
+                    title = "Device",
                     subtitle = diagnosticInfo?.deviceModel ?: Build.MODEL.orEmpty().ifBlank { "Android Device" },
                     icon = Icons.Rounded.Smartphone,
                     iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1265,17 +1273,17 @@ private fun AiCoreStatusSection(
                     position = SegmentPosition.TOP
                 )
                 SettingsInfoRow(
-                    title = "Operating System",
+                    title = "Android",
                     subtitle = diagnosticInfo?.androidVersionLabel
-                        ?: "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT} (API ${Build.VERSION.SDK_INT})",
+                        ?: "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT}",
                     icon = Icons.Rounded.Info,
                     iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                     iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                     position = SegmentPosition.MIDDLE
                 )
                 SettingsInfoRow(
-                    title = "Local Rule Parser",
-                    subtitle = "Always ready — parses #projects, dates, deadlines, and durations offline",
+                    title = "Offline parsing",
+                    subtitle = "Dates, projects, deadlines, and durations work offline",
                     icon = Icons.Rounded.Bolt,
                     iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1313,7 +1321,7 @@ private fun SettingsProfileRow(
 ) {
     Surface(
         shape = segmentShape(position),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1373,12 +1381,13 @@ private fun SettingsNavigationRow(
     iconTint: Color,
     position: SegmentPosition,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconShape: Shape = CircleShape
 ) {
     val shape = segmentShape(position)
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
@@ -1394,7 +1403,8 @@ private fun SettingsNavigationRow(
             SettingsCircularIcon(
                 icon = icon,
                 containerColor = iconContainerColor,
-                iconTint = iconTint
+                iconTint = iconTint,
+                shape = iconShape
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1435,7 +1445,7 @@ private fun SettingsActionRow(
     val shape = segmentShape(position)
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
@@ -1488,7 +1498,7 @@ private fun SettingsToggleRow(
     val shape = segmentShape(position)
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -1548,7 +1558,7 @@ private fun <T> SettingsSegmentedChoiceRow(
 ) {
     Surface(
         shape = segmentShape(position),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1609,7 +1619,7 @@ private fun SettingsColorPresetRow(
     val rows = remember { AppThemeColorPreset.entries.chunked(3) }
     Surface(
         shape = segmentShape(position),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1635,7 +1645,7 @@ private fun SettingsColorPresetRow(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Material You Dynamic or a fixed theme palette",
+                        text = "Dynamic wallpaper colors or a preset palette",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -1665,7 +1675,7 @@ private fun SettingsColorPresetRow(
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
                                 contentColor = if (isSelected) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
@@ -1733,7 +1743,7 @@ private fun SettingsInfoRow(
 ) {
     Surface(
         shape = segmentShape(position),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1782,7 +1792,7 @@ private fun StepperSettingRow(
 ) {
     Surface(
         shape = segmentShape(position),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1846,10 +1856,11 @@ private fun StepperSettingRow(
 private fun SettingsCircularIcon(
     icon: ImageVector,
     containerColor: Color,
-    iconTint: Color
+    iconTint: Color,
+    shape: Shape = CircleShape
 ) {
     Surface(
-        shape = CircleShape,
+        shape = shape,
         color = containerColor,
         contentColor = iconTint,
         modifier = Modifier.size(42.dp)

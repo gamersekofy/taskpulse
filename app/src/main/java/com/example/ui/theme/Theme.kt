@@ -3,6 +3,7 @@ package com.example.ui.theme
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -26,6 +27,10 @@ import androidx.compose.ui.graphics.Color
 import com.example.settings.AppFontSizePreset
 import com.example.settings.AppThemeColorPreset
 import com.example.settings.UiDensityMode
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
 enum class CardGroupPosition {
     SINGLE,
@@ -49,10 +54,10 @@ fun cardShapeForGroup(
     standardCornerRadius: Dp
 ): RoundedCornerShape {
     if (!connected || position == CardGroupPosition.SINGLE) {
-        val outer = if (connected) standardCornerRadius.coerceAtMost(18.dp) else standardCornerRadius
+        val outer = if (connected) standardCornerRadius.coerceAtMost(22.dp) else standardCornerRadius
         return RoundedCornerShape(outer)
     }
-    val outer = standardCornerRadius.coerceAtMost(18.dp)
+    val outer = standardCornerRadius.coerceAtMost(22.dp)
     val inner = 4.dp
     return when (position) {
         CardGroupPosition.SINGLE -> RoundedCornerShape(outer)
@@ -61,6 +66,28 @@ fun cardShapeForGroup(
         CardGroupPosition.BOTTOM -> RoundedCornerShape(topStart = inner, topEnd = inner, bottomStart = outer, bottomEnd = outer)
     }
 }
+
+/** Smooth Material 3 Expressive scalloped/cookie shape for focal action buttons and badges. */
+fun scallopedCookieShape(lobes: Int = 9, depthFraction: Float = 0.065f): GenericShape =
+    GenericShape { size, _ ->
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val maxR = min(cx, cy)
+        val steps = (lobes * 20).coerceAtLeast(120)
+        for (i in 0..steps) {
+            val theta = (2.0 * PI * i / steps) - (PI / 2.0)
+            val r = maxR * (1f - depthFraction + depthFraction * cos(lobes * theta).toFloat())
+            val x = cx + r * cos(theta).toFloat()
+            val y = cy + r * sin(theta).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+    }
+
+val ExpressiveCookieShape = scallopedCookieShape(lobes = 9, depthFraction = 0.06f)
+val ExpressiveCloverShape = scallopedCookieShape(lobes = 4, depthFraction = 0.09f)
+val SplitPillStartShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp)
+val SplitPillEndShape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp)
 
 @Immutable
 data class PulseDensityTokens(
@@ -96,7 +123,7 @@ data class PulseDensityTokens(
 
 val LocalPulseDensity = staticCompositionLocalOf { PulseDensityTokens.Relaxed }
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
-val LocalConnectedListCards = staticCompositionLocalOf { false }
+val LocalConnectedListCards = staticCompositionLocalOf { true }
 val LocalPulseFontScale = staticCompositionLocalOf { AppFontSizePreset.MEDIUM.scale }
 
 internal val ExpressiveDarkColorScheme = darkColorScheme(
@@ -122,8 +149,11 @@ internal val ExpressiveDarkColorScheme = darkColorScheme(
     surfaceContainerLow = DarkSurfaceLow,
     surfaceContainer = DarkSurfaceContainer,
     surfaceContainerHigh = DarkSurfaceHigh,
+    surfaceContainerHighest = DarkSurfaceHighest,
     outline = DarkOutline,
-    error = ErrorRed
+    error = DarkErrorRed,
+    errorContainer = ErrorContainerDark,
+    onErrorContainer = OnErrorContainerDark
 )
 
 internal val ExpressiveLightColorScheme = lightColorScheme(
@@ -149,6 +179,7 @@ internal val ExpressiveLightColorScheme = lightColorScheme(
     surfaceContainerLow = CreamSurfaceLow,
     surfaceContainer = CreamSurfaceContainer,
     surfaceContainerHigh = CreamSurfaceHigh,
+    surfaceContainerHighest = CreamSurfaceHighest,
     outline = WarmOutline,
     error = ErrorRed,
     errorContainer = ErrorContainerLight,
@@ -198,12 +229,15 @@ internal fun colorSchemeForPreset(
             onSurface = Color(0xFFECEEFE),
             surfaceVariant = Color(0xFF202337),
             onSurfaceVariant = Color(0xFFAAB0CB),
-            surfaceContainerLowest = Color(0xFF0B0D16),
-            surfaceContainerLow = Color(0xFF171A2A),
-            surfaceContainer = Color(0xFF202337),
-            surfaceContainerHigh = Color(0xFF2A2E47),
+            surfaceContainerLowest = Color(0xFF0A0C14),
+            surfaceContainerLow = Color(0xFF191D30),
+            surfaceContainer = Color(0xFF232840),
+            surfaceContainerHigh = Color(0xFF2E3452),
+            surfaceContainerHighest = Color(0xFF394063),
             outline = Color(0xFF454B6B),
-            error = DarkErrorRed
+            error = DarkErrorRed,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
         )
     } else {
         lightColorScheme(
@@ -257,11 +291,14 @@ internal fun colorSchemeForPreset(
             surfaceVariant = Color(0xFF1A2924),
             onSurfaceVariant = Color(0xFFA0BFB4),
             surfaceContainerLowest = Color(0xFF08100D),
-            surfaceContainerLow = Color(0xFF13201C),
-            surfaceContainer = Color(0xFF1A2924),
-            surfaceContainerHigh = Color(0xFF23352F),
+            surfaceContainerLow = Color(0xFF15241F),
+            surfaceContainer = Color(0xFF1E302A),
+            surfaceContainerHigh = Color(0xFF283E37),
+            surfaceContainerHighest = Color(0xFF324C44),
             outline = Color(0xFF3E5950),
-            error = DarkErrorRed
+            error = DarkErrorRed,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
         )
     } else {
         lightColorScheme(
@@ -315,11 +352,14 @@ internal fun colorSchemeForPreset(
             surfaceVariant = Color(0xFF192633),
             onSurfaceVariant = Color(0xFF9FB4C7),
             surfaceContainerLowest = Color(0xFF070E14),
-            surfaceContainerLow = Color(0xFF131E29),
-            surfaceContainer = Color(0xFF192633),
-            surfaceContainerHigh = Color(0xFF223344),
+            surfaceContainerLow = Color(0xFF15222E),
+            surfaceContainer = Color(0xFF1D2E3E),
+            surfaceContainerHigh = Color(0xFF273C50),
+            surfaceContainerHighest = Color(0xFF314A62),
             outline = Color(0xFF3E5368),
-            error = DarkErrorRed
+            error = DarkErrorRed,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
         )
     } else {
         lightColorScheme(
@@ -373,11 +413,14 @@ internal fun colorSchemeForPreset(
             surfaceVariant = Color(0xFF2A2218),
             onSurfaceVariant = Color(0xFFC8BA9F),
             surfaceContainerLowest = Color(0xFF110D08),
-            surfaceContainerLow = Color(0xFF221B12),
-            surfaceContainer = Color(0xFF2A2218),
-            surfaceContainerHigh = Color(0xFF362C1F),
+            surfaceContainerLow = Color(0xFF251E14),
+            surfaceContainer = Color(0xFF30261A),
+            surfaceContainerHigh = Color(0xFF3D3122),
+            surfaceContainerHighest = Color(0xFF4A3C2B),
             outline = Color(0xFF594B37),
-            error = DarkErrorRed
+            error = DarkErrorRed,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
         )
     } else {
         lightColorScheme(
@@ -419,7 +462,7 @@ fun TaskPulseTheme(
     colorPreset: AppThemeColorPreset = AppThemeColorPreset.DYNAMIC,
     densityMode: UiDensityMode = UiDensityMode.RELAXED,
     fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM,
-    connectedListCards: Boolean = false,
+    connectedListCards: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {

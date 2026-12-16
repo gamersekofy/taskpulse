@@ -21,18 +21,18 @@ enum class TaskListWidgetFilter(
 ) {
     INBOX(
         title = "Inbox",
-        subtitle = "Unfiled tasks without a project",
-        emptyHint = "Inbox is clear — tap + to capture a task"
+        subtitle = "Tasks without a project",
+        emptyHint = "Inbox is clear — tap + to add a task"
     ),
     TODAY(
         title = "Today",
-        subtitle = "Today's agenda & overdue items",
-        emptyHint = "Nothing left for Today — enjoy your focus"
+        subtitle = "Today's tasks & overdue",
+        emptyHint = "All clear for today"
     ),
     SCHEDULE(
         title = "Schedule",
-        subtitle = "Upcoming tasks in exact Schedule order",
-        emptyHint = "No upcoming tasks scheduled"
+        subtitle = "Upcoming tasks by day",
+        emptyHint = "No upcoming tasks"
     );
 
     companion object {

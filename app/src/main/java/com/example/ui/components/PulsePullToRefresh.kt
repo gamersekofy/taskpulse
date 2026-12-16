@@ -11,12 +11,22 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+private val PullHapticMilestones = floatArrayOf(0.25f, 0.50f, 0.75f, 0.90f)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -36,9 +46,49 @@ fun PulsePullToRefreshBox(
         return
     }
     val state = rememberPullToRefreshState()
+    val haptics = rememberExpressiveHaptics()
+    var highestMilestone by remember { mutableIntStateOf(-1) }
+    var crossedThreshold by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state, haptics, isRefreshing) {
+        if (isRefreshing) {
+            highestMilestone = -1
+            crossedThreshold = false
+            return@LaunchedEffect
+        }
+        snapshotFlow { state.distanceFraction }
+            .distinctUntilChanged()
+            .collect { fraction ->
+                if (fraction <= 0.05f) {
+                    highestMilestone = -1
+                    crossedThreshold = false
+                    return@collect
+                }
+                if (!crossedThreshold && fraction >= 1.0f) {
+                    crossedThreshold = true
+                    highestMilestone = PullHapticMilestones.lastIndex
+                    haptics.pullThresholdCross()
+                } else if (crossedThreshold && fraction < 0.85f) {
+                    crossedThreshold = false
+                    highestMilestone = PullHapticMilestones.indexOfLast { fraction >= it }
+                } else if (!crossedThreshold) {
+                    val reached = PullHapticMilestones.indexOfLast { fraction >= it }
+                    if (reached > highestMilestone) {
+                        highestMilestone = reached
+                        haptics.pullTick(PullHapticMilestones[reached])
+                    } else if (reached < highestMilestone - 1) {
+                        highestMilestone = reached
+                    }
+                }
+            }
+    }
+
     PullToRefreshBox(
         isRefreshing = isRefreshing,
-        onRefresh = onRefresh,
+        onRefresh = {
+            haptics.pullRelease()
+            onRefresh()
+        },
         state = state,
         modifier = modifier,
         contentAlignment = contentAlignment,

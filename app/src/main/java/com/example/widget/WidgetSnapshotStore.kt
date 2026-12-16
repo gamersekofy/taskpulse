@@ -17,6 +17,7 @@ import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.settings.AppPreferencesStore
+import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
 import com.google.firebase.Firebase
@@ -26,6 +27,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val Context.widgetSnapshotDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "taskpulse_widget_snapshot"
@@ -50,7 +54,10 @@ data class WidgetFocusItemSnapshot(
     val deadlineMillis: Long,
     val overallFraction: Float,
     val totalMinutes: Long,
-    val hasNextSlot: Boolean
+    val hasNextSlot: Boolean,
+    val scheduleDayKey: String = "",
+    val scheduleDayLabel: String = "",
+    val scheduleDayIsOverdue: Boolean = false
 ) {
     val isRunning: Boolean
         get() = status == WorkStatus.IN_PROGRESS.name && sessionStartedAtMillis > 0L
@@ -198,19 +205,47 @@ object WidgetSnapshotCodec {
             horizonDays = 60,
             keepOverdueOnOriginalDate = keepOverdueOnOriginalDate
         )
-        val orderedScheduleShared = buildList {
+        val scheduleSnapshots = buildList {
+            val seenIds = hashSetOf<String>()
+            fun appendBucket(
+                sharedId: String,
+                dayKey: String,
+                dayLabel: String,
+                isOverdue: Boolean
+            ) {
+                if (size >= 25 || !seenIds.add(sharedId)) return
+                val full = itemMap[sharedId] ?: return
+                add(
+                    toItemSnapshot(full, projectMap[full.projectId], nowMillis).copy(
+                        scheduleDayKey = dayKey,
+                        scheduleDayLabel = dayLabel,
+                        scheduleDayIsOverdue = isOverdue
+                    )
+                )
+            }
+            if (!keepOverdueOnOriginalDate && !hideOverdueInToday) {
+                for (overdue in todayAgenda.overdueItems) {
+                    appendBucket(overdue.id, "overdue", "Overdue", true)
+                }
+            }
             for (day in scheduleTimeline.days) {
-                addAll(day.items)
+                if (day.items.isEmpty()) continue
+                if (hideOverdueInToday && day.dayOffset < 0) continue
+                val key = "day_${day.dayStartMillis}"
+                val label = formatScheduleDayLabel(day.dayOffset, day.dayStartMillis)
+                val isOverdue = day.dayOffset < 0
+                for (item in day.items) {
+                    appendBucket(item.id, key, label, isOverdue)
+                }
                 if (size >= 25) break
             }
-            if (size < 25) addAll(scheduleTimeline.beyondHorizonItems)
-            if (size < 25) addAll(scheduleTimeline.unscheduledBacklog)
-        }.take(25)
-        val scheduleSnapshots = orderedScheduleShared
-            .mapNotNull { shared ->
-                val full = itemMap[shared.id] ?: return@mapNotNull null
-                toItemSnapshot(full, projectMap[full.projectId], nowMillis)
+            for (item in scheduleTimeline.beyondHorizonItems) {
+                appendBucket(item.id, "later", "Later", false)
             }
+            for (item in scheduleTimeline.unscheduledBacklog) {
+                appendBucket(item.id, "unscheduled", "Unscheduled", false)
+            }
+        }
 
         val urgentDeadlines = workItems
             .filter { it.statusEnum != WorkStatus.DONE && it.deadlineMillis > 0L }
@@ -238,6 +273,31 @@ object WidgetSnapshotCodec {
             hideOverdueInToday = hideOverdueInToday,
             keepOverdueOnOriginalDate = keepOverdueOnOriginalDate,
             updatedAtMillis = nowMillis
+        )
+    }
+
+    internal fun formatScheduleDayLabel(dayOffset: Int, dayStartMillis: Long): String {
+        val shortDate = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(dayStartMillis))
+        return when (dayOffset) {
+            -1 -> "Yesterday • $shortDate"
+            0 -> "Today • $shortDate"
+            1 -> "Tomorrow • $shortDate"
+            else -> shortDate
+        }
+    }
+
+    internal fun fallbackScheduleDayBucket(
+        scheduledStartMillis: Long,
+        nowMillis: Long
+    ): Triple<String, String, Boolean> {
+        if (scheduledStartMillis <= 0L) return Triple("unscheduled", "Unscheduled", false)
+        val startOfToday = SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis)
+        val itemDayStart = SharedTimeFormatting.startOfDayOffsetMillis(0, scheduledStartMillis)
+        val dayOffset = ((itemDayStart - startOfToday) / 86_400_000L).toInt()
+        return Triple(
+            "day_$itemDayStart",
+            formatScheduleDayLabel(dayOffset, itemDayStart),
+            dayOffset < 0
         )
     }
 
@@ -361,6 +421,9 @@ object WidgetSnapshotCodec {
         put("overallFraction", item.overallFraction.toDouble())
         put("totalMinutes", item.totalMinutes)
         put("hasNextSlot", item.hasNextSlot)
+        if (item.scheduleDayKey.isNotEmpty()) put("scheduleDayKey", item.scheduleDayKey)
+        if (item.scheduleDayLabel.isNotEmpty()) put("scheduleDayLabel", item.scheduleDayLabel)
+        if (item.scheduleDayIsOverdue) put("scheduleDayIsOverdue", true)
     }
 
     private fun decodeItem(obj: JSONObject): WidgetFocusItemSnapshot = WidgetFocusItemSnapshot(
@@ -382,7 +445,10 @@ object WidgetSnapshotCodec {
         deadlineMillis = obj.optLong("deadlineMillis", 0L),
         overallFraction = obj.optDouble("overallFraction", 0.0).toFloat().coerceIn(0f, 1f),
         totalMinutes = obj.optLong("totalMinutes", 25L),
-        hasNextSlot = obj.optBoolean("hasNextSlot", false)
+        hasNextSlot = obj.optBoolean("hasNextSlot", false),
+        scheduleDayKey = obj.optString("scheduleDayKey", ""),
+        scheduleDayLabel = obj.optString("scheduleDayLabel", ""),
+        scheduleDayIsOverdue = obj.optBoolean("scheduleDayIsOverdue", false)
     )
 }
 
@@ -463,7 +529,9 @@ object WidgetSnapshotStore {
             if (item.id == updatedHero.id) updatedHero else item
         }
         val updatedSchedule = existing.scheduleItems.map { item ->
-            if (item.id == updatedHero.id) updatedHero else item
+            if (item.id == updatedHero.id) {
+                preserveScheduleBucket(updatedHero, item)
+            } else item
         }
         val updatedDeadlines = existing.urgentDeadlineItems.map { item ->
             if (item.id == updatedHero.id) updatedHero else item
@@ -480,6 +548,15 @@ object WidgetSnapshotStore {
         )
         writeAndRefreshIfChanged(appContext, updated)
     }
+
+    internal fun preserveScheduleBucket(
+        updated: WidgetFocusItemSnapshot,
+        previous: WidgetFocusItemSnapshot
+    ): WidgetFocusItemSnapshot = updated.copy(
+        scheduleDayKey = previous.scheduleDayKey,
+        scheduleDayLabel = previous.scheduleDayLabel,
+        scheduleDayIsOverdue = previous.scheduleDayIsOverdue
+    )
 
     suspend fun syncFromRepository(context: Context) {
         val appContext = context.applicationContext

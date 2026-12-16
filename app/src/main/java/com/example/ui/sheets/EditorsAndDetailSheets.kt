@@ -2,7 +2,6 @@ package com.example.ui.sheets
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -927,8 +926,7 @@ fun WorkItemEditorSheet(
             val selectorInteraction = remember { MutableInteractionSource() }
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 54.dp)
@@ -1972,11 +1970,7 @@ private fun WorkspacePickerSheet(
                     val isSelected = selectedProjectId.isBlank()
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
@@ -2028,11 +2022,7 @@ private fun WorkspacePickerSheet(
                     val onAccent = proj.accent.onVibrantColor(darkTheme)
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant
-                        ),
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
@@ -2413,8 +2403,7 @@ fun WorkItemDetailSheet(
 
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -2425,9 +2414,9 @@ fun WorkItemDetailSheet(
                     val mintTone = if (darkTheme) DarkMintTertiary else MintTertiary
                     val workAccent = project?.accent?.vibrantColor(darkTheme) ?: MaterialTheme.colorScheme.primary
                     val labelText = when {
-                        isDone -> "Pomodoro Complete"
-                        snap.overtimeSeconds > 0L -> "Period Overtime"
-                        isBreak -> "Break ${snap.currentPeriodIndex} • Rest Remaining"
+                        isDone -> "Complete"
+                        snap.overtimeSeconds > 0L -> "Overtime"
+                        isBreak -> "Break ${snap.currentPeriodIndex}"
                         else -> "Work ${snap.currentPeriodIndex} of ${snap.totalWorkPeriods} • Remaining"
                     }
                     Text(

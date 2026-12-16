@@ -90,4 +90,20 @@ class TodayProgressCalculatorTest {
         assertEquals(1, summary.doneCount)
         assertEquals(0.5f, summary.completionRatio, 0.001f)
     }
+
+    @Test
+    fun subtractsElapsedSecondsFromPlannedMinutesLeft() {
+        val now = calAt(2026, Calendar.NOVEMBER, 30, 14, 0)
+        val paused = SharedWorkItem(
+            id = "p1",
+            title = "Write report",
+            status = "PAUSED",
+            scheduledStartMillis = now - 600_000L,
+            pomodoroWorkPeriods = 2L,
+            pomodoroWorkMinutes = 25L,
+            elapsedSeconds = 20L * 60L
+        )
+        val summary = TodayProgressCalculator.compute(listOf(paused), now)
+        assertEquals(30L, summary.plannedMinutesLeft)
+    }
 }

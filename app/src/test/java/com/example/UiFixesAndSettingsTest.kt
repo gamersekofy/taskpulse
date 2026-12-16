@@ -366,9 +366,9 @@ class UiFixesAndSettingsTest {
         composeRule.onNodeWithTag("settings_aicore_suggestions_switch").assertIsEnabled()
 
         composeRule.onNodeWithTag("settings_detail_list").performScrollToNode(hasTestTag("aicore_status_card"))
-        composeRule.onNodeWithText("On-Device AI Status").assertIsDisplayed()
+        composeRule.onNodeWithTag("aicore_status_card").assertIsDisplayed()
         composeRule.onNodeWithText("Android AICore Ready").assertIsDisplayed()
-        composeRule.onNodeWithText("Detected & Ready").assertIsDisplayed()
+        composeRule.onNodeWithText("Ready").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_detail_list").performScrollToNode(hasText("Pixel 9"))
         composeRule.onNodeWithText("Pixel 9").assertIsDisplayed()
 
@@ -577,7 +577,7 @@ class UiFixesAndSettingsTest {
         assertEquals(AppThemeMode.SYSTEM, currentPrefs.themeMode)
         assertEquals(UiDensityMode.RELAXED, currentPrefs.spacingDensity)
         assertEquals(AppFontSizePreset.MEDIUM, currentPrefs.fontSizePreset)
-        assertFalse(currentPrefs.groupedListCards)
+        assertTrue(currentPrefs.groupedListCards)
 
         composeRule.setContent {
             TaskPulseTheme(
@@ -636,7 +636,7 @@ class UiFixesAndSettingsTest {
         assertEquals(UiDensityMode.COMPACT, currentPrefs.spacingDensity)
 
         composeRule.onNodeWithTag("settings_connected_cards_switch").performScrollTo().performClick()
-        assertTrue(currentPrefs.groupedListCards)
+        assertFalse(currentPrefs.groupedListCards)
     }
 
     @Test

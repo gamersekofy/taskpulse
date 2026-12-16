@@ -426,9 +426,9 @@ object WatchPomodoroNotificationHelper {
         )
 
         val (alertTitle, body) = when {
-            nextSlot == null -> "Pomodoro complete!" to "Finished \"$title\"."
-            nextSlot.isBreak -> "Break ${nextSlot.index} (${nextSlot.durationMinutes}m)" to "Rest & recharge after \"$title\"."
-            else -> "Work ${nextSlot.index} (${nextSlot.durationMinutes}m)" to "Back in focus on \"$title\"."
+            nextSlot == null -> "Done" to "Finished \"$title\"."
+            nextSlot.isBreak -> "Break ${nextSlot.index} (${nextSlot.durationMinutes}m)" to "Break after \"$title\"."
+            else -> "Work ${nextSlot.index} (${nextSlot.durationMinutes}m)" to "Back to \"$title\"."
         }
 
         val notif = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)

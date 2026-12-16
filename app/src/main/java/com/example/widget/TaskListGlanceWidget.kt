@@ -235,7 +235,7 @@ private fun TaskListWidgetRoot(
         if (!state.isSignedIn) {
             SignedOutWidgetContent(
                 isCompact = isCompact,
-                subtitle = "Sign in to view your Inbox, Today & Schedule tasks"
+                subtitle = "Sign in to view your tasks"
             )
             return@Box
         }
@@ -245,6 +245,7 @@ private fun TaskListWidgetRoot(
                 filter = filter,
                 count = visibleItems.size,
                 appWidgetId = appWidgetId,
+                isCompact = isCompact,
                 showControls = !isPreview
             )
 
@@ -271,22 +272,55 @@ private fun TaskListWidgetRoot(
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .defaultWeight()
-                ) {
-                    items(
-                        items = visibleItems,
-                        itemId = { item -> item.id.hashCode().toLong() }
-                    ) { item ->
-                        TaskListWidgetRow(
-                            item = item,
-                            filter = filter,
-                            isCompact = isCompact,
-                            nowMillis = nowMillis,
-                            is24Hour = is24Hour
-                        )
+                if (filter == TaskListWidgetFilter.SCHEDULE) {
+                    val scheduleRows = buildTaskListScheduleRows(visibleItems, nowMillis)
+                    LazyColumn(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .defaultWeight()
+                    ) {
+                        items(
+                            items = scheduleRows,
+                            itemId = { row -> row.stableId }
+                        ) { row ->
+                            when (row) {
+                                is TaskListScheduleRow.DayHeader -> {
+                                    TaskListScheduleDayHeader(
+                                        label = row.label,
+                                        isOverdue = row.isOverdue,
+                                        isFirst = row.isFirst
+                                    )
+                                }
+                                is TaskListScheduleRow.TaskItem -> {
+                                    TaskListWidgetRow(
+                                        item = row.item,
+                                        filter = filter,
+                                        isCompact = isCompact,
+                                        nowMillis = nowMillis,
+                                        is24Hour = is24Hour
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .defaultWeight()
+                    ) {
+                        items(
+                            items = visibleItems,
+                            itemId = { item -> item.id.hashCode().toLong() }
+                        ) { item ->
+                            TaskListWidgetRow(
+                                item = item,
+                                filter = filter,
+                                isCompact = isCompact,
+                                nowMillis = nowMillis,
+                                is24Hour = is24Hour
+                            )
+                        }
                     }
                 }
             }
@@ -299,6 +333,7 @@ private fun TaskListHeaderRow(
     filter: TaskListWidgetFilter,
     count: Int,
     appWidgetId: Int,
+    isCompact: Boolean,
     showControls: Boolean
 ) {
     val context = LocalContext.current
@@ -308,6 +343,10 @@ private fun TaskListHeaderRow(
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
     } else null
+    val quickCaptureIntent = Intent(context, MainActivity::class.java).apply {
+        action = MainActivity.ACTION_QUICK_CAPTURE
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
 
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
@@ -349,16 +388,18 @@ private fun TaskListHeaderRow(
                 ),
                 maxLines = 1
             )
-            Spacer(modifier = GlanceModifier.width(8.dp))
-            Text(
-                text = if (count > 0) "$count open" else "Clear",
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                maxLines = 1
-            )
+            if (!isCompact) {
+                Spacer(modifier = GlanceModifier.width(8.dp))
+                Text(
+                    text = if (count > 0) "$count open" else "Clear",
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    maxLines = 1
+                )
+            }
         }
 
         if (showControls && configIntent != null) {
@@ -372,7 +413,7 @@ private fun TaskListHeaderRow(
             )
             Spacer(modifier = GlanceModifier.width(4.dp))
         }
-        if (showControls) {
+        if (showControls && !isCompact) {
             WidgetCircleIconButton(
                 iconRes = R.drawable.ic_widget_refresh,
                 contentDescription = "Refresh task list",
@@ -381,7 +422,105 @@ private fun TaskListHeaderRow(
                 iconColor = GlanceTheme.colors.onSurfaceVariant,
                 visualSize = 28.dp
             )
+            Spacer(modifier = GlanceModifier.width(4.dp))
         }
+        Box(
+            modifier = GlanceModifier
+                .size(34.dp)
+                .background(GlanceTheme.colors.primary)
+                .cornerRadius(12.dp)
+                .semantics { this.contentDescription = "Quick add task" }
+                .then(
+                    if (showControls) {
+                        GlanceModifier.clickable(actionStartActivityIntent(quickCaptureIntent))
+                    } else {
+                        GlanceModifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                provider = ImageProvider(R.drawable.ic_widget_add),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimary),
+                modifier = GlanceModifier.size(18.dp)
+            )
+        }
+    }
+}
+
+internal sealed interface TaskListScheduleRow {
+    val stableId: Long
+
+    data class DayHeader(
+        val key: String,
+        val label: String,
+        val isOverdue: Boolean,
+        val isFirst: Boolean,
+        override val stableId: Long
+    ) : TaskListScheduleRow
+
+    data class TaskItem(
+        val item: WidgetFocusItemSnapshot,
+        override val stableId: Long
+    ) : TaskListScheduleRow
+}
+
+internal fun buildTaskListScheduleRows(
+    items: List<WidgetFocusItemSnapshot>,
+    nowMillis: Long
+): List<TaskListScheduleRow> = buildList {
+    var lastKey: String? = null
+    for (item in items) {
+        val (key, label, isOverdue) = if (item.scheduleDayKey.isNotEmpty() && item.scheduleDayLabel.isNotEmpty()) {
+            Triple(item.scheduleDayKey, item.scheduleDayLabel, item.scheduleDayIsOverdue)
+        } else {
+            WidgetSnapshotCodec.fallbackScheduleDayBucket(item.scheduledStartMillis, nowMillis)
+        }
+        if (key != lastKey) {
+            val headerId = ("hdr_$key").hashCode().toLong() xor 0x5A5A5A5AL
+            add(
+                TaskListScheduleRow.DayHeader(
+                    key = key,
+                    label = label,
+                    isOverdue = isOverdue,
+                    isFirst = lastKey == null,
+                    stableId = if (headerId == Long.MIN_VALUE) -1L else headerId
+                )
+            )
+            lastKey = key
+        }
+        val itemId = item.id.hashCode().toLong()
+        add(
+            TaskListScheduleRow.TaskItem(
+                item = item,
+                stableId = if (itemId == Long.MIN_VALUE) 1L else itemId
+            )
+        )
+    }
+}
+
+@Composable
+private fun TaskListScheduleDayHeader(
+    label: String,
+    isOverdue: Boolean,
+    isFirst: Boolean
+) {
+    Column(modifier = GlanceModifier.fillMaxWidth()) {
+        if (!isFirst) {
+            Spacer(modifier = GlanceModifier.height(6.dp))
+        }
+        Text(
+            text = label,
+            style = TextStyle(
+                color = if (isOverdue) GlanceTheme.colors.error else GlanceTheme.colors.primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            maxLines = 1,
+            modifier = GlanceModifier.padding(horizontal = 4.dp, vertical = 2.dp)
+        )
+        Spacer(modifier = GlanceModifier.height(2.dp))
     }
 }
 
@@ -417,6 +556,12 @@ private fun TaskListWidgetRow(
     }
     val subline = when {
         filter == TaskListWidgetFilter.INBOX -> timeDetail
+        filter == TaskListWidgetFilter.SCHEDULE -> {
+            val timePart = if (item.scheduledStartMillis > 0L && item.scheduleHasTime) {
+                TimeFormatting.formatTimeOnly(item.scheduledStartMillis, is24Hour)
+            } else null
+            if (timePart != null) "${item.projectName} • $timePart" else item.projectName
+        }
         isOverdue -> "Overdue • ${item.projectName}"
         else -> "${item.projectName} • $timeDetail"
     }

@@ -7,7 +7,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -94,6 +94,8 @@ import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalPulseDensity
 import com.example.ui.theme.LocalPulseFontScale
 import com.example.ui.theme.MintTertiary
+import com.example.ui.theme.SplitPillEndShape
+import com.example.ui.theme.SplitPillStartShape
 import com.example.ui.theme.cardShapeForGroup
 import com.example.ui.theme.scaledBy
 import java.text.SimpleDateFormat
@@ -289,9 +291,9 @@ fun TodayScreen(
                     if (todayItems.isEmpty()) {
                         item(key = "tablet_today_empty") {
                             EmptyStateCard(
-                                title = "Nothing left for Today",
-                                subtitle = "Use Quick Capture or add a work item to plan something for $todayDateLabel.",
-                                actionLabel = "Add Work Item",
+                                title = "All clear today",
+                                subtitle = "Add a task to plan for $todayDateLabel.",
+                                actionLabel = "Add task",
                                 onAction = onCreateWorkItem,
                                 modifier = Modifier.animateItem()
                             )
@@ -310,6 +312,7 @@ fun TodayScreen(
                                 onPostpone = { onPostponeItem(item) },
                                 onDuplicate = { onDuplicateItem(item) },
                                 onDelete = { onDeleteItem(item) },
+                                hideTodayAnytime = true,
                                 cardPosition = CardGroupPosition.forIndex(idx, todayItems.size),
                                 modifier = Modifier.animateItem()
                             )
@@ -327,7 +330,7 @@ fun TodayScreen(
                     start = density.screenHorizontalPadding,
                     end = density.screenHorizontalPadding,
                     top = density.screenTopPadding,
-                    bottom = 96.dp
+                    bottom = 132.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(itemSpacing)
             ) {
@@ -420,9 +423,9 @@ fun TodayScreen(
                 if (todayItems.isEmpty()) {
                     item(key = "phone_today_empty") {
                         EmptyStateCard(
-                            title = "Nothing left for Today",
-                            subtitle = "Use Quick Capture or add a work item to plan for $todayDateLabel.",
-                            actionLabel = "Quick Capture",
+                            title = "All clear today",
+                            subtitle = "Add a task to plan for $todayDateLabel.",
+                            actionLabel = "Quick add",
                             onAction = onOpenQuickCapture,
                             modifier = Modifier.animateItem()
                         )
@@ -441,6 +444,7 @@ fun TodayScreen(
                             onPostpone = { onPostponeItem(item) },
                             onDuplicate = { onDuplicateItem(item) },
                             onDelete = { onDeleteItem(item) },
+                            hideTodayAnytime = true,
                             cardPosition = CardGroupPosition.forIndex(idx, todayItems.size),
                             modifier = Modifier.animateItem()
                         )
@@ -614,11 +618,7 @@ internal fun TodayWorkloadBriefingCard(
 
     Card(
         shape = cardShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(
-            width = if (connectedCards) 0.75.dp else 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = modifier
             .fillMaxWidth()
             .testTag("today_workload_briefing_card")
@@ -645,27 +645,26 @@ internal fun TodayWorkloadBriefingCard(
                     )
                 }
                 Text(
-                    text = if (aiCoreSuggestionsEnabled) "Building today's plan…" else "Organizing today…",
+                    text = "Checking today…",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(density.cardPadding),
-                verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            val refreshInset = (density.cardPadding - 14.dp).coerceAtLeast(0.dp)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(density.cardPadding),
+                    verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 36.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
@@ -680,100 +679,86 @@ internal fun TodayWorkloadBriefingCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (insight.usedAiCore) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (insight.usedAiCore) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.testTag("today_briefing_engine_badge")
+
+                    Text(
+                        text = insight.rationale,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (recommendedItem != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (insight.usedAiCore) "AICore" else "Smart Plan",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                haptics.select()
-                                if (onRequestRefresh != null) {
-                                    onRequestRefresh(true)
-                                } else {
-                                    localRefreshNonce++
-                                }
-                            },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("today_briefing_refresh_button")
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.confirm()
+                                    onStartRecommended(recommendedItem)
+                                },
+                                shape = SplitPillStartShape,
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                modifier = Modifier
+                                    .height(42.dp)
+                                    .testTag("today_briefing_start_button")
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh briefing",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Start",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.select()
+                                    onInspectRecommended(recommendedItem)
+                                },
+                                shape = SplitPillEndShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                modifier = Modifier.height(42.dp)
+                            ) {
+                                Text("Details", style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
                 }
 
-                Text(
-                    text = insight.rationale,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (recommendedItem != null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilledTonalButton(
-                            onClick = {
-                                haptics.confirm()
-                                onStartRecommended(recommendedItem)
-                            },
-                            modifier = Modifier
-                                .height(40.dp)
-                                .testTag("today_briefing_start_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Start Top Pick",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                IconButton(
+                    onClick = {
+                        haptics.select()
+                        if (onRequestRefresh != null) {
+                            onRequestRefresh(true)
+                        } else {
+                            localRefreshNonce++
                         }
-                        TextButton(
-                            onClick = {
-                                haptics.select()
-                                onInspectRecommended(recommendedItem)
-                            },
-                            modifier = Modifier.height(40.dp)
-                        ) {
-                            Text("Details", style = MaterialTheme.typography.labelLarge)
-                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = refreshInset, end = refreshInset)
+                        .size(48.dp)
+                        .testTag("today_briefing_refresh_button")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh suggestion",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -799,17 +784,18 @@ internal fun TodayProgressCard(
     val connectedCards = LocalConnectedListCards.current
     val darkTheme = LocalIsDarkTheme.current
     val mintTone = if (darkTheme) DarkMintTertiary else MintTertiary
+    val heroBg = lerp(
+        MaterialTheme.colorScheme.surfaceContainer,
+        MaterialTheme.colorScheme.primaryContainer,
+        if (darkTheme) 0.36f else 0.48f
+    )
     Card(
         shape = cardShapeForGroup(
             position = CardGroupPosition.SINGLE,
             connected = connectedCards,
             standardCornerRadius = density.cardCornerRadius
         ),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(
-            width = if (connectedCards) 0.75.dp else 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        ),
+        colors = CardDefaults.cardColors(containerColor = heroBg),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -824,7 +810,7 @@ internal fun TodayProgressCard(
                     progress = { summary.completionRatio },
                     modifier = Modifier.size(72.dp),
                     color = mintTone,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = if (darkTheme) 0.45f else 0.65f)
                 )
                 Text(
                     text = "${(summary.completionRatio * 100).toInt()}%",
@@ -836,19 +822,19 @@ internal fun TodayProgressCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Today's Progress", style = MaterialTheme.typography.titleMedium)
+                Text("Progress", style = MaterialTheme.typography.titleMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    StatMiniPill(Icons.Rounded.CheckCircle, "${summary.doneCount}/${summary.totalCount} today")
+                    StatMiniPill(Icons.Rounded.CheckCircle, "${summary.doneCount}/${summary.totalCount} done")
                     StatMiniPill(Icons.Rounded.Timer, "${TimeFormatting.formatMinutesCompact(summary.plannedMinutesLeft)} left")
                 }
                 Text(
                     text = if (summary.totalCount == 0) {
-                        "No tasks scheduled or due today • ${data.projects.size} projects"
+                        "${data.projects.size} projects"
                     } else {
-                        "${TimeFormatting.formatMinutesCompact(summary.focusedTodayMinutes)} focused today • ${data.projects.size} projects"
+                        "${TimeFormatting.formatMinutesCompact(summary.focusedTodayMinutes)} focused • ${data.projects.size} projects"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

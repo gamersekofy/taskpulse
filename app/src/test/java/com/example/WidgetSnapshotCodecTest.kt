@@ -5,9 +5,13 @@ import com.example.data.Project
 import com.example.data.ProjectColor
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.shared.SharedTimeFormatting
+import com.example.widget.TaskListScheduleRow
 import com.example.widget.TaskPulseWidgetState
 import com.example.widget.WidgetFocusItemSnapshot
 import com.example.widget.WidgetSnapshotCodec
+import com.example.widget.WidgetSnapshotStore
+import com.example.widget.buildTaskListScheduleRows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -50,7 +54,10 @@ class WidgetSnapshotCodecTest {
         deadlineMillis = 9_876_543L,
         overallFraction = 0.625f,
         totalMinutes = 133L,
-        hasNextSlot = true
+        hasNextSlot = true,
+        scheduleDayKey = "day_$id",
+        scheduleDayLabel = "Label $id",
+        scheduleDayIsOverdue = true
     )
 
     private fun assertItemEquals(expected: WidgetFocusItemSnapshot, actual: WidgetFocusItemSnapshot, label: String) {
@@ -74,6 +81,9 @@ class WidgetSnapshotCodecTest {
         assertEquals("$label.overallFraction", expected.overallFraction, actual.overallFraction, 1e-6f)
         assertEquals("$label.totalMinutes", expected.totalMinutes, actual.totalMinutes)
         assertEquals("$label.hasNextSlot", expected.hasNextSlot, actual.hasNextSlot)
+        assertEquals("$label.scheduleDayKey", expected.scheduleDayKey, actual.scheduleDayKey)
+        assertEquals("$label.scheduleDayLabel", expected.scheduleDayLabel, actual.scheduleDayLabel)
+        assertEquals("$label.scheduleDayIsOverdue", expected.scheduleDayIsOverdue, actual.scheduleDayIsOverdue)
     }
 
     @Test
@@ -208,5 +218,87 @@ class WidgetSnapshotCodecTest {
         assertEquals(ProjectColor.INDIGO.name, decoded.heroItem?.projectColorKey)
         assertTrue("hero should be flagged running", decoded.heroItem?.isRunning == true)
         assertEquals(state, decoded)
+    }
+
+    @Test
+    fun buildStatePopulatesScheduleDayBucketsAndPreservesMetadata() {
+        val now = SharedTimeFormatting.startOfDayOffsetMillis(0) + 12L * 3_600_000L
+        val overdue = WorkItem(
+            id = "w_old",
+            projectId = "",
+            title = "Past item",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = SharedTimeFormatting.startOfDayOffsetMillis(-2, now) + 9L * 3_600_000L
+        )
+        val today = WorkItem(
+            id = "w_today",
+            projectId = "",
+            title = "Today item",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = now + 3_600_000L
+        )
+        val tomorrow = WorkItem(
+            id = "w_tom",
+            projectId = "",
+            title = "Tomorrow item",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = SharedTimeFormatting.startOfDayOffsetMillis(1, now) + 10L * 3_600_000L
+        )
+
+        val stateWithOverdue = WidgetSnapshotCodec.buildState(
+            isSignedIn = true,
+            userName = "U",
+            projects = emptyList(),
+            workItems = listOf(overdue, today, tomorrow),
+            hideOverdueInToday = false,
+            keepOverdueOnOriginalDate = false,
+            nowMillis = now
+        )
+        val expectedToday = WidgetSnapshotCodec.formatScheduleDayLabel(
+            0,
+            SharedTimeFormatting.startOfDayOffsetMillis(0, now)
+        )
+        val expectedTomorrow = WidgetSnapshotCodec.formatScheduleDayLabel(
+            1,
+            SharedTimeFormatting.startOfDayOffsetMillis(1, now)
+        )
+        assertEquals(3, stateWithOverdue.scheduleItems.size)
+        assertEquals("Overdue", stateWithOverdue.scheduleItems[0].scheduleDayLabel)
+        assertTrue(stateWithOverdue.scheduleItems[0].scheduleDayIsOverdue)
+        assertEquals(expectedToday, stateWithOverdue.scheduleItems[1].scheduleDayLabel)
+        assertFalse(stateWithOverdue.scheduleItems[1].scheduleDayIsOverdue)
+        assertEquals(expectedTomorrow, stateWithOverdue.scheduleItems[2].scheduleDayLabel)
+
+        val rows = buildTaskListScheduleRows(stateWithOverdue.scheduleItems, now)
+        assertEquals(6, rows.size)
+        val firstHeader = rows[0] as TaskListScheduleRow.DayHeader
+        assertEquals("Overdue", firstHeader.label)
+        assertTrue(firstHeader.isOverdue)
+        assertTrue(firstHeader.isFirst)
+        val secondHeader = rows[2] as TaskListScheduleRow.DayHeader
+        assertEquals(expectedToday, secondHeader.label)
+        assertFalse(secondHeader.isFirst)
+        assertEquals(6, rows.map { it.stableId }.toSet().size)
+
+        val hidden = WidgetSnapshotCodec.buildState(
+            isSignedIn = true,
+            userName = "U",
+            projects = emptyList(),
+            workItems = listOf(overdue, today),
+            hideOverdueInToday = true,
+            keepOverdueOnOriginalDate = true,
+            nowMillis = now
+        )
+        assertEquals(listOf("w_today"), hidden.scheduleItems.map { it.id })
+
+        val updated = stateWithOverdue.scheduleItems[1].copy(
+            title = "Updated",
+            scheduleDayKey = "",
+            scheduleDayLabel = "",
+            scheduleDayIsOverdue = false
+        )
+        val preserved = WidgetSnapshotStore.preserveScheduleBucket(updated, stateWithOverdue.scheduleItems[1])
+        assertEquals(expectedToday, preserved.scheduleDayLabel)
+        assertEquals(stateWithOverdue.scheduleItems[1].scheduleDayKey, preserved.scheduleDayKey)
     }
 }

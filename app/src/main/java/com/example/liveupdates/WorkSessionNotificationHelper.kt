@@ -47,6 +47,18 @@ object WorkSessionNotificationHelper {
         isPaused: Boolean
     ): Boolean = isPaused || overtimeSeconds > 0L
 
+    internal fun formatChronometerTitle(rawTitle: String, usesChronometer: Boolean): String {
+        if (!usesChronometer) return rawTitle
+        val clean = rawTitle.trimEnd()
+        return "$clean\u00A0\u2002"
+    }
+
+    internal fun displayedCountdownSeconds(targetEpochWhen: Long, nowMillis: Long): Long =
+        ((targetEpochWhen - nowMillis).coerceAtLeast(0L)) / 1000L
+
+    internal fun displayedOvertimeSeconds(targetEpochWhen: Long, nowMillis: Long): Long =
+        ((nowMillis - targetEpochWhen).coerceAtLeast(0L)) / 1000L
+
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
@@ -129,9 +141,30 @@ object WorkSessionNotificationHelper {
             isDone = false,
             is24Hour = TimeFormatting.is24Hour(context)
         )
+        val targetEpochWhen = if (remainingSeconds > 0L) {
+            if (item.sessionStartedAtMillis > 0L) {
+                (item.sessionStartedAtMillis + (snap.phaseDurationSeconds - item.phaseElapsedSeconds) * 1000L)
+                    .coerceAtLeast(nowMillis)
+            } else {
+                nowMillis + remainingSeconds * 1000L
+            }
+        } else {
+            nowMillis - overtimeSeconds * 1000L
+        }
+        val syncedRemainingSeconds = if (remainingSeconds > 0L) {
+            displayedCountdownSeconds(targetEpochWhen, nowMillis)
+        } else {
+            0L
+        }
+        val syncedOvertimeSeconds = if (remainingSeconds <= 0L) {
+            displayedOvertimeSeconds(targetEpochWhen, nowMillis)
+        } else {
+            0L
+        }
+
         val timerSummary = when {
-            overtimeSeconds > 0L -> "+${TimeFormatting.formatDurationClock(overtimeSeconds)} overtime"
-            else -> "${TimeFormatting.formatDurationClock(remainingSeconds)} left"
+            syncedOvertimeSeconds > 0L -> "+${TimeFormatting.formatDurationClock(syncedOvertimeSeconds)} overtime"
+            else -> "${TimeFormatting.formatDurationClock(syncedRemainingSeconds)} left"
         }
 
         val subHeader = buildString {
@@ -144,12 +177,9 @@ object WorkSessionNotificationHelper {
 
         val statusBody = buildString {
             if (isBreak) {
-                append("Break ${snap.currentPeriodIndex} • Rest & recharge")
+                append("Break ${snap.currentPeriodIndex}")
             } else {
                 append("Work ${snap.currentPeriodIndex} of ${snap.totalWorkPeriods}")
-                if (snap.totalBreakCount > 0L) {
-                    append(" • Focus period")
-                }
             }
             if (item.deadlineMillis > 0L) {
                 append(" • ${deadlineInfo.label}")
@@ -198,19 +228,9 @@ object WorkSessionNotificationHelper {
 
         val overallThousand = (snap.overallFraction * 1000f).toInt().coerceIn(0, 1000)
         val smallIconRes = if (isBreak) R.drawable.ic_notification_break else R.drawable.ic_notification_pulse
-        val targetEpochWhen = if (remainingSeconds > 0L) {
-            if (item.sessionStartedAtMillis > 0L) {
-                (item.sessionStartedAtMillis + (snap.phaseDurationSeconds - item.phaseElapsedSeconds) * 1000L)
-                    .coerceAtLeast(nowMillis)
-            } else {
-                nowMillis + remainingSeconds * 1000L
-            }
-        } else {
-            nowMillis - overtimeSeconds * 1000L
-        }
         val useShortCriticalText = shouldSetShortCriticalText(
-            remainingSeconds = remainingSeconds,
-            overtimeSeconds = overtimeSeconds,
+            remainingSeconds = syncedRemainingSeconds,
+            overtimeSeconds = syncedOvertimeSeconds,
             isPaused = false
         )
 
@@ -252,7 +272,7 @@ object WorkSessionNotificationHelper {
 
             val builder = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(smallIconRes)
-                .setContentTitle(item.title)
+                .setContentTitle(formatChronometerTitle(item.title, usesChronometer = true))
                 .setSubText(subHeader)
                 .setContentText(statusBody)
                 .setOngoing(true)
@@ -274,8 +294,8 @@ object WorkSessionNotificationHelper {
 
             if (useShortCriticalText) {
                 val shortChip = TimeFormatting.formatLiveChipText(
-                    remainingSeconds = remainingSeconds,
-                    overtimeSeconds = overtimeSeconds,
+                    remainingSeconds = syncedRemainingSeconds,
+                    overtimeSeconds = syncedOvertimeSeconds,
                     isPaused = false,
                     isBreak = isBreak
                 )
@@ -466,9 +486,9 @@ object WorkSessionNotificationHelper {
         )
 
         val (alertTitle, body) = when {
-            nextSlot == null -> "Pomodoro complete!" to "Finished all focus periods for \"$title\"."
-            nextSlot.isBreak -> "Time for a ${nextSlot.durationMinutes}m break!" to "Great work on \"$title\". Rest before your next focus period."
-            else -> "Break over — Back to work!" to "Work period ${nextSlot.index} (${nextSlot.durationMinutes}m) started for \"$title\"."
+            nextSlot == null -> "Done" to "Finished \"$title\"."
+            nextSlot.isBreak -> "Break (${nextSlot.durationMinutes}m)" to "Take a break after \"$title\"."
+            else -> "Back to focus" to "Work ${nextSlot.index} (${nextSlot.durationMinutes}m) — \"$title\"."
         }
 
         val notif = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)

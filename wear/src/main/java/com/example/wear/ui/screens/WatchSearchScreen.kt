@@ -253,15 +253,15 @@ fun WatchSearchPage(
                     icon = { Icon(WatchSyncAndEditorIcons.Search, contentDescription = null) },
                     label = {
                         Text(
-                            text = query.ifBlank { "Search tasks..." },
+                            text = query.ifBlank { "Search tasks" },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     secondaryLabel = if (query.isNotBlank()) {
-                        { Text("Tap to edit query") }
+                        { Text("Tap to edit") }
                     } else {
-                        { Text("Title, notes, project (fuzzy)") }
+                        null
                     }
                 )
             }

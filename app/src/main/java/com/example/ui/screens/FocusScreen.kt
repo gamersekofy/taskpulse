@@ -5,7 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -58,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -263,7 +263,7 @@ fun FocusScreen(
                 ) {
                     item {
                         Text(
-                            text = "Recently Completed",
+                            text = "Completed",
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.padding(bottom = if (connectedCards && recentlyCompleted.isNotEmpty()) 6.dp else sectionGapExtra)
                         )
@@ -271,9 +271,9 @@ fun FocusScreen(
                     if (recentlyCompleted.isEmpty()) {
                         item {
                             EmptyStateCard(
-                                title = "No recent completions",
-                                subtitle = "Completed work items will show up here for quick review or reopening.",
-                                actionLabel = "Add Work Item",
+                                title = "Nothing completed yet",
+                                subtitle = "Finished tasks appear here.",
+                                actionLabel = "Add task",
                                 onAction = onCreateWorkItem
                             )
                         }
@@ -302,7 +302,7 @@ fun FocusScreen(
                     start = density.screenHorizontalPadding,
                     end = density.screenHorizontalPadding,
                     top = density.screenTopPadding,
-                    bottom = 96.dp
+                    bottom = 132.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(itemSpacing)
             ) {
@@ -347,7 +347,7 @@ fun FocusScreen(
                 if (recentlyCompleted.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Recently Completed",
+                            text = "Completed",
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.padding(
                                 top = 6.dp + sectionGapExtra,
@@ -421,19 +421,19 @@ private fun FocusHeroSection(
         } else {
             val density = LocalPulseDensity.current
             val connectedCards = LocalConnectedListCards.current
+            val darkTheme = LocalIsDarkTheme.current
+            val idleBg = lerp(
+                MaterialTheme.colorScheme.surfaceContainer,
+                MaterialTheme.colorScheme.primaryContainer,
+                if (darkTheme) 0.28f else 0.40f
+            )
             Card(
                 shape = cardShapeForGroup(
                     position = CardGroupPosition.SINGLE,
                     connected = connectedCards,
                     standardCornerRadius = density.cardCornerRadius
                 ),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                border = BorderStroke(
-                    width = if (connectedCards) 0.75.dp else 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                ),
+                colors = CardDefaults.cardColors(containerColor = idleBg),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("idle_focus_hero_card")
@@ -445,14 +445,14 @@ private fun FocusHeroSection(
                     verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
                 ) {
                     Text(
-                        text = if (topQueueItem != null) "Ready for a focus session?" else "Plan your next sprint",
+                        text = if (topQueueItem != null) "Ready to focus?" else "No tasks yet",
                         style = MaterialTheme.typography.headlineSmall
                     )
                     Text(
                         text = if (topQueueItem != null) {
-                            "Up next: \"${topQueueItem.title}\" (${topQueueItem.effectiveWorkPeriods}×${topQueueItem.effectiveWorkMinutes}m Pomodoro)"
+                            "${topQueueItem.title} • ${topQueueItem.effectiveWorkPeriods}×${topQueueItem.effectiveWorkMinutes}m"
                         } else {
-                            "Schedule a work item with custom Pomodoro focus and break blocks to get started."
+                            "Add a task to start focusing."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -481,7 +481,7 @@ private fun FocusHeroSection(
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Start Focus")
+                                    Text("Start focus")
                                 }
                             }
                             else -> {
@@ -498,7 +498,7 @@ private fun FocusHeroSection(
                                 ) {
                                     Icon(Icons.Rounded.Add, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Schedule Work Item")
+                                    Text("Add task")
                                 }
                             }
                         }
@@ -509,7 +509,7 @@ private fun FocusHeroSection(
                                 shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier.height(48.dp)
                             ) {
-                                Text("Enable Alerts")
+                                Text("Enable alerts")
                             }
                         }
                     }
@@ -583,8 +583,7 @@ private fun FocusCandidateSwitcherCard(
     val darkTheme = LocalIsDarkTheme.current
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("focus_candidate_switcher_list")
@@ -624,12 +623,7 @@ private fun FocusCandidateSwitcherCard(
                     color = if (isSelected) {
                         MaterialTheme.colorScheme.secondaryContainer
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainer
-                    },
-                    border = if (isSelected) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                    } else {
-                        null
+                        MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -780,11 +774,7 @@ private fun FocusAiCoachingBanner(
             connected = connectedCards,
             standardCornerRadius = density.cardCornerRadius
         ),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = if (connectedCards) 0.75.dp else 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        ),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
             .testTag("focus_coaching_banner")
@@ -811,7 +801,7 @@ private fun FocusAiCoachingBanner(
             }
             if (coaching == null) {
                 Text(
-                    text = if (aiCoreSuggestionsEnabled) "Tuning focus plan…" else "Loading focus tip…",
+                    text = "Checking today…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -821,39 +811,12 @@ private fun FocusAiCoachingBanner(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = coaching.headline,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (coaching.usedAiCore) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (coaching.usedAiCore) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.testTag("focus_coaching_engine_badge")
-                        ) {
-                            Text(
-                                text = if (coaching.usedAiCore) "AICore" else "Coach",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = coaching.headline,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = coaching.message,
                         style = MaterialTheme.typography.bodySmall,

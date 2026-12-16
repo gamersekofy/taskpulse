@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -505,7 +504,7 @@ private fun ProjectsListPane(
             start = density.screenHorizontalPadding,
             end = density.screenHorizontalPadding,
             top = density.screenTopPadding,
-            bottom = 96.dp
+            bottom = 132.dp
         ),
         verticalArrangement = Arrangement.spacedBy(itemSpacing)
     ) {
@@ -536,9 +535,9 @@ private fun ProjectsListPane(
                         Text("Archived", style = MaterialTheme.typography.headlineMedium)
                         Text(
                             text = if (archivedProjectsWithStats.size == 1) {
-                                "1 read-only archived project"
+                                "1 archived project"
                             } else {
-                                "${archivedProjectsWithStats.size} read-only archived projects"
+                                "${archivedProjectsWithStats.size} archived projects"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -551,8 +550,8 @@ private fun ProjectsListPane(
                 item {
                     EmptyStateCard(
                         title = "No archived projects",
-                        subtitle = "Completed projects you archive will appear here in read-only mode so they stay out of your daily workspace.",
-                        actionLabel = "Back to Projects",
+                        subtitle = "Archived projects appear here.",
+                        actionLabel = "Back to projects",
                         onAction = onExitArchivedList
                     )
                 }
@@ -586,7 +585,7 @@ private fun ProjectsListPane(
                     Column {
                         Text("Projects", style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            "${projectsWithStats.size} active workspaces",
+                            if (projectsWithStats.size == 1) "1 active project" else "${projectsWithStats.size} active projects",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -643,9 +642,9 @@ private fun ProjectsListPane(
             if (projectsWithStats.isEmpty()) {
                 item {
                     EmptyStateCard(
-                        title = "Create your first project",
-                        subtitle = "Group related tasks, pick a project color, and track real-time Pomodoro progress & deadlines.",
-                        actionLabel = "Launch Project",
+                        title = "No projects yet",
+                        subtitle = "Group tasks by project and track deadlines.",
+                        actionLabel = "New project",
                         onAction = onCreateProject
                     )
                 }
@@ -690,8 +689,7 @@ private fun ArchivedEntryRow(
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
@@ -790,14 +788,14 @@ private fun ProjectDetailPane(
         ) {
             if (viewingArchived) {
                 EmptyStateCard(
-                    title = "No archived project selected",
-                    subtitle = "Choose an archived project to inspect its read-only tasks or unarchive it."
+                    title = "No project selected",
+                    subtitle = "Choose an archived project to view or restore it."
                 )
             } else {
                 EmptyStateCard(
-                    title = "Select or create a project",
-                    subtitle = "Your project work items, Pomodoro timelines, and deadlines will appear here.",
-                    actionLabel = "New Project",
+                    title = "Select a project",
+                    subtitle = "Tasks and deadlines appear here.",
+                    actionLabel = "New project",
                     onAction = onCreateProject
                 )
             }
@@ -855,7 +853,7 @@ private fun ProjectDetailPane(
             start = density.screenHorizontalPadding,
             end = density.screenHorizontalPadding,
             top = density.screenTopPadding,
-            bottom = 96.dp
+            bottom = 132.dp
         ),
         verticalArrangement = Arrangement.spacedBy(itemSpacing)
     ) {
@@ -867,11 +865,7 @@ private fun ProjectDetailPane(
                     standardCornerRadius = density.cardCornerRadius
                 ),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                border = BorderStroke(
-                    width = if (connectedCards) 0.75.dp else 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1296,21 +1290,9 @@ private fun WorkspaceSummaryCard(
         shape = cardShape,
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
+                MaterialTheme.colorScheme.surfaceContainerHighest
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            }
-        ),
-        border = BorderStroke(
-            width = when {
-                isSelected -> 2.dp
-                connectedCards -> 0.75.dp
-                else -> 1.dp
-            },
-            color = when {
-                isSelected -> accentVibrant
-                connectedCards -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                else -> MaterialTheme.colorScheme.outlineVariant
+                MaterialTheme.colorScheme.surfaceContainer
             }
         ),
         modifier = modifier

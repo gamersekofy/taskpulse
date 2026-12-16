@@ -3,11 +3,14 @@ package com.example.ui
 import android.Manifest
 import android.content.res.Configuration
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Search
@@ -62,11 +66,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -99,14 +104,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
 import com.example.shared.SharedRecurrenceEngine
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.GetCredentialCancellationException
@@ -136,8 +144,10 @@ import com.example.settings.AppPreferencesStore
 import com.example.settings.UserPreferences
 import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.LocalHapticsEnabled
+import com.example.ui.components.PulseFloatingNavBar
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.theme.FrauncesDisplayFamily
 import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.ScheduleScreen
@@ -173,6 +183,13 @@ enum class PulseDestination(
     PROJECTS(R.string.nav_projects, Icons.Rounded.Folder, Icons.Outlined.Folder),
     SEARCH(R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search)
 }
+
+private val PrimaryPulseDestinations = listOf(
+    PulseDestination.FOCUS,
+    PulseDestination.TODAY,
+    PulseDestination.SCHEDULE,
+    PulseDestination.PROJECTS
+)
 
 @Composable
 fun TaskPulseRootApp(
@@ -323,6 +340,7 @@ private fun AuthenticatedTaskPulse(
     }
 
     var currentDestination by rememberSaveable { mutableStateOf(PulseDestination.FOCUS) }
+    var lastPrimaryDestination by rememberSaveable { mutableStateOf(PulseDestination.FOCUS) }
     var isFabExpanded by remember(currentDestination) { mutableStateOf(true) }
     var showProjectEditor by remember { mutableStateOf(false) }
     var editingProject by remember { mutableStateOf<Project?>(null) }
@@ -385,7 +403,7 @@ private fun AuthenticatedTaskPulse(
         canPostPromoted = WorkSessionNotificationHelper.canPostPromotedLiveUpdates(context)
         if (!granted) {
             scope.launch {
-                snackbarHostState.showSnackbar("Notification permission needed to display Live Updates.")
+                snackbarHostState.showSnackbar("Allow notifications to show the live timer.")
             }
         }
     }
@@ -457,9 +475,9 @@ private fun AuthenticatedTaskPulse(
         }
     }
 
-    // Todoist-style responsive navigation:
-    // Phone Portrait -> Bottom NavigationBar
-    // Phone Landscape OR Tablet/Foldable -> Left NavigationRail sidebar
+    // Responsive navigation:
+    // Phone Portrait -> Floating 4-tab pill bar + detached scalloped action button
+    // Phone Landscape OR Tablet/Foldable -> Left 4-tab NavigationRail sidebar
     val configuration = LocalConfiguration.current
     val adaptiveInfo = currentWindowAdaptiveInfo()
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -467,10 +485,20 @@ private fun AuthenticatedTaskPulse(
         WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND
     )
     val useNavRail = isLandscape || isMediumOrExpanded
-    val layoutType = if (useNavRail) {
-        NavigationSuiteType.NavigationRail
-    } else {
-        NavigationSuiteType.NavigationBar
+    val isSearchActive = currentDestination == PulseDestination.SEARCH
+    val useCollapsingHeader = !isLandscape && !isSearchActive
+
+    if (isSearchActive && !showSettings && !showQuickCaptureSheet && !showWorkItemEditor && !showProjectEditor && inspectingWorkItemId == null) {
+        BackHandler {
+            haptics.select()
+            currentDestination = lastPrimaryDestination
+        }
+    }
+
+    val topBarScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    LaunchedEffect(currentDestination, useCollapsingHeader) {
+        topBarScrollBehavior.state.heightOffset = 0f
+        topBarScrollBehavior.state.contentOffset = 0f
     }
 
     val startOrPauseHandler: (WorkItem) -> Unit = { item ->
@@ -491,7 +519,46 @@ private fun AuthenticatedTaskPulse(
         showWorkItemEditor = true
     }
 
-    // TopAppBar handles Top + Cutout insets; Scaffold content insets cover remaining uncovered sides.
+    val selectPrimaryDestination: (PulseDestination) -> Unit = { dest ->
+        projectJumpOriginDestName = null
+        projectJumpOriginItemId = null
+        lastPrimaryDestination = dest
+        if (currentDestination != dest) {
+            haptics.select()
+            currentDestination = dest
+        } else if (dest == PulseDestination.PROJECTS) {
+            if (isProjectDetailOpen) {
+                haptics.select()
+                viewModel.selectProject(selectedProjectId, openDetail = false)
+            } else if (viewingArchivedProjects) {
+                haptics.select()
+                viewModel.setViewingArchivedProjects(false)
+            }
+        }
+    }
+
+    val showPrimaryAction = successData != null && !(currentDestination == PulseDestination.PROJECTS && viewingArchivedProjects)
+    val onPrimaryActionClick: () -> Unit = {
+        haptics.select()
+        if (userPrefs.useQuickCaptureFab) {
+            quickCaptureDefaultProjectId = if (
+                currentDestination == PulseDestination.PROJECTS &&
+                isProjectDetailOpen &&
+                selectedProjectId != null
+            ) {
+                selectedProjectId
+            } else {
+                null
+            }
+            showQuickCaptureSheet = true
+        } else {
+            editingWorkItem = null
+            pendingWorkItemDraft = null
+            defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+            showWorkItemEditor = true
+        }
+    }
+
     val contentWindowInsets = if (useNavRail) {
         WindowInsets.safeDrawing.only(
             WindowInsetsSides.End + WindowInsetsSides.Bottom
@@ -509,98 +576,28 @@ private fun AuthenticatedTaskPulse(
     }
 
     val density = LocalDensity.current
-    var bottomNavHeightPx by remember { mutableIntStateOf(0) }
     val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val extraImeBottomPaddingDp = with(density) {
-        (imeBottomPx - bottomNavHeightPx).coerceAtLeast(0).toDp()
-    }
+    val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+    val showFloatingNavBar = !useNavRail && imeBottomPx == 0 && !isSearchActive && !showSettings
 
-    Box(modifier = Modifier.fillMaxSize()) {
-    NavigationSuiteScaffoldLayout(
-        layoutType = layoutType,
-        navigationSuite = {
-            val suiteColors = NavigationSuiteDefaults.colors(
-                navigationBarContainerColor = Color.Transparent,
-                navigationRailContainerColor = Color.Transparent
-            )
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = if (useNavRail) {
-                    Modifier.fillMaxHeight()
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { bottomNavHeightPx = it.height }
-                }
-            ) {
-                val isCompactHeightRail = useNavRail && configuration.screenHeightDp < 520
-                Box(
-                    modifier = if (useNavRail) {
-                        Modifier
-                            .windowInsetsPadding(
-                                WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)
-                            )
-                            .then(
-                                if (isCompactHeightRail) {
-                                    Modifier
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(top = 8.dp, bottom = 8.dp)
-                                } else {
-                                    Modifier.padding(top = 64.dp)
-                                }
-                            )
-                    } else {
-                        Modifier.windowInsetsPadding(
-                            WindowInsets.navigationBars
-                                .union(WindowInsets.displayCutout)
-                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-                        )
-                    }
-                ) {
-                    NavigationSuite(
-                        layoutType = layoutType,
-                        colors = suiteColors
-                    ) {
-                        PulseDestination.entries.forEach { dest ->
-                            val selected = currentDestination == dest
-                            val label = context.getString(dest.labelRes)
-                            item(
-                                selected = selected,
-                                onClick = {
-                                    projectJumpOriginDestName = null
-                                    projectJumpOriginItemId = null
-                                    if (currentDestination != dest) {
-                                        haptics.select()
-                                        currentDestination = dest
-                                    } else if (dest == PulseDestination.PROJECTS) {
-                                        if (isProjectDetailOpen) {
-                                            haptics.select()
-                                            viewModel.selectProject(selectedProjectId, openDetail = false)
-                                        } else if (viewingArchivedProjects) {
-                                            haptics.select()
-                                            viewModel.setViewingArchivedProjects(false)
-                                        }
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = label
-                                    )
-                                },
-                                label = { Text(label) },
-                                modifier = Modifier.testTag("nav_item_${dest.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    ) {
+    val scaffoldContent: @Composable () -> Unit = {
         Scaffold(
+            modifier = if (useCollapsingHeader) {
+                Modifier.nestedScroll(topBarScrollBehavior.nestedScrollConnection)
+            } else {
+                Modifier
+            },
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = contentWindowInsets,
             snackbarHost = {
-                SnackbarHost(snackbarHostState) { data ->
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = if (!useNavRail) {
+                        Modifier.padding(bottom = navBarBottomDp + if (showFloatingNavBar) 84.dp else 8.dp)
+                    } else {
+                        Modifier
+                    }
+                ) { data ->
                     Snackbar(
                         snackbarData = data,
                         shape = RoundedCornerShape(18.dp),
@@ -612,186 +609,217 @@ private fun AuthenticatedTaskPulse(
             },
             topBar = {
                 var showTopOverflowMenu by remember { mutableStateOf(false) }
-                TopAppBar(
-                    windowInsets = topBarWindowInsets,
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    ),
-                    title = {
-                        Text(
-                            text = stringResource(currentDestination.labelRes),
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    actions = {
-                        when (currentDestination) {
-                            PulseDestination.FOCUS, PulseDestination.TODAY, PulseDestination.SCHEDULE -> {
-                                IconButton(
-                                    onClick = {
-                                        haptics.select()
-                                        currentDestination = PulseDestination.SEARCH
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("top_bar_search_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = "Search tasks"
-                                    )
-                                }
-                            }
-                            PulseDestination.PROJECTS -> {
-                                IconButton(
-                                    onClick = {
-                                        haptics.select()
-                                        editingProject = null
-                                        showProjectEditor = true
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("top_bar_new_project_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = "New Project"
-                                    )
-                                }
-                            }
-                            PulseDestination.SEARCH -> {
-                                IconButton(
-                                    onClick = {
-                                        haptics.select()
-                                        editingWorkItem = null
-                                        pendingWorkItemDraft = null
-                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                        showWorkItemEditor = true
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("top_bar_new_work_item_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = "New Work Item"
-                                    )
-                                }
-                            }
-                        }
-
-                        Box {
-                            IconButton(
-                                onClick = {
-                                    haptics.select()
-                                    showTopOverflowMenu = true
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("top_bar_overflow_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "More actions"
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showTopOverflowMenu,
-                                onDismissRequest = { showTopOverflowMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Quick Capture") },
-                                    leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
-                                    onClick = {
-                                        showTopOverflowMenu = false
-                                        haptics.select()
-                                        quickCaptureDefaultProjectId = null
-                                        showQuickCaptureSheet = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("New Work Item") },
-                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                                    onClick = {
-                                        showTopOverflowMenu = false
-                                        haptics.select()
-                                        editingWorkItem = null
-                                        pendingWorkItemDraft = null
-                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                        showWorkItemEditor = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("New Project") },
-                                    leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                                    onClick = {
-                                        showTopOverflowMenu = false
-                                        haptics.select()
-                                        editingProject = null
-                                        showProjectEditor = true
-                                    }
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text("Settings") },
-                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                                    onClick = {
-                                        showTopOverflowMenu = false
-                                        haptics.select()
-                                        showSettings = true
-                                    }
-                                )
-                            }
-                        }
-
-                        val initials = (user.displayName?.firstOrNull()
-                            ?: user.email?.firstOrNull()
-                            ?: 'T').uppercaseChar().toString()
+                val barActions: @Composable () -> Unit = {
+                    if (!isSearchActive) {
                         IconButton(
                             onClick = {
                                 haptics.select()
-                                showSettings = true
+                                if (currentDestination in PrimaryPulseDestinations) {
+                                    lastPrimaryDestination = currentDestination
+                                }
+                                currentDestination = PulseDestination.SEARCH
                             },
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag("account_menu_button")
+                                .testTag("top_bar_search_button")
                         ) {
-                            GoogleProfileAvatar(
-                                photoUrl = userPhotoUrl,
-                                initials = initials,
-                                size = 34.dp,
-                                contentDescription = "Account and settings"
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search tasks"
                             )
                         }
                     }
-                )
+                    when (currentDestination) {
+                        PulseDestination.PROJECTS -> {
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    editingProject = null
+                                    showProjectEditor = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("top_bar_new_project_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "New project"
+                                )
+                            }
+                        }
+                        PulseDestination.SEARCH -> {
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    editingWorkItem = null
+                                    pendingWorkItemDraft = null
+                                    defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                    showWorkItemEditor = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("top_bar_new_work_item_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "New task"
+                                )
+                            }
+                        }
+                        else -> Unit
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = {
+                                haptics.select()
+                                showTopOverflowMenu = true
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("top_bar_overflow_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More actions"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showTopOverflowMenu,
+                            onDismissRequest = { showTopOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Quick add") },
+                                leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    haptics.select()
+                                    quickCaptureDefaultProjectId = null
+                                    showQuickCaptureSheet = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("New task") },
+                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    haptics.select()
+                                    editingWorkItem = null
+                                    pendingWorkItemDraft = null
+                                    defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                    showWorkItemEditor = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("New project") },
+                                leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    haptics.select()
+                                    editingProject = null
+                                    showProjectEditor = true
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                                onClick = {
+                                    showTopOverflowMenu = false
+                                    haptics.select()
+                                    showSettings = true
+                                }
+                            )
+                        }
+                    }
+
+                    val initials = (user.displayName?.firstOrNull()
+                        ?: user.email?.firstOrNull()
+                        ?: 'T').uppercaseChar().toString()
+                    IconButton(
+                        onClick = {
+                            haptics.select()
+                            showSettings = true
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("account_menu_button")
+                    ) {
+                        GoogleProfileAvatar(
+                            photoUrl = userPhotoUrl,
+                            initials = initials,
+                            size = 34.dp,
+                            contentDescription = "Account and settings"
+                        )
+                    }
+                }
+
+                if (useCollapsingHeader) {
+                    val collapsedFraction = topBarScrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
+                    MediumTopAppBar(
+                        windowInsets = topBarWindowInsets,
+                        scrollBehavior = topBarScrollBehavior,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            scrolledContainerColor = MaterialTheme.colorScheme.background
+                        ),
+                        title = {
+                            Text(
+                                text = stringResource(currentDestination.labelRes),
+                                fontFamily = FrauncesDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = lerp(34.sp, 22.sp, collapsedFraction),
+                                lineHeight = lerp(40.sp, 28.sp, collapsedFraction),
+                                letterSpacing = lerp((-0.6).sp, (-0.2).sp, collapsedFraction),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        actions = { barActions() }
+                    )
+                } else {
+                    TopAppBar(
+                        windowInsets = topBarWindowInsets,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            scrolledContainerColor = MaterialTheme.colorScheme.background
+                        ),
+                        navigationIcon = {
+                            if (isSearchActive) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.select()
+                                        currentDestination = lastPrimaryDestination
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("search_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back"
+                                    )
+                                }
+                            }
+                        },
+                        title = {
+                            Text(
+                                text = stringResource(currentDestination.labelRes),
+                                style = MaterialTheme.typography.headlineSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        actions = { barActions() }
+                    )
+                }
             },
             floatingActionButton = {
-                if (successData != null && !(currentDestination == PulseDestination.PROJECTS && viewingArchivedProjects)) {
+                if (useNavRail && showPrimaryAction) {
                     val fabInteraction = remember { MutableInteractionSource() }
                     val isQuickCaptureFab = userPrefs.useQuickCaptureFab
                     ExtendedFloatingActionButton(
-                        onClick = {
-                            haptics.select()
-                            if (isQuickCaptureFab) {
-                                quickCaptureDefaultProjectId = if (
-                                    currentDestination == PulseDestination.PROJECTS &&
-                                    isProjectDetailOpen &&
-                                    selectedProjectId != null
-                                ) {
-                                    selectedProjectId
-                                } else {
-                                    null
-                                }
-                                showQuickCaptureSheet = true
-                            } else {
-                                editingWorkItem = null
-                                pendingWorkItemDraft = null
-                                defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                showWorkItemEditor = true
-                            }
-                        },
+                        onClick = onPrimaryActionClick,
                         expanded = isFabExpanded,
                         interactionSource = fabInteraction,
                         shape = RoundedCornerShape(24.dp),
@@ -800,12 +828,12 @@ private fun AuthenticatedTaskPulse(
                         icon = {
                             Icon(
                                 imageVector = if (isQuickCaptureFab) Icons.Rounded.Bolt else Icons.Rounded.Add,
-                                contentDescription = if (isQuickCaptureFab) "Quick Capture" else "Add Work Item"
+                                contentDescription = if (isQuickCaptureFab) "Quick add" else "Add task"
                             )
                         },
                         text = {
                             Text(
-                                text = if (isQuickCaptureFab) "Quick Capture" else "Work Item",
+                                text = if (isQuickCaptureFab) "Quick add" else "New task",
                                 style = MaterialTheme.typography.labelLarge
                             )
                         },
@@ -821,10 +849,7 @@ private fun AuthenticatedTaskPulse(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
-                    .then(
-                        if (useNavRail) Modifier.imePadding()
-                        else Modifier.padding(bottom = extraImeBottomPaddingDp)
-                    )
+                    .imePadding()
             ) {
                 when (val state = dashboardState) {
                     UiState.Loading -> {
@@ -1093,6 +1118,79 @@ private fun AuthenticatedTaskPulse(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
+    if (useNavRail) {
+        NavigationSuiteScaffoldLayout(
+            layoutType = NavigationSuiteType.NavigationRail,
+            navigationSuite = {
+                val suiteColors = NavigationSuiteDefaults.colors(
+                    navigationRailContainerColor = Color.Transparent
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    val isCompactHeightRail = configuration.screenHeightDp < 520
+                    Box(
+                        modifier = Modifier
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)
+                            )
+                            .then(
+                                if (isCompactHeightRail) {
+                                    Modifier
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(top = 8.dp, bottom = 8.dp)
+                                } else {
+                                    Modifier.padding(top = 64.dp)
+                                }
+                            )
+                    ) {
+                        NavigationSuite(
+                            layoutType = NavigationSuiteType.NavigationRail,
+                            colors = suiteColors
+                        ) {
+                            PrimaryPulseDestinations.forEach { dest ->
+                                val selected = currentDestination == dest
+                                val label = context.getString(dest.labelRes)
+                                item(
+                                    selected = selected,
+                                    onClick = { selectPrimaryDestination(dest) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = label
+                                        )
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("nav_item_${dest.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            content = scaffoldContent
+        )
+    } else {
+        scaffoldContent()
+        AnimatedVisibility(
+            visible = showFloatingNavBar,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            PulseFloatingNavBar(
+                destinations = PrimaryPulseDestinations,
+                currentDestination = currentDestination,
+                onSelectDestination = selectPrimaryDestination,
+                showActionButton = showPrimaryAction,
+                isQuickCaptureAction = userPrefs.useQuickCaptureFab,
+                onActionClick = onPrimaryActionClick
+            )
+        }
+    }
+
     if (showProjectEditor) {
         ProjectEditorSheet(
             existingProject = editingProject,
@@ -1329,9 +1427,9 @@ private fun DeleteWorkItemExpressiveDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val contextLine = if (projectName.isNotBlank()) {
-                    "This work item under $projectName will be permanently removed from your schedule."
+                    "This task in $projectName will be permanently deleted."
                 } else {
-                    "This work item will be permanently removed from your schedule."
+                    "This task will be permanently deleted."
                 }
                 Text(
                     text = contextLine,
@@ -1353,9 +1451,9 @@ private fun DeleteWorkItemExpressiveDialog(
                             Icon(Icons.Rounded.Warning, contentDescription = null, modifier = Modifier.size(20.dp))
                             Text(
                                 text = if (isRunning) {
-                                    "An active Pomodoro session is currently running on this item and will stop."
+                                    "The active timer will stop."
                                 } else {
-                                    "${TimeFormatting.formatDurationClock(item.elapsedSeconds)} of focused Pomodoro time will be removed."
+                                    "${TimeFormatting.formatDurationClock(item.elapsedSeconds)} logged will be removed."
                                 },
                                 style = MaterialTheme.typography.labelLarge
                             )
@@ -1377,15 +1475,15 @@ private fun DeleteWorkItemExpressiveDialog(
                 ),
                 modifier = Modifier.testTag("confirm_delete_work_item_button")
             ) {
-                Text("Delete Work Item")
+                Text("Delete")
             }
         },
         dismissButton = {
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = onDismiss,
                 shapes = ButtonDefaults.shapes()
             ) {
-                Text("Keep Item")
+                Text("Cancel")
             }
         }
     )

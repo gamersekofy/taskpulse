@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,7 +60,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -73,6 +72,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -86,6 +87,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -123,6 +125,8 @@ import com.example.ui.theme.MintTertiary
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.OnAmberContainer
 import com.example.ui.theme.OnMintContainer
+import com.example.ui.theme.SplitPillEndShape
+import com.example.ui.theme.SplitPillStartShape
 import com.example.ui.theme.cardShapeForGroup
 import com.example.ui.theme.scaledBy
 
@@ -200,23 +204,21 @@ fun LiveSessionHeroCard(
     }
 
     val connectedCards = LocalConnectedListCards.current
+    val heroContainerColor by animateColorAsState(
+        targetValue = if (isRunning) {
+            lerp(MaterialTheme.colorScheme.surfaceContainer, accentColor, if (darkTheme) 0.16f else 0.10f)
+        } else {
+            lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.primaryContainer, if (darkTheme) 0.18f else 0.25f)
+        },
+        label = "live_hero_bg"
+    )
     Card(
         shape = cardShapeForGroup(
             position = CardGroupPosition.SINGLE,
             connected = connectedCards,
             standardCornerRadius = density.cardCornerRadius
         ),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isRunning) {
-                MaterialTheme.colorScheme.surfaceContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            }
-        ),
-        border = BorderStroke(
-            width = if (isRunning) 1.5.dp else if (connectedCards) 0.75.dp else 1.dp,
-            color = if (isRunning) accentColor.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outlineVariant
-        ),
+        colors = CardDefaults.cardColors(containerColor = heroContainerColor),
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onInspectItem)
@@ -232,10 +234,10 @@ fun LiveSessionHeroCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val phaseHeader = when {
-                    !isRunning && isBreak -> "BREAK ${snap.currentPeriodIndex} PAUSED"
-                    !isRunning -> "WORK ${snap.currentPeriodIndex} OF ${snap.totalWorkPeriods} • PAUSED"
-                    isBreak -> "BREAK ${snap.currentPeriodIndex} OF ${snap.totalBreakCount.coerceAtLeast(1L)}"
-                    else -> "WORK ${snap.currentPeriodIndex} OF ${snap.totalWorkPeriods}"
+                    !isRunning && isBreak -> "Break ${snap.currentPeriodIndex} • Paused"
+                    !isRunning -> "Work ${snap.currentPeriodIndex}/${snap.totalWorkPeriods} • Paused"
+                    isBreak -> "Break ${snap.currentPeriodIndex}/${snap.totalBreakCount.coerceAtLeast(1L)}"
+                    else -> "Work ${snap.currentPeriodIndex}/${snap.totalWorkPeriods}"
                 }
                 Text(
                     text = phaseHeader,
@@ -306,7 +308,7 @@ fun LiveSessionHeroCard(
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = if (snap.overtimeSeconds > 0L) "OVERTIME" else if (isBreak) "REST LEFT" else "PERIOD LEFT",
+                        text = if (snap.overtimeSeconds > 0L) "Overtime" else if (isBreak) "Break left" else "Left",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -368,9 +370,9 @@ fun LiveSessionHeroCard(
                     Column {
                         Text(
                             text = when {
-                                snap.overtimeSeconds > 0L -> "OVERTIME"
-                                isBreak -> "REST REMAINING"
-                                else -> "WORK PERIOD REMAINING"
+                                snap.overtimeSeconds > 0L -> "Overtime"
+                                isBreak -> "Break left"
+                                else -> "Left"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (snap.overtimeSeconds > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
@@ -388,12 +390,17 @@ fun LiveSessionHeroCard(
 
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "${TimeFormatting.formatDurationClock(elapsedWork)} focused",
+                            text = "${TimeFormatting.formatDurationClock(elapsedWork)} done",
                             style = MonoBadgeStyle.scaledBy(fontScale),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${snap.totalWorkPeriods}×${item.effectiveWorkMinutes}m focus • ${snap.totalBreakCount}×${item.effectiveBreakMinutes}m rest",
+                            text = buildString {
+                                append("${snap.totalWorkPeriods}×${item.effectiveWorkMinutes}m")
+                                if (snap.totalBreakCount > 0L) {
+                                    append(" • ${snap.totalBreakCount}×${item.effectiveBreakMinutes}m break")
+                                }
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -419,73 +426,85 @@ fun LiveSessionHeroCard(
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val toggleInteraction = remember { MutableInteractionSource() }
-                Button(
-                    onClick = {
-                        haptics.confirm()
-                        onTogglePauseResume()
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                    interactionSource = toggleInteraction,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentColor,
-                        contentColor = onAccentColor
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .bouncyPressScale(toggleInteraction)
-                        .testTag("hero_toggle_pause_button")
+                val hasNext = snap.nextSlot != null
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isRunning) "Pause" else "Resume",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-
-                if (snap.nextSlot != null) {
-                    val nextInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    val toggleInteraction = remember { MutableInteractionSource() }
+                    Button(
                         onClick = {
-                            haptics.select()
-                            onAdvancePhase()
+                            haptics.confirm()
+                            onTogglePauseResume()
                         },
-                        shapes = ButtonDefaults.shapes(),
-                        interactionSource = nextInteraction,
+                        shape = if (hasNext) SplitPillStartShape else CircleShape,
+                        interactionSource = toggleInteraction,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = onAccentColor
+                        ),
+                        contentPadding = PaddingValues(horizontal = 18.dp),
                         modifier = Modifier
                             .height(48.dp)
-                            .bouncyPressScale(nextInteraction)
-                            .testTag("hero_next_phase_button")
+                            .bouncyPressScale(toggleInteraction)
+                            .testTag("hero_toggle_pause_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.SkipNext,
+                            imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (isBreak) "Skip Break" else "Next Period",
+                            text = if (isRunning) "Pause" else "Resume",
                             style = MaterialTheme.typography.labelLarge
                         )
+                    }
+
+                    if (hasNext) {
+                        val nextInteraction = remember { MutableInteractionSource() }
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.select()
+                                onAdvancePhase()
+                            },
+                            shape = SplitPillEndShape,
+                            interactionSource = nextInteraction,
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .bouncyPressScale(nextInteraction)
+                                .testTag("hero_next_phase_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isBreak) "Skip" else "Next",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
                 }
 
                 val completeInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = {
                         haptics.confirm()
                         onComplete()
                     },
                     shapes = ButtonDefaults.shapes(),
                     interactionSource = completeInteraction,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     modifier = Modifier
                         .height(48.dp)
                         .bouncyPressScale(completeInteraction)
@@ -497,7 +516,7 @@ fun LiveSessionHeroCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Complete", style = MaterialTheme.typography.labelLarge)
+                    Text("Done", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -554,13 +573,13 @@ fun LiveUpdateStatusChip(
         !hasPermission -> listOf(
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer,
-            "Enable Live Alerts",
+            "Enable alerts",
             Icons.Rounded.NotificationsOff
         )
         isAndroid16OrAbove && !canPostPromoted -> listOf(
             if (darkTheme) DarkAmberContainer else AmberContainer,
             if (darkTheme) DarkOnAmberContainer else OnAmberContainer,
-            "Allow Live Updates",
+            "Allow live timer",
             Icons.Rounded.Settings
         )
         else -> return
@@ -616,6 +635,7 @@ fun WorkItemExpressiveCard(
     onDelete: (() -> Unit)? = null,
     readOnly: Boolean = false,
     compactMetadata: Boolean = false,
+    hideTodayAnytime: Boolean = false,
     cardPosition: CardGroupPosition = CardGroupPosition.SINGLE,
     modifier: Modifier = Modifier
 ) {
@@ -655,39 +675,79 @@ fun WorkItemExpressiveCard(
         label = "item_progress"
     )
     val overdueContainerTint = lerp(
-        MaterialTheme.colorScheme.surfaceContainerLow,
+        MaterialTheme.colorScheme.surfaceContainer,
         MaterialTheme.colorScheme.errorContainer,
-        0.18f
+        if (darkTheme) 0.34f else 0.28f
+    )
+    val runningContainerTint = lerp(
+        MaterialTheme.colorScheme.surfaceContainerHigh,
+        accent,
+        if (darkTheme) 0.16f else 0.10f
     )
     val cardColor by animateColorAsState(
         targetValue = when {
-            isRunning -> MaterialTheme.colorScheme.surfaceContainer
-            isDone -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f)
+            isRunning -> runningContainerTint
+            isDone -> MaterialTheme.colorScheme.surfaceContainerLow
             isOverdue -> overdueContainerTint
-            else -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> MaterialTheme.colorScheme.surfaceContainer
         },
         label = "card_bg"
     )
+    val progressFillColor = accent.copy(alpha = if (darkTheme) 0.14f else 0.10f)
+    val hasActiveProgress = isRunning || item.phaseElapsedSeconds > 0L || item.elapsedSeconds > 0L
+    val context = LocalContext.current
+    val is24Hour = TimeFormatting.is24Hour(context)
+    val scheduleMissed = isOverdue && item.scheduledStartMillis > 0L && item.scheduledStartMillis < startOfTodayMillis
+    val formattedSchedule = if (item.scheduledStartMillis > 0L) {
+        TimeFormatting.formatScheduleWindow(
+            startMillis = item.scheduledStartMillis,
+            durationMinutes = item.totalPomodoroMinutes,
+            nowMillis = nowMillis,
+            scheduleHasTime = item.scheduleHasTime,
+            is24Hour = is24Hour
+        )
+    } else {
+        null
+    }
+    val isRedundantTodayAnytime = hideTodayAnytime &&
+        item.scheduledStartMillis > 0L &&
+        !item.scheduleHasTime &&
+        SharedTimeFormatting.isSameDay(item.scheduledStartMillis, nowMillis)
+    val inlineSubtitle = remember(
+        project?.name,
+        formattedSchedule,
+        isRedundantTodayAnytime,
+        scheduleMissed,
+        snap.totalWorkPeriods,
+        item.effectiveWorkMinutes,
+        item.isRecurring,
+        hasActiveProgress,
+        isDone
+    ) {
+        buildList {
+            add(project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME)
+            if (formattedSchedule != null && !isRedundantTodayAnytime && !scheduleMissed) {
+                add(formattedSchedule)
+            }
+            if (!hasActiveProgress || isDone) {
+                val mins = snap.totalWorkPeriods * item.effectiveWorkMinutes
+                if (snap.totalWorkPeriods > 1L) {
+                    add("${snap.totalWorkPeriods}×${item.effectiveWorkMinutes}m")
+                } else {
+                    add("${mins}m")
+                }
+            }
+            if (item.isRecurring) {
+                add(item.recurrenceSummary())
+            }
+        }.joinToString(" • ")
+    }
 
     var showContextMenu by remember { mutableStateOf(false) }
 
     Card(
         shape = cardShape,
         colors = CardDefaults.cardColors(containerColor = cardColor),
-        border = BorderStroke(
-            width = when {
-                isRunning -> 1.5.dp
-                isOverdue -> 1.25.dp
-                connectedCards -> 0.75.dp
-                else -> 1.dp
-            },
-            color = when {
-                isRunning -> accent.copy(alpha = 0.8f)
-                isOverdue -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
-                connectedCards -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
@@ -708,7 +768,17 @@ fun WorkItemExpressiveCard(
             .testTag("work_item_card_${item.id}")
     ) {
             Column(
-                modifier = Modifier.padding(density.cardPadding),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        if (!isDone && progress > 0.005f) {
+                            drawRect(
+                                color = progressFillColor,
+                                size = Size(size.width * progress.coerceIn(0f, 1f), size.height)
+                            )
+                        }
+                    }
+                    .padding(density.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
             ) {
                 Row(
@@ -755,9 +825,9 @@ fun WorkItemExpressiveCard(
                             )
                             if (!compactMetadata) {
                                 Text(
-                                    text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (project != null) accent else MaterialTheme.colorScheme.primary,
+                                    text = inlineSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -819,7 +889,7 @@ fun WorkItemExpressiveCard(
                             ) {
                                 if (!readOnly && !isDone) {
                                     DropdownMenuItem(
-                                        text = { Text(if (isRunning) "Pause Pomodoro" else "Start Work Period") },
+                                        text = { Text(if (isRunning) "Pause timer" else "Start timer") },
                                         leadingIcon = {
                                             Icon(
                                                 if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -834,7 +904,7 @@ fun WorkItemExpressiveCard(
                                     )
                                     if (onAdvancePhase != null && snap.nextSlot != null) {
                                         DropdownMenuItem(
-                                            text = { Text(if (isBreak) "Skip Break" else "Next Pomodoro Period") },
+                                            text = { Text(if (isBreak) "Skip break" else "Next period") },
                                             leadingIcon = { Icon(Icons.Rounded.SkipNext, contentDescription = null) },
                                             onClick = {
                                                 showContextMenu = false
@@ -844,7 +914,7 @@ fun WorkItemExpressiveCard(
                                         )
                                     }
                                     DropdownMenuItem(
-                                        text = { Text("Mark Completed") },
+                                        text = { Text("Complete") },
                                         leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
                                         onClick = {
                                             showContextMenu = false
@@ -854,7 +924,7 @@ fun WorkItemExpressiveCard(
                                     )
                                 } else if (!readOnly && isDone) {
                                     DropdownMenuItem(
-                                        text = { Text("Reopen Work Item") },
+                                        text = { Text("Reopen") },
                                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                                         onClick = {
                                             showContextMenu = false
@@ -865,7 +935,7 @@ fun WorkItemExpressiveCard(
                                 }
 
                                 DropdownMenuItem(
-                                    text = { Text("View Details") },
+                                    text = { Text("Details") },
                                     leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                                     onClick = {
                                         showContextMenu = false
@@ -886,7 +956,7 @@ fun WorkItemExpressiveCard(
 
                                 if (!readOnly && onPostpone != null && !isDone) {
                                     DropdownMenuItem(
-                                        text = { Text("Postpone +1 Day") },
+                                        text = { Text("Move to tomorrow") },
                                         leadingIcon = { Icon(Icons.Rounded.EventRepeat, contentDescription = null) },
                                         onClick = {
                                             showContextMenu = false
@@ -931,153 +1001,149 @@ fun WorkItemExpressiveCard(
                     }
                 }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(density.chipHorizontalSpacing),
-                    verticalArrangement = Arrangement.spacedBy(density.chipVerticalSpacing)
-                ) {
-                    if (isOverdue && !isDeadlineOverdue) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.testTag("overdue_badge_${item.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                val boundBadge = if (!compactMetadata && item.isRecurring) item.recurrenceBoundBadge() else null
+                val showBadgeRow = compactMetadata ||
+                    (isOverdue && !isDeadlineOverdue) ||
+                    (formattedSchedule != null && scheduleMissed) ||
+                    (hasActiveProgress && !isDone) ||
+                    boundBadge != null ||
+                    item.deadlineMillis > 0L ||
+                    (item.priorityEnum == WorkPriority.HIGH && !isDone)
+
+                if (showBadgeRow) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(density.chipHorizontalSpacing),
+                        verticalArrangement = Arrangement.spacedBy(density.chipVerticalSpacing),
+                        modifier = if (!compactMetadata) Modifier.padding(start = 48.dp) else Modifier
+                    ) {
+                        if (isOverdue && !isDeadlineOverdue) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.testTag("overdue_badge_${item.id}")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Overdue",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (formattedSchedule != null && (compactMetadata || scheduleMissed)) {
+                            val scheduleBg = if (scheduleMissed) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
+                            val scheduleFg = if (scheduleMissed) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            if (compactMetadata) {
+                                CompactIconMetaPill(
+                                    icon = Icons.Rounded.Schedule,
+                                    contentDescription = formattedSchedule,
+                                    containerColor = scheduleBg,
+                                    contentColor = scheduleFg,
+                                    modifier = Modifier.testTag("compact_schedule_pill_${item.id}")
                                 )
-                                Text(
-                                    text = "Overdue",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                            } else {
+                                MetaPill(
+                                    icon = Icons.Rounded.Schedule,
+                                    text = formattedSchedule,
+                                    containerColor = scheduleBg,
+                                    contentColor = scheduleFg
                                 )
                             }
                         }
-                    }
 
-                    if (item.scheduledStartMillis > 0L) {
-                        val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
-                        val scheduleMissed = isOverdue && item.scheduledStartMillis < startOfTodayMillis
-                        val formattedSchedule = TimeFormatting.formatScheduleWindow(
-                            startMillis = item.scheduledStartMillis,
-                            durationMinutes = item.totalPomodoroMinutes,
-                            nowMillis = nowMillis,
-                            scheduleHasTime = item.scheduleHasTime,
-                            is24Hour = is24Hour
-                        )
-                        val scheduleBg = if (scheduleMissed) {
-                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                        val scheduleFg = if (scheduleMissed) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        if (compactMetadata) {
-                            CompactIconMetaPill(
-                                icon = Icons.Rounded.Schedule,
-                                contentDescription = formattedSchedule,
-                                containerColor = scheduleBg,
-                                contentColor = scheduleFg,
-                                modifier = Modifier.testTag("compact_schedule_pill_${item.id}")
-                            )
-                        } else {
+                        if (compactMetadata || (hasActiveProgress && !isDone)) {
+                            val timerBg = when {
+                                isRunning && isBreak -> if (darkTheme) DarkMintContainer else MintContainer
+                                isRunning -> MaterialTheme.colorScheme.primaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
+                            val timerFg = when {
+                                isRunning && isBreak -> if (darkTheme) DarkOnMintContainer else OnMintContainer
+                                isRunning -> MaterialTheme.colorScheme.onPrimaryContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                             MetaPill(
-                                icon = Icons.Rounded.Schedule,
-                                text = formattedSchedule,
-                                containerColor = scheduleBg,
-                                contentColor = scheduleFg
+                                icon = if (isRunning && isBreak) Icons.Rounded.Coffee else Icons.Rounded.Timer,
+                                text = when {
+                                    compactMetadata && hasActiveProgress ->
+                                        TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
+                                    compactMetadata ->
+                                        "${snap.totalWorkPeriods}×${item.effectiveWorkMinutes}m"
+                                    isRunning && isBreak ->
+                                        "Break ${snap.currentPeriodIndex} • ${TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)}"
+                                    else ->
+                                        "${snap.currentPeriodIndex}/${snap.totalWorkPeriods} • ${TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)}"
+                                },
+                                containerColor = timerBg,
+                                contentColor = timerFg
                             )
                         }
-                    }
 
-                    MetaPill(
-                        icon = if (isRunning && isBreak) Icons.Rounded.Coffee else Icons.Rounded.Timer,
-                        text = when {
-                            compactMetadata && (isRunning || item.phaseElapsedSeconds > 0L || item.elapsedSeconds > 0L) ->
-                                TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
-                            compactMetadata ->
-                                "${snap.totalWorkPeriods}×${item.effectiveWorkMinutes}m"
-                            isRunning && isBreak ->
-                                "Break ${snap.currentPeriodIndex} • ${TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)} left"
-                            isRunning || item.phaseElapsedSeconds > 0L || item.elapsedSeconds > 0L ->
-                                "Work ${snap.currentPeriodIndex}/${snap.totalWorkPeriods} • ${TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)} left"
-                            else ->
-                                "${snap.totalWorkPeriods}×${item.effectiveWorkMinutes}m" +
-                                    if (snap.totalBreakCount > 0L) " + ${snap.totalBreakCount}×${item.effectiveBreakMinutes}m rest" else ""
-                        }
-                    )
-
-                    if (item.isRecurring) {
-                        if (compactMetadata) {
+                        if (compactMetadata && item.isRecurring) {
                             CompactIconMetaPill(
                                 icon = Icons.Rounded.Repeat,
                                 contentDescription = item.recurrenceSummary(),
                                 modifier = Modifier.testTag("compact_repeat_pill_${item.id}")
                             )
-                        } else {
+                        } else if (boundBadge != null) {
                             MetaPill(
-                                icon = Icons.Rounded.Repeat,
-                                text = item.recurrenceSummary()
+                                icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.EventRepeat,
+                                text = boundBadge,
+                                containerColor = if (item.recurrenceSeriesFinished) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (item.recurrenceSeriesFinished) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.testTag("recurrence_bound_badge_${item.id}")
                             )
-                            item.recurrenceBoundBadge()?.let { boundLabel ->
-                                MetaPill(
-                                    icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.EventRepeat,
-                                    text = boundLabel,
-                                    containerColor = if (item.recurrenceSeriesFinished) {
-                                        MaterialTheme.colorScheme.tertiaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    contentColor = if (item.recurrenceSeriesFinished) {
-                                        MaterialTheme.colorScheme.onTertiaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.testTag("recurrence_bound_badge_${item.id}")
+                        }
+
+                        DeadlineBadge(
+                            deadlineMillis = item.deadlineMillis,
+                            nowMillis = nowMillis,
+                            isDone = isDone,
+                            modifier = if (isDeadlineOverdue) Modifier.testTag("overdue_badge_${item.id}") else Modifier
+                        )
+
+                        if (item.priorityEnum == WorkPriority.HIGH && !isDone) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ) {
+                                Text(
+                                    text = "Urgent",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
                     }
-
-                    DeadlineBadge(
-                        deadlineMillis = item.deadlineMillis,
-                        nowMillis = nowMillis,
-                        isDone = isDone,
-                        modifier = if (isDeadlineOverdue) Modifier.testTag("overdue_badge_${item.id}") else Modifier
-                    )
-
-                    if (item.priorityEnum == WorkPriority.HIGH && !isDone) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ) {
-                            Text(
-                                text = "Urgent",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
                 }
-
-                LinearWavyProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp),
-                    color = if (isDone) mintTone else accent,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    amplitude = { p -> if (isRunning && p > 0f && p < 1f) 1f else 0f }
-                )
             }
         }
 }
@@ -1336,8 +1402,8 @@ fun EmptyStateCard(
     val haptics = rememberExpressiveHaptics()
     val actionInteraction = remember { MutableInteractionSource() }
     Card(
-        shape = RoundedCornerShape(30.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -1353,20 +1419,22 @@ fun EmptyStateCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth(0.72f)
-                    .height(155.dp)
+                    .height(150.dp)
                     .clip(RoundedCornerShape(24.dp))
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
             if (!actionLabel.isNullOrBlank() && onAction != null) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = {
                         haptics.select()
                         onAction()

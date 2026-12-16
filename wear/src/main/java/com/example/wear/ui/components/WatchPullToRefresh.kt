@@ -9,8 +9,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,12 +61,11 @@ import kotlin.math.sin
 fun WatchContainedLoadingIndicator(
     isRefreshing: Boolean,
     pullFraction: Float = 1f,
-    size: Dp = 40.dp,
+    size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
     val containerColor = MaterialTheme.colorScheme.primaryContainer
     val indicatorColor = MaterialTheme.colorScheme.onPrimaryContainer
-    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
     val infiniteTransition = rememberInfiniteTransition(label = "watch_contained_loader")
     val spinDeg by infiniteTransition.animateFloat(
@@ -101,7 +100,6 @@ fun WatchContainedLoadingIndicator(
             .size(size)
             .clip(CircleShape)
             .background(containerColor)
-            .border(1.dp, borderColor, CircleShape)
             .semantics { contentDescription = "Refreshing tasks" },
         contentAlignment = Alignment.Center
     ) {
@@ -159,142 +157,153 @@ fun WatchPullToRefreshContainer(
         return
     }
 
-    val haptics = rememberWatchHaptics()
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val triggerPx = with(density) { 52.dp.toPx() }
-    val maxPullPx = triggerPx * 1.45f
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val haptics = rememberWatchHaptics()
+        val density = LocalDensity.current
+        val scope = rememberCoroutineScope()
+        val containerHeightPx = with(density) { maxHeight.toPx() }
+        val indicatorSize = 44.dp
+        val indicatorSizePx = with(density) { indicatorSize.toPx() }
+        val triggerPx = (containerHeightPx * 0.57f).coerceAtLeast(with(density) { 96.dp.toPx() })
+        val maxPullPx = triggerPx * 1.18f
 
-    val pullOffset = remember { Animatable(0f) }
-    var isTouchDragging by remember { mutableStateOf(false) }
-    var lastRotaryEventMs by remember { mutableLongStateOf(0L) }
-    var thresholdHapticPlayed by remember { mutableStateOf(false) }
+        val pullOffset = remember { Animatable(0f) }
+        var isTouchDragging by remember { mutableStateOf(false) }
+        var lastRotaryEventMs by remember { mutableLongStateOf(0L) }
+        var thresholdHapticPlayed by remember { mutableStateOf(false) }
 
-    val latestRefreshing by rememberUpdatedState(isRefreshing)
-    val latestOnRefresh by rememberUpdatedState(onRefresh)
+        val latestRefreshing by rememberUpdatedState(isRefreshing)
+        val latestOnRefresh by rememberUpdatedState(onRefresh)
 
-    LaunchedEffect(lastRotaryEventMs, isTouchDragging, latestRefreshing) {
-        if (!isTouchDragging && !latestRefreshing && pullOffset.value > 0f) {
-            delay(360L)
+        LaunchedEffect(lastRotaryEventMs, isTouchDragging, latestRefreshing) {
             if (!isTouchDragging && !latestRefreshing && pullOffset.value > 0f) {
+                delay(360L)
+                if (!isTouchDragging && !latestRefreshing && pullOffset.value > 0f) {
+                    thresholdHapticPlayed = false
+                    pullOffset.animateTo(0f, tween(220))
+                }
+            }
+        }
+
+        LaunchedEffect(isRefreshing) {
+            if (isRefreshing) {
                 thresholdHapticPlayed = false
-                pullOffset.animateTo(0f, tween(220))
+                pullOffset.snapTo(0f)
             }
         }
-    }
 
-    LaunchedEffect(isRefreshing) {
-        if (isRefreshing) {
-            thresholdHapticPlayed = false
-            pullOffset.snapTo(0f)
-        }
-    }
-
-    val nestedScrollConnection = remember(listState, triggerPx, maxPullPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (latestRefreshing || source != NestedScrollSource.UserInput) return Offset.Zero
-                if (pullOffset.value > 0f && available.y < 0f) {
-                    val consumedY = available.y.coerceAtLeast(-pullOffset.value)
-                    val next = (pullOffset.value + consumedY).coerceAtLeast(0f)
-                    if (next < triggerPx) thresholdHapticPlayed = false
-                    scope.launch { pullOffset.snapTo(next) }
-                    return Offset(0f, consumedY)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (latestRefreshing || source != NestedScrollSource.UserInput) return Offset.Zero
-                if (available.y > 0f && !listState.canScrollBackward) {
-                    isTouchDragging = true
-                    val next = (pullOffset.value + available.y * 0.55f).coerceIn(0f, maxPullPx)
-                    if (next >= triggerPx && !thresholdHapticPlayed) {
-                        thresholdHapticPlayed = true
-                        haptics.select()
-                    }
-                    scope.launch { pullOffset.snapTo(next) }
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                isTouchDragging = false
-                if (!latestRefreshing && pullOffset.value >= triggerPx) {
-                    thresholdHapticPlayed = false
-                    pullOffset.snapTo(0f)
-                    haptics.confirm()
-                    latestOnRefresh()
-                } else if (pullOffset.value > 0f) {
-                    thresholdHapticPlayed = false
-                    pullOffset.animateTo(0f, tween(200))
-                }
-                return Velocity.Zero
-            }
-        }
-    }
-
-    val pullFraction = (pullOffset.value / triggerPx).coerceIn(0f, 1.35f)
-    val showIndicator = isRefreshing || pullFraction > 0.04f
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(nestedScrollConnection)
-            .onPreRotaryScrollEvent { event ->
-                if (latestRefreshing) return@onPreRotaryScrollEvent false
-                val delta = event.verticalScrollPixels
-                if (pullOffset.value > 0f && delta > 0f) {
-                    val next = (pullOffset.value - delta * 0.75f).coerceAtLeast(0f)
-                    if (next < triggerPx) thresholdHapticPlayed = false
-                    lastRotaryEventMs = event.uptimeMillis
-                    scope.launch { pullOffset.snapTo(next) }
-                    return@onPreRotaryScrollEvent true
-                }
-                if (delta < 0f && !listState.canScrollBackward) {
-                    val next = (pullOffset.value + (-delta) * 0.75f).coerceIn(0f, maxPullPx)
-                    lastRotaryEventMs = event.uptimeMillis
-                    if (next >= triggerPx) {
-                        thresholdHapticPlayed = false
-                        haptics.confirm()
-                        scope.launch { pullOffset.snapTo(0f) }
-                        latestOnRefresh()
-                    } else {
+        val nestedScrollConnection = remember(listState, triggerPx, maxPullPx) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (latestRefreshing || source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (pullOffset.value > 0f && available.y < 0f) {
+                        val consumedY = available.y.coerceAtLeast(-pullOffset.value)
+                        val next = (pullOffset.value + consumedY).coerceAtLeast(0f)
+                        if (next < triggerPx) thresholdHapticPlayed = false
                         scope.launch { pullOffset.snapTo(next) }
+                        return Offset(0f, consumedY)
                     }
-                    return@onPreRotaryScrollEvent true
+                    return Offset.Zero
                 }
-                false
-            }
-    ) {
-        content()
 
-        if (showIndicator) {
-            val scale = if (isRefreshing) 1f else pullFraction.coerceIn(0.4f, 1f)
-            val translateY = with(density) {
-                if (isRefreshing) 24.dp.toPx() else (pullFraction.coerceIn(0f, 1.2f) * 28.dp.toPx())
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 4.dp)
-                    .graphicsLayer {
-                        translationY = translateY
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = if (isRefreshing) 1f else (pullFraction * 1.4f).coerceIn(0f, 1f)
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset {
+                    if (latestRefreshing || source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (available.y > 0f && !listState.canScrollBackward) {
+                        isTouchDragging = true
+                        val next = (pullOffset.value + available.y * 0.85f).coerceIn(0f, maxPullPx)
+                        if (next >= triggerPx && !thresholdHapticPlayed) {
+                            thresholdHapticPlayed = true
+                            haptics.select()
+                        }
+                        scope.launch { pullOffset.snapTo(next) }
+                        return Offset(0f, available.y)
                     }
-                    .testTag("watch_pull_to_refresh_indicator")
-            ) {
-                WatchContainedLoadingIndicator(
-                    isRefreshing = isRefreshing,
-                    pullFraction = pullFraction
-                )
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    isTouchDragging = false
+                    if (!latestRefreshing && pullOffset.value >= triggerPx) {
+                        thresholdHapticPlayed = false
+                        pullOffset.snapTo(0f)
+                        haptics.confirm()
+                        latestOnRefresh()
+                    } else if (pullOffset.value > 0f) {
+                        thresholdHapticPlayed = false
+                        pullOffset.animateTo(0f, tween(200))
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+
+        val pullFraction = (pullOffset.value / triggerPx).coerceIn(0f, 1.18f)
+        val showIndicator = isRefreshing || pullFraction > 0.04f
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(nestedScrollConnection)
+                .onPreRotaryScrollEvent { event ->
+                    if (latestRefreshing) return@onPreRotaryScrollEvent false
+                    val delta = event.verticalScrollPixels
+                    if (pullOffset.value > 0f && delta > 0f) {
+                        val next = (pullOffset.value - delta * 0.55f).coerceAtLeast(0f)
+                        if (next < triggerPx) thresholdHapticPlayed = false
+                        lastRotaryEventMs = event.uptimeMillis
+                        scope.launch { pullOffset.snapTo(next) }
+                        return@onPreRotaryScrollEvent true
+                    }
+                    if (delta < 0f && !listState.canScrollBackward) {
+                        val next = (pullOffset.value + (-delta) * 0.55f).coerceIn(0f, maxPullPx)
+                        lastRotaryEventMs = event.uptimeMillis
+                        if (next >= triggerPx) {
+                            thresholdHapticPlayed = false
+                            haptics.confirm()
+                            scope.launch { pullOffset.snapTo(0f) }
+                            latestOnRefresh()
+                        } else {
+                            scope.launch { pullOffset.snapTo(next) }
+                        }
+                        return@onPreRotaryScrollEvent true
+                    }
+                    false
+                }
+        ) {
+            content()
+
+            if (showIndicator) {
+                val scale = if (isRefreshing) 1f else pullFraction.coerceIn(0.45f, 1f)
+                val topPadPx = with(density) { 4.dp.toPx() }
+                val centerY = (containerHeightPx * 0.50f - indicatorSizePx / 2f - topPadPx).coerceAtLeast(0f)
+                val dockY = (containerHeightPx * 0.17f - topPadPx).coerceAtLeast(with(density) { 24.dp.toPx() })
+                val translateY = if (isRefreshing) {
+                    dockY
+                } else {
+                    centerY * pullFraction.coerceIn(0f, 1.08f)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 4.dp)
+                        .graphicsLayer {
+                            translationY = translateY
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = if (isRefreshing) 1f else (pullFraction * 1.4f).coerceIn(0f, 1f)
+                        }
+                        .testTag("watch_pull_to_refresh_indicator")
+                ) {
+                    WatchContainedLoadingIndicator(
+                        isRefreshing = isRefreshing,
+                        pullFraction = pullFraction,
+                        size = indicatorSize
+                    )
+                }
             }
         }
     }

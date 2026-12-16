@@ -6,7 +6,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -213,11 +212,6 @@ private fun FilterChoiceCard(
                 MaterialTheme.colorScheme.surfaceContainerHigh
             }
         ),
-        border = if (selected) {
-            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            null
-        },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("widget_filter_${filter.name.lowercase()}")

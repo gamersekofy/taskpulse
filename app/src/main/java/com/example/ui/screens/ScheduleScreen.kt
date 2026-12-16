@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -237,7 +236,7 @@ fun ScheduleScreen(
     val attentionSubtitle = remember(overdueItems.size, unscheduledAndLaterItems.size, keepOverdueOnOriginalDate) {
         when {
             overdueItems.isEmpty() && unscheduledAndLaterItems.isEmpty() ->
-                if (keepOverdueOnOriginalDate) "No unscheduled items" else "Everything on your schedule is on track"
+                if (keepOverdueOnOriginalDate) "No unscheduled tasks" else "Nothing overdue"
             else -> buildList {
                 if (overdueItems.isNotEmpty()) add("${overdueItems.size} overdue")
                 if (unscheduledAndLaterItems.isNotEmpty()) add("${unscheduledAndLaterItems.size} unscheduled")
@@ -378,8 +377,7 @@ fun ScheduleScreen(
                 ) {
                     Card(
                         shape = RoundedCornerShape(density.cardCornerRadius),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         IntegratedScheduleCalendar(
@@ -508,7 +506,7 @@ fun ScheduleScreen(
                     if (attentionCount == 0) {
                         EmptyStateCard(
                             title = "All caught up",
-                            subtitle = "No overdue or unscheduled work items right now."
+                            subtitle = "No overdue or unscheduled tasks."
                         )
                     }
                 }
@@ -579,8 +577,7 @@ fun ScheduleScreen(
                 ) {
                     Card(
                         shape = RoundedCornerShape(density.cardCornerRadius),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         IntegratedScheduleCalendar(
@@ -727,7 +724,7 @@ fun ScheduleScreen(
                             start = density.screenHorizontalPadding,
                             end = density.screenHorizontalPadding,
                             top = density.screenTopPadding,
-                            bottom = 96.dp
+                            bottom = 132.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(timelineSpacing)
                     ) {

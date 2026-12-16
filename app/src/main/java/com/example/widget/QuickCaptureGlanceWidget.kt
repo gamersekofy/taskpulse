@@ -101,7 +101,7 @@ private fun QuickCaptureWidgetRoot() {
         ) {
             if (isTall) {
                 WidgetBrandRow(
-                    title = "Quick Capture",
+                    title = "Quick add",
                     trailingChip = null,
                     showRefresh = false,
                     iconRes = R.drawable.ic_widget_sparkle
@@ -131,7 +131,7 @@ private fun QuickCaptureWidgetRoot() {
                     )
                     Spacer(modifier = GlanceModifier.width(8.dp))
                     Text(
-                        text = "Add task tomorrow due Fri #math...",
+                        text = "Add a task...",
                         style = TextStyle(
                             color = GlanceTheme.colors.onSurfaceVariant,
                             fontSize = 12.sp,
@@ -154,7 +154,7 @@ private fun QuickCaptureWidgetRoot() {
             if (isTall) {
                 Spacer(modifier = GlanceModifier.height(6.dp))
                 Text(
-                    text = "Tap bar to dictate or type • Tap New for full editor",
+                    text = "Tap to add quickly, or New for details",
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 11.sp
