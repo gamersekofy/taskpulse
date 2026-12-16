@@ -43,6 +43,19 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
+// Expressive display families used in the 4-card wallet task switcher loop
+val BungeeInlineFamily = FontFamily(
+    Font(R.font.bungee_inline, FontWeight.Normal)
+)
+
+val PacificoScriptFamily = FontFamily(
+    Font(R.font.pacifico, FontWeight.Normal)
+)
+
+val InstrumentSerifFamily = FontFamily(
+    Font(R.font.instrument_serif, FontWeight.Normal)
+)
+
 val CountdownCondensedLargeStyle = TextStyle(
     fontFamily = AntonioCondensedFamily,
     fontWeight = FontWeight.Bold,

@@ -82,6 +82,7 @@ data class UserPreferences(
     val themeColorPreset: AppThemeColorPreset = AppThemeColorPreset.DYNAMIC,
     val spacingDensity: UiDensityMode = UiDensityMode.RELAXED,
     val groupedListCards: Boolean = true,
+    val floatingNavBarBlur: Boolean = false,
     val fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM,
     val useQuickCaptureFab: Boolean = false,
     val workloadSuggestionsEnabled: Boolean = true,
@@ -105,6 +106,7 @@ class AppPreferencesStore(private val context: Context) {
         val THEME_COLOR_PRESET = stringPreferencesKey("theme_color_preset")
         val SPACING_DENSITY = stringPreferencesKey("spacing_density")
         val GROUPED_LIST_CARDS = booleanPreferencesKey("grouped_list_cards")
+        val FLOATING_NAV_BAR_BLUR = booleanPreferencesKey("floating_nav_bar_blur")
         val FONT_SIZE_PRESET = stringPreferencesKey("font_size_preset")
         val USE_QUICK_CAPTURE_FAB = booleanPreferencesKey("use_quick_capture_fab")
         val WORKLOAD_SUGGESTIONS_ENABLED = booleanPreferencesKey("workload_suggestions_enabled")
@@ -212,6 +214,10 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.GROUPED_LIST_CARDS] = enabled }
     }
 
+    suspend fun setFloatingNavBarBlur(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.FLOATING_NAV_BAR_BLUR] = enabled }
+    }
+
     suspend fun setFontSizePreset(preset: AppFontSizePreset) {
         context.taskPulseDataStore.edit { it[Keys.FONT_SIZE_PRESET] = preset.name }
     }
@@ -254,6 +260,7 @@ class AppPreferencesStore(private val context: Context) {
                 themeColorPreset = AppThemeColorPreset.safeValueOf(prefs[Keys.THEME_COLOR_PRESET]),
                 spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY]),
                 groupedListCards = prefs[Keys.GROUPED_LIST_CARDS] ?: true,
+                floatingNavBarBlur = prefs[Keys.FLOATING_NAV_BAR_BLUR] ?: false,
                 fontSizePreset = AppFontSizePreset.safeValueOf(prefs[Keys.FONT_SIZE_PRESET]),
                 useQuickCaptureFab = prefs[Keys.USE_QUICK_CAPTURE_FAB] ?: false,
                 workloadSuggestionsEnabled = prefs[Keys.WORKLOAD_SUGGESTIONS_ENABLED] ?: true,

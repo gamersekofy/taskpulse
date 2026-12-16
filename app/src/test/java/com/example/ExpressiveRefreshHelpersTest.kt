@@ -5,7 +5,13 @@ import com.example.data.WorkStatus
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.nlp.AiCoreTaskEnhancer
 import com.example.nlp.AiWorkloadInsight
+import com.example.ui.components.formatWalletExpiryTag
+import com.example.ui.components.walletCardStyleIndex
 import com.example.ui.sheets.clampHighlightHorizontalPads
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -131,5 +137,45 @@ class ExpressiveRefreshHelpersTest {
         assertEquals(289L, WorkSessionNotificationHelper.displayedCountdownSeconds(now + 289_999L, now))
         assertEquals(0L, WorkSessionNotificationHelper.displayedCountdownSeconds(now - 5_000L, now))
         assertEquals(12L, WorkSessionNotificationHelper.displayedOvertimeSeconds(now - 12_900L, now))
+    }
+
+    @Test
+    fun walletCardStyleIndex_cyclesAcrossFourStyles() {
+        assertEquals(0, walletCardStyleIndex(0))
+        assertEquals(1, walletCardStyleIndex(1))
+        assertEquals(2, walletCardStyleIndex(2))
+        assertEquals(3, walletCardStyleIndex(3))
+        assertEquals(0, walletCardStyleIndex(4))
+        assertEquals(1, walletCardStyleIndex(5))
+        assertEquals(3, walletCardStyleIndex(-1))
+    }
+
+    @Test
+    fun formatWalletExpiryTag_formatsDeadlineScheduleAndPomodoroFallback() {
+        val noon = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 16, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val twoDaysAgo = noon - 2L * 86_400_000L
+        val threeDaysLater = noon + 3L * 86_400_000L
+        val fmt = SimpleDateFormat("MM/dd", Locale.US)
+
+        val dueLater = WorkItem(id = "1", title = "A", deadlineMillis = threeDaysLater)
+        assertEquals("DUE ${fmt.format(Date(threeDaysLater))}", formatWalletExpiryTag(dueLater, noon))
+
+        val dueToday = WorkItem(id = "2", title = "B", deadlineMillis = noon + 3_600_000L)
+        assertEquals("DUE TODAY", formatWalletExpiryTag(dueToday, noon))
+
+        val lateDeadline = WorkItem(id = "3", title = "C", deadlineMillis = twoDaysAgo)
+        assertEquals("LATE ${fmt.format(Date(twoDaysAgo))}", formatWalletExpiryTag(lateDeadline, noon))
+
+        val scheduledToday = WorkItem(id = "4", title = "D", scheduledStartMillis = noon + 1_800_000L)
+        assertEquals("TODAY", formatWalletExpiryTag(scheduledToday, noon))
+
+        val scheduledLater = WorkItem(id = "5", title = "E", scheduledStartMillis = threeDaysLater)
+        assertEquals(fmt.format(Date(threeDaysLater)), formatWalletExpiryTag(scheduledLater, noon))
+
+        val unscheduled = WorkItem(id = "6", title = "F", pomodoroWorkPeriods = 3L, pomodoroWorkMinutes = 20L)
+        assertEquals("3×20M", formatWalletExpiryTag(unscheduled, noon))
     }
 }

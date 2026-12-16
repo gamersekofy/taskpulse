@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
@@ -189,6 +190,7 @@ fun SettingsScreen(
     onSetThemeColorPreset: (AppThemeColorPreset) -> Unit = {},
     onSetSpacingDensity: (UiDensityMode) -> Unit = {},
     onSetGroupedListCards: (Boolean) -> Unit = {},
+    onSetFloatingNavBarBlur: (Boolean) -> Unit = {},
     onSetFontSizePreset: (AppFontSizePreset) -> Unit = {},
     onSetUseQuickCaptureFab: (Boolean) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
@@ -416,6 +418,10 @@ fun SettingsScreen(
                                     haptics.select()
                                     onSetGroupedListCards(it)
                                 },
+                                onSetFloatingNavBarBlur = {
+                                    haptics.select()
+                                    onSetFloatingNavBarBlur(it)
+                                },
                                 onSetFontSizePreset = {
                                     haptics.select()
                                     onSetFontSizePreset(it)
@@ -519,6 +525,10 @@ fun SettingsScreen(
                                 onSetGroupedListCards = {
                                     haptics.select()
                                     onSetGroupedListCards(it)
+                                },
+                                onSetFloatingNavBarBlur = {
+                                    haptics.select()
+                                    onSetFloatingNavBarBlur(it)
                                 },
                                 onSetFontSizePreset = {
                                     haptics.select()
@@ -754,6 +764,7 @@ private fun SettingsCategoryDetailView(
     onSetThemeColorPreset: (AppThemeColorPreset) -> Unit,
     onSetSpacingDensity: (UiDensityMode) -> Unit,
     onSetGroupedListCards: (Boolean) -> Unit,
+    onSetFloatingNavBarBlur: (Boolean) -> Unit,
     onSetFontSizePreset: (AppFontSizePreset) -> Unit,
     onSetUseQuickCaptureFab: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -851,8 +862,25 @@ private fun SettingsCategoryDetailView(
                             iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                             checked = preferences.groupedListCards,
                             onCheckedChange = onSetGroupedListCards,
-                            position = SegmentPosition.BOTTOM,
+                            position = SegmentPosition.MIDDLE,
                             switchTag = "settings_connected_cards_switch"
+                        )
+                        val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        SettingsToggleRow(
+                            title = "Floating bar blur",
+                            subtitle = if (supportsBlur) {
+                                "Replace the shadow under the bottom bar with a soft blur"
+                            } else {
+                                "Requires Android 12 or later"
+                            },
+                            icon = Icons.Rounded.BlurOn,
+                            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            checked = supportsBlur && preferences.floatingNavBarBlur,
+                            onCheckedChange = onSetFloatingNavBarBlur,
+                            enabled = supportsBlur,
+                            position = SegmentPosition.BOTTOM,
+                            switchTag = "settings_floating_nav_blur_switch"
                         )
                     }
                 }
@@ -1076,30 +1104,40 @@ private fun SettingsCategoryDetailView(
                                 position = SegmentPosition.MIDDLE,
                                 switchTag = "settings_workload_suggestions_switch"
                             )
+                            val isAiUnsupported =
+                                aiCoreInfo?.status == AiCoreSupportStatus.UNAVAILABLE ||
+                                    aiCoreInfo?.status == AiCoreSupportStatus.UNSUPPORTED_ANDROID
+                            val canUseAi = !isAiUnsupported
                             SettingsToggleRow(
                                 title = "On-device AI",
-                                subtitle = if (preferences.workloadSuggestionsEnabled) {
-                                    "Use on-device AI for suggestions when available"
-                                } else {
-                                    "Turn on daily suggestions above first"
+                                subtitle = when {
+                                    isAiUnsupported -> "Not supported on this device"
+                                    preferences.workloadSuggestionsEnabled ->
+                                        "Use on-device AI for suggestions when available"
+                                    else -> "Turn on daily suggestions above first"
                                 },
                                 icon = Icons.Rounded.Psychology,
                                 iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                checked = preferences.aiCoreSuggestionsEnabled,
+                                checked = canUseAi && preferences.aiCoreSuggestionsEnabled,
                                 onCheckedChange = onSetAiCoreSuggestionsEnabled,
-                                enabled = preferences.workloadSuggestionsEnabled,
+                                enabled = canUseAi && preferences.workloadSuggestionsEnabled,
                                 position = SegmentPosition.MIDDLE,
                                 switchTag = "settings_aicore_suggestions_switch"
                             )
                             SettingsToggleRow(
                                 title = "Smart task cleanup",
-                                subtitle = "Polish quick-added tasks on this device",
+                                subtitle = if (isAiUnsupported) {
+                                    "Not supported on this device"
+                                } else {
+                                    "Polish quick-added tasks on this device"
+                                },
                                 icon = Icons.Rounded.AutoAwesome,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                checked = preferences.smartCaptureAiEnabled,
+                                checked = canUseAi && preferences.smartCaptureAiEnabled,
                                 onCheckedChange = onSetSmartCaptureAiEnabled,
+                                enabled = canUseAi,
                                 position = SegmentPosition.BOTTOM,
                                 switchTag = "settings_smart_capture_switch"
                             )

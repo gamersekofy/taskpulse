@@ -3,9 +3,11 @@ package com.example.wear.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.material3.MaterialTheme
 import com.example.wear.ui.theme.rememberWatchHaptics
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -164,43 +167,149 @@ fun WatchPullToRefreshContainer(
         val containerHeightPx = with(density) { maxHeight.toPx() }
         val indicatorSize = 44.dp
         val indicatorSizePx = with(density) { indicatorSize.toPx() }
+        val topPadPx = with(density) { 4.dp.toPx() }
+        val centerY = (containerHeightPx * 0.50f - indicatorSizePx / 2f - topPadPx).coerceAtLeast(0f)
+        val dockY = (containerHeightPx * 0.17f - topPadPx).coerceAtLeast(with(density) { 24.dp.toPx() })
         val triggerPx = (containerHeightPx * 0.57f).coerceAtLeast(with(density) { 96.dp.toPx() })
         val maxPullPx = triggerPx * 1.18f
 
         val pullOffset = remember { Animatable(0f) }
+        val indicatorY = remember { Animatable(0f) }
+        val indicatorAlpha = remember { Animatable(0f) }
+        val indicatorScale = remember { Animatable(0.45f) }
         var isTouchDragging by remember { mutableStateOf(false) }
         var lastRotaryEventMs by remember { mutableLongStateOf(0L) }
         var thresholdHapticPlayed by remember { mutableStateOf(false) }
+        var isIndicatorVisible by remember { mutableStateOf(false) }
+        var pendingRefresh by remember { mutableStateOf(false) }
+        var wasRefreshing by remember { mutableStateOf(false) }
 
         val latestRefreshing by rememberUpdatedState(isRefreshing)
         val latestOnRefresh by rememberUpdatedState(onRefresh)
+        val latestCenterY by rememberUpdatedState(centerY)
+        val latestDockY by rememberUpdatedState(dockY)
 
-        LaunchedEffect(lastRotaryEventMs, isTouchDragging, latestRefreshing) {
-            if (!isTouchDragging && !latestRefreshing && pullOffset.value > 0f) {
+        fun snapIndicatorToPull(offsetPx: Float) {
+            val frac = (offsetPx / triggerPx).coerceIn(0f, 1.18f)
+            if (frac > 0.04f) {
+                isIndicatorVisible = true
+            }
+            scope.launch {
+                pullOffset.snapTo(offsetPx)
+                indicatorY.snapTo(latestCenterY * frac.coerceIn(0f, 1.08f))
+                indicatorAlpha.snapTo((frac * 1.4f).coerceIn(0f, 1f))
+                indicatorScale.snapTo(frac.coerceIn(0.45f, 1f))
+                if (offsetPx <= 0f && !isTouchDragging && !latestRefreshing && !pendingRefresh) {
+                    isIndicatorVisible = false
+                }
+            }
+        }
+
+        fun launchGlideToDock() {
+            scope.launch {
+                pullOffset.snapTo(0f)
+                val targetDock = latestDockY
+                val dockSpring = spring<Float>(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+                launch { indicatorAlpha.animateTo(1f, tween(140)) }
+                launch { indicatorScale.animateTo(1f, dockSpring) }
+                if (!indicatorY.isRunning || indicatorY.targetValue != targetDock) {
+                    indicatorY.animateTo(targetDock, dockSpring)
+                }
+            }
+        }
+
+        suspend fun retractIndicator(durationMillis: Int) {
+            coroutineScope {
+                launch { pullOffset.animateTo(0f, tween(durationMillis)) }
+                launch { indicatorY.animateTo(0f, tween(durationMillis)) }
+                launch { indicatorAlpha.animateTo(0f, tween(durationMillis)) }
+                launch { indicatorScale.animateTo(0.45f, tween(durationMillis)) }
+            }
+            if (!isTouchDragging && !latestRefreshing && !pendingRefresh && pullOffset.value <= 0f) {
+                isIndicatorVisible = false
+            }
+        }
+
+        fun triggerRefreshFromPull() {
+            thresholdHapticPlayed = false
+            pendingRefresh = true
+            isIndicatorVisible = true
+            haptics.confirm()
+            launchGlideToDock()
+            latestOnRefresh()
+        }
+
+        LaunchedEffect(pendingRefresh) {
+            if (pendingRefresh) {
+                delay(450L)
+                if (pendingRefresh && !latestRefreshing) {
+                    pendingRefresh = false
+                    retractIndicator(200)
+                }
+            }
+        }
+
+        LaunchedEffect(lastRotaryEventMs, isTouchDragging, latestRefreshing, pendingRefresh) {
+            if (!isTouchDragging && !latestRefreshing && !pendingRefresh && pullOffset.value > 0f) {
                 delay(360L)
-                if (!isTouchDragging && !latestRefreshing && pullOffset.value > 0f) {
+                if (!isTouchDragging && !latestRefreshing && !pendingRefresh && pullOffset.value > 0f) {
                     thresholdHapticPlayed = false
-                    pullOffset.animateTo(0f, tween(220))
+                    retractIndicator(220)
                 }
             }
         }
 
         LaunchedEffect(isRefreshing) {
             if (isRefreshing) {
+                wasRefreshing = true
+                val cameFromPull = pendingRefresh || isIndicatorVisible
+                pendingRefresh = false
                 thresholdHapticPlayed = false
                 pullOffset.snapTo(0f)
+                isIndicatorVisible = true
+                if (!cameFromPull) {
+                    indicatorY.snapTo(latestDockY)
+                    indicatorScale.snapTo(0.6f)
+                    indicatorAlpha.snapTo(0f)
+                }
+                val targetDock = latestDockY
+                val dockSpring = spring<Float>(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+                coroutineScope {
+                    launch { indicatorAlpha.animateTo(1f, tween(150)) }
+                    launch { indicatorScale.animateTo(1f, dockSpring) }
+                    if (!indicatorY.isRunning || indicatorY.targetValue != targetDock) {
+                        launch { indicatorY.animateTo(targetDock, dockSpring) }
+                    }
+                }
+            } else if (wasRefreshing && !pendingRefresh) {
+                wasRefreshing = false
+                coroutineScope {
+                    launch { indicatorAlpha.animateTo(0f, tween(200)) }
+                    launch { indicatorScale.animateTo(0.55f, tween(200)) }
+                    launch { indicatorY.animateTo(latestDockY * 0.5f, tween(200)) }
+                }
+                if (!isTouchDragging && !latestRefreshing && !pendingRefresh && pullOffset.value <= 0f) {
+                    isIndicatorVisible = false
+                    indicatorY.snapTo(0f)
+                }
             }
         }
 
         val nestedScrollConnection = remember(listState, triggerPx, maxPullPx) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (latestRefreshing || source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (latestRefreshing || pendingRefresh || source != NestedScrollSource.UserInput) return Offset.Zero
                     if (pullOffset.value > 0f && available.y < 0f) {
                         val consumedY = available.y.coerceAtLeast(-pullOffset.value)
                         val next = (pullOffset.value + consumedY).coerceAtLeast(0f)
                         if (next < triggerPx) thresholdHapticPlayed = false
-                        scope.launch { pullOffset.snapTo(next) }
+                        snapIndicatorToPull(next)
                         return Offset(0f, consumedY)
                     }
                     return Offset.Zero
@@ -211,7 +320,7 @@ fun WatchPullToRefreshContainer(
                     available: Offset,
                     source: NestedScrollSource
                 ): Offset {
-                    if (latestRefreshing || source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (latestRefreshing || pendingRefresh || source != NestedScrollSource.UserInput) return Offset.Zero
                     if (available.y > 0f && !listState.canScrollBackward) {
                         isTouchDragging = true
                         val next = (pullOffset.value + available.y * 0.85f).coerceIn(0f, maxPullPx)
@@ -219,7 +328,7 @@ fun WatchPullToRefreshContainer(
                             thresholdHapticPlayed = true
                             haptics.select()
                         }
-                        scope.launch { pullOffset.snapTo(next) }
+                        snapIndicatorToPull(next)
                         return Offset(0f, available.y)
                     }
                     return Offset.Zero
@@ -227,14 +336,11 @@ fun WatchPullToRefreshContainer(
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
                     isTouchDragging = false
-                    if (!latestRefreshing && pullOffset.value >= triggerPx) {
+                    if (!latestRefreshing && !pendingRefresh && pullOffset.value >= triggerPx) {
+                        triggerRefreshFromPull()
+                    } else if (!pendingRefresh && pullOffset.value > 0f) {
                         thresholdHapticPlayed = false
-                        pullOffset.snapTo(0f)
-                        haptics.confirm()
-                        latestOnRefresh()
-                    } else if (pullOffset.value > 0f) {
-                        thresholdHapticPlayed = false
-                        pullOffset.animateTo(0f, tween(200))
+                        retractIndicator(200)
                     }
                     return Velocity.Zero
                 }
@@ -242,32 +348,36 @@ fun WatchPullToRefreshContainer(
         }
 
         val pullFraction = (pullOffset.value / triggerPx).coerceIn(0f, 1.18f)
-        val showIndicator = isRefreshing || pullFraction > 0.04f
+        val activeRefreshing = isRefreshing || pendingRefresh
+        val showIndicator = isIndicatorVisible || activeRefreshing
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(nestedScrollConnection)
                 .onPreRotaryScrollEvent { event ->
-                    if (latestRefreshing) return@onPreRotaryScrollEvent false
+                    if (latestRefreshing || pendingRefresh) return@onPreRotaryScrollEvent false
                     val delta = event.verticalScrollPixels
                     if (pullOffset.value > 0f && delta > 0f) {
                         val next = (pullOffset.value - delta * 0.55f).coerceAtLeast(0f)
                         if (next < triggerPx) thresholdHapticPlayed = false
                         lastRotaryEventMs = event.uptimeMillis
-                        scope.launch { pullOffset.snapTo(next) }
+                        snapIndicatorToPull(next)
                         return@onPreRotaryScrollEvent true
                     }
                     if (delta < 0f && !listState.canScrollBackward) {
                         val next = (pullOffset.value + (-delta) * 0.55f).coerceIn(0f, maxPullPx)
                         lastRotaryEventMs = event.uptimeMillis
                         if (next >= triggerPx) {
-                            thresholdHapticPlayed = false
-                            haptics.confirm()
-                            scope.launch { pullOffset.snapTo(0f) }
-                            latestOnRefresh()
+                            scope.launch {
+                                val frac = (next / triggerPx).coerceIn(0f, 1.08f)
+                                indicatorY.snapTo(latestCenterY * frac)
+                                indicatorAlpha.snapTo(1f)
+                                indicatorScale.snapTo(1f)
+                            }
+                            triggerRefreshFromPull()
                         } else {
-                            scope.launch { pullOffset.snapTo(next) }
+                            snapIndicatorToPull(next)
                         }
                         return@onPreRotaryScrollEvent true
                     }
@@ -277,29 +387,20 @@ fun WatchPullToRefreshContainer(
             content()
 
             if (showIndicator) {
-                val scale = if (isRefreshing) 1f else pullFraction.coerceIn(0.45f, 1f)
-                val topPadPx = with(density) { 4.dp.toPx() }
-                val centerY = (containerHeightPx * 0.50f - indicatorSizePx / 2f - topPadPx).coerceAtLeast(0f)
-                val dockY = (containerHeightPx * 0.17f - topPadPx).coerceAtLeast(with(density) { 24.dp.toPx() })
-                val translateY = if (isRefreshing) {
-                    dockY
-                } else {
-                    centerY * pullFraction.coerceIn(0f, 1.08f)
-                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 4.dp)
                         .graphicsLayer {
-                            translationY = translateY
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = if (isRefreshing) 1f else (pullFraction * 1.4f).coerceIn(0f, 1f)
+                            translationY = indicatorY.value
+                            scaleX = indicatorScale.value
+                            scaleY = indicatorScale.value
+                            alpha = indicatorAlpha.value.coerceIn(0f, 1f)
                         }
                         .testTag("watch_pull_to_refresh_indicator")
                 ) {
                     WatchContainedLoadingIndicator(
-                        isRefreshing = isRefreshing,
+                        isRefreshing = activeRefreshing,
                         pullFraction = pullFraction,
                         size = indicatorSize
                     )

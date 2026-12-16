@@ -9,20 +9,17 @@ import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.protolayout.material3.ButtonDefaults
 import androidx.wear.protolayout.material3.MaterialScope
 import androidx.wear.protolayout.material3.Typography
-import androidx.wear.protolayout.material3.icon
 import androidx.wear.protolayout.material3.primaryLayout
 import androidx.wear.protolayout.material3.text
 import androidx.wear.protolayout.material3.textEdgeButton
 import androidx.wear.protolayout.modifiers.clickable
 import androidx.wear.protolayout.types.LayoutColor
 import androidx.wear.protolayout.types.LayoutString
-import androidx.wear.protolayout.types.dp
 import androidx.wear.tiles.Material3TileService
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
-import com.example.wear.R
 import com.example.wear.data.WatchSyncCoordinator
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.data.priorityEnum
@@ -54,11 +51,11 @@ class ScheduleTileService : Material3TileService() {
 
         val layout = primaryLayout(
             titleSlot = {
-                expressiveTileHeader(
-                    iconResId = R.drawable.ic_tile_calendar,
-                    resourceId = "ic_tile_calendar",
-                    title = "Schedule",
-                    isLarge = isLarge
+                text(
+                    text = LayoutString("Schedule"),
+                    typography = Typography.TITLE_SMALL,
+                    color = colorScheme.onSurface,
+                    maxLines = 1
                 )
             },
             mainSlot = {
@@ -144,67 +141,8 @@ class ScheduleTileService : Material3TileService() {
     }
 
     private companion object {
-        const val RESOURCES_VERSION = "schedule_v2"
+        const val RESOURCES_VERSION = "schedule_v3"
     }
-}
-
-internal fun MaterialScope.expressiveTileHeader(
-    iconResId: Int,
-    resourceId: String,
-    title: String,
-    isLarge: Boolean
-): LayoutElementBuilders.LayoutElement {
-    val badgeSize = if (isLarge) 24f else 20f
-    val iconSize = if (isLarge) 14f else 12f
-    val gap = if (isLarge) 3f else 2f
-
-    return LayoutElementBuilders.Column.Builder()
-        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-        .addContent(
-            LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.dp(badgeSize))
-                .setHeight(DimensionBuilders.dp(badgeSize))
-                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .setModifiers(
-                    ModifiersBuilders.Modifiers.Builder()
-                        .setBackground(
-                            ModifiersBuilders.Background.Builder()
-                                .setColor(colorScheme.primary.prop)
-                                .setCorner(
-                                    ModifiersBuilders.Corner.Builder()
-                                        .setRadius(DimensionBuilders.dp(badgeSize / 2f))
-                                        .build()
-                                )
-                                .build()
-                        )
-                        .build()
-                )
-                .addContent(
-                    icon(
-                        resource = WatchSurfaceUpdater.imageRes(iconResId),
-                        protoLayoutResourceId = resourceId,
-                        width = iconSize.dp,
-                        height = iconSize.dp,
-                        tintColor = colorScheme.onPrimary
-                    )
-                )
-                .build()
-        )
-        .addContent(
-            LayoutElementBuilders.Spacer.Builder()
-                .setHeight(DimensionBuilders.dp(gap))
-                .build()
-        )
-        .addContent(
-            text(
-                text = LayoutString(title),
-                typography = Typography.TITLE_SMALL,
-                color = colorScheme.onSurface,
-                maxLines = 1
-            )
-        )
-        .build()
 }
 
 private fun MaterialScope.expressiveSchedulePill(
@@ -225,7 +163,7 @@ private fun MaterialScope.expressiveSchedulePill(
         .addContent(
             text(
                 text = LayoutString(title),
-                typography = if (isLarge) Typography.LABEL_LARGE else Typography.LABEL_MEDIUM,
+                typography = Typography.LABEL_MEDIUM,
                 color = colorScheme.onSurface,
                 maxLines = 1
             )

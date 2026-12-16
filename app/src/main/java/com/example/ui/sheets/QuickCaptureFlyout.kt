@@ -1,5 +1,6 @@
 package com.example.ui.sheets
 
+import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -15,12 +16,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -166,12 +171,24 @@ fun QuickCaptureFlyoutSheet(
         )
     ) {
         val dialogWindowProvider = LocalView.current.parent as? DialogWindowProvider
+        val isDark = com.example.ui.theme.LocalIsDarkTheme.current
         SideEffect {
             dialogWindowProvider?.window?.apply {
+                WindowCompat.setDecorFitsSystemWindows(this, false)
+                setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
                 setSoftInputMode(
                     WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                         WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                 )
+                @Suppress("DEPRECATION")
+                navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    isNavigationBarContrastEnforced = false
+                }
+                WindowCompat.getInsetsController(this, decorView).isAppearanceLightNavigationBars = !isDark
                 setDimAmount(0.32f)
             }
         }
@@ -191,7 +208,7 @@ fun QuickCaptureFlyoutSheet(
                     onClick = onDismiss
                 )
                 .imePadding()
-                .navigationBarsPadding(),
+                .consumeWindowInsets(WindowInsets.ime),
             contentAlignment = Alignment.BottomCenter
         ) {
             AnimatedVisibility(
@@ -214,7 +231,11 @@ fun QuickCaptureFlyoutSheet(
                         )
                         .testTag("quick_capture_sheet")
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

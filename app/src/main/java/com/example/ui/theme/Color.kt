@@ -82,3 +82,13 @@ val ErrorRed = Color(0xFFDC2626)
 val DarkErrorRed = Color(0xFFFFB4AB)
 val ErrorContainerLight = Color(0xFFFEE2E2)
 val OnErrorContainerLight = Color(0xFF450A0A)
+
+// Wallet Task Switcher — 4 cycling vibrant pastel & deep-ink pairs
+val WalletLimeBg = Color(0xFFE9F8A4)
+val WalletLimeInk = Color(0xFF1D2804)
+val WalletPeriwinkleBg = Color(0xFF9C9BF0)
+val WalletPeriwinkleInk = Color(0xFF110F4B)
+val WalletSkyBg = Color(0xFFC9DBFA)
+val WalletSkyInk = Color(0xFF152445)
+val WalletPeachBg = Color(0xFFF9C6A8)
+val WalletPeachInk = Color(0xFF3C1707)

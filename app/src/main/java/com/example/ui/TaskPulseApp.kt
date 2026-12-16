@@ -6,11 +6,17 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +88,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuite
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
@@ -102,14 +109,28 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -146,7 +167,9 @@ import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.LocalHapticsEnabled
 import com.example.ui.components.PulseFloatingNavBar
 import com.example.ui.components.bouncyPressScale
+import com.example.ui.components.rememberCookieFabRotation
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.theme.ExpressiveCookieShape
 import com.example.ui.theme.FrauncesDisplayFamily
 import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.ProjectsScreen
@@ -519,19 +542,19 @@ private fun AuthenticatedTaskPulse(
         showWorkItemEditor = true
     }
 
-    val selectPrimaryDestination: (PulseDestination) -> Unit = { dest ->
+    val selectPrimaryDestination: (PulseDestination, Boolean) -> Unit = { dest, playHaptic ->
         projectJumpOriginDestName = null
         projectJumpOriginItemId = null
         lastPrimaryDestination = dest
         if (currentDestination != dest) {
-            haptics.select()
+            if (playHaptic) haptics.navTap(isReselect = false)
             currentDestination = dest
         } else if (dest == PulseDestination.PROJECTS) {
             if (isProjectDetailOpen) {
-                haptics.select()
+                if (playHaptic) haptics.navTap(isReselect = true)
                 viewModel.selectProject(selectedProjectId, openDetail = false)
             } else if (viewingArchivedProjects) {
-                haptics.select()
+                if (playHaptic) haptics.navTap(isReselect = true)
                 viewModel.setViewingArchivedProjects(false)
             }
         }
@@ -539,7 +562,7 @@ private fun AuthenticatedTaskPulse(
 
     val showPrimaryAction = successData != null && !(currentDestination == PulseDestination.PROJECTS && viewingArchivedProjects)
     val onPrimaryActionClick: () -> Unit = {
-        haptics.select()
+        haptics.navTap(isReselect = false)
         if (userPrefs.useQuickCaptureFab) {
             quickCaptureDefaultProjectId = if (
                 currentDestination == PulseDestination.PROJECTS &&
@@ -817,30 +840,87 @@ private fun AuthenticatedTaskPulse(
             floatingActionButton = {
                 if (useNavRail && showPrimaryAction) {
                     val fabInteraction = remember { MutableInteractionSource() }
+                    var fabClickCount by remember { mutableIntStateOf(0) }
+                    val (shellRotation, iconTilt) = rememberCookieFabRotation(fabInteraction, fabClickCount)
                     val isQuickCaptureFab = userPrefs.useQuickCaptureFab
-                    ExtendedFloatingActionButton(
-                        onClick = onPrimaryActionClick,
-                        expanded = isFabExpanded,
-                        interactionSource = fabInteraction,
-                        shape = RoundedCornerShape(24.dp),
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        icon = {
-                            Icon(
-                                imageVector = if (isQuickCaptureFab) Icons.Rounded.Bolt else Icons.Rounded.Add,
-                                contentDescription = if (isQuickCaptureFab) "Quick add" else "Add task"
-                            )
+                    val actionIcon = if (isQuickCaptureFab) Icons.Rounded.Bolt else Icons.Rounded.Add
+                    val actionDescription = if (isQuickCaptureFab) "Quick add" else "Add task"
+                    AnimatedContent(
+                        targetState = isFabExpanded,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.88f, animationSpec = tween(180)))
+                                .togetherWith(
+                                    fadeOut(tween(140)) + scaleOut(targetScale = 0.88f, animationSpec = tween(140))
+                                )
                         },
-                        text = {
-                            Text(
-                                text = if (isQuickCaptureFab) "Quick add" else "New task",
-                                style = MaterialTheme.typography.labelLarge
+                        contentAlignment = Alignment.CenterEnd,
+                        label = "rail_fab_shape"
+                    ) { expanded ->
+                        if (expanded) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    fabClickCount++
+                                    onPrimaryActionClick()
+                                },
+                                expanded = true,
+                                interactionSource = fabInteraction,
+                                shape = RoundedCornerShape(24.dp),
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                icon = {
+                                    Icon(
+                                        imageVector = actionIcon,
+                                        contentDescription = actionDescription,
+                                        modifier = Modifier.graphicsLayer { rotationZ = iconTilt }
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = if (isQuickCaptureFab) "Quick add" else "New task",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                },
+                                modifier = Modifier
+                                    .bouncyPressScale(fabInteraction)
+                                    .testTag("main_fab")
                             )
-                        },
-                        modifier = Modifier
-                            .bouncyPressScale(fabInteraction)
-                            .testTag("main_fab")
-                    )
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .bouncyPressScale(fabInteraction, pressedScale = 0.90f)
+                                    .clip(ExpressiveCookieShape)
+                                    .clickable(
+                                        interactionSource = fabInteraction,
+                                        indication = ripple(bounded = true),
+                                        role = Role.Button,
+                                        onClick = {
+                                            fabClickCount++
+                                            onPrimaryActionClick()
+                                        }
+                                    )
+                                    .testTag("main_fab")
+                            ) {
+                                Surface(
+                                    shape = ExpressiveCookieShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .graphicsLayer { rotationZ = shellRotation }
+                                ) {}
+                                Icon(
+                                    imageVector = actionIcon,
+                                    contentDescription = actionDescription,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .graphicsLayer { rotationZ = iconTilt }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         ) { innerPadding ->
@@ -1155,7 +1235,7 @@ private fun AuthenticatedTaskPulse(
                                 val label = context.getString(dest.labelRes)
                                 item(
                                     selected = selected,
-                                    onClick = { selectPrimaryDestination(dest) },
+                                    onClick = { selectPrimaryDestination(dest, true) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -1173,21 +1253,101 @@ private fun AuthenticatedTaskPulse(
             content = scaffoldContent
         )
     } else {
-        scaffoldContent()
+        val navBackdropLayer = rememberGraphicsLayer()
+        val canBlurBackdrop = userPrefs.floatingNavBarBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        var rootHeightPx by remember { mutableIntStateOf(0) }
+        var navOverlayHeightPx by remember { mutableIntStateOf(0) }
+        val surfaceTint = MaterialTheme.colorScheme.surface
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { rootHeightPx = it.height }
+                .then(
+                    if (canBlurBackdrop) {
+                        Modifier.drawWithContent {
+                            if (size.width > 0f && size.height > 0f) {
+                                navBackdropLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(navBackdropLayer)
+                            } else {
+                                drawContent()
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            scaffoldContent()
+        }
+
         AnimatedVisibility(
             visible = showFloatingNavBar,
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut() + slideOutVertically { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            PulseFloatingNavBar(
-                destinations = PrimaryPulseDestinations,
-                currentDestination = currentDestination,
-                onSelectDestination = selectPrimaryDestination,
-                showActionButton = showPrimaryAction,
-                isQuickCaptureAction = userPrefs.useQuickCaptureFab,
-                onActionClick = onPrimaryActionClick
-            )
+            Box(
+                contentAlignment = Alignment.BottomCenter,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { navOverlayHeightPx = it.height }
+            ) {
+                if (canBlurBackdrop && rootHeightPx > 0 && navOverlayHeightPx > 0) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.38f to Color.Black,
+                                        1f to Color.Black
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clipToBounds()
+                                .blur(radius = 24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                                .drawWithContent {
+                                    val offsetY = (rootHeightPx - navOverlayHeightPx).coerceAtLeast(0).toFloat()
+                                    translate(top = -offsetY) {
+                                        drawLayer(navBackdropLayer)
+                                    }
+                                }
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.45f to surfaceTint.copy(alpha = 0.28f),
+                                    1f to surfaceTint.copy(alpha = 0.60f)
+                                )
+                            )
+                    )
+                }
+                PulseFloatingNavBar(
+                    destinations = PrimaryPulseDestinations,
+                    currentDestination = currentDestination,
+                    onSelectDestination = { dest -> selectPrimaryDestination(dest, false) },
+                    showActionButton = showPrimaryAction,
+                    isQuickCaptureAction = userPrefs.useQuickCaptureFab,
+                    onActionClick = onPrimaryActionClick,
+                    useBlur = canBlurBackdrop,
+                    modifier = if (canBlurBackdrop) Modifier.padding(top = 14.dp) else Modifier
+                )
+            }
         }
     }
 
@@ -1369,6 +1529,7 @@ private fun AuthenticatedTaskPulse(
             onSetThemeColorPreset = { preset -> scope.launch { prefsStore.setThemeColorPreset(preset) } },
             onSetSpacingDensity = { densityMode -> scope.launch { prefsStore.setSpacingDensity(densityMode) } },
             onSetGroupedListCards = { enabled -> scope.launch { prefsStore.setGroupedListCards(enabled) } },
+            onSetFloatingNavBarBlur = { enabled -> scope.launch { prefsStore.setFloatingNavBarBlur(enabled) } },
             onSetFontSizePreset = { preset -> scope.launch { prefsStore.setFontSizePreset(preset) } },
             onSetUseQuickCaptureFab = { enabled -> scope.launch { prefsStore.setUseQuickCaptureFab(enabled) } },
             onRequestNotificationPermission = requestNotificationPermission,

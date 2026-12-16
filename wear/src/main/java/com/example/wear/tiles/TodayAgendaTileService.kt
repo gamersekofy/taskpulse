@@ -46,11 +46,11 @@ class TodayAgendaTileService : Material3TileService() {
 
         val layout = primaryLayout(
             titleSlot = {
-                expressiveTileHeader(
-                    iconResId = R.drawable.ic_tile_check,
-                    resourceId = "ic_tile_check",
-                    title = "Today",
-                    isLarge = isLarge
+                text(
+                    text = LayoutString("Today"),
+                    typography = Typography.TITLE_SMALL,
+                    color = colorScheme.onSurface,
+                    maxLines = 1
                 )
             },
             mainSlot = {
@@ -272,7 +272,7 @@ class TodayAgendaTileService : Material3TileService() {
     }
 
     private companion object {
-        const val RESOURCES_VERSION = "today_v2"
+        const val RESOURCES_VERSION = "today_v3"
         const val ARC_SWEEP_DEGREES = 270f
     }
 }

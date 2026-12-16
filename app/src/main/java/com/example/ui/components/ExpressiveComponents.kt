@@ -49,6 +49,8 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -430,9 +432,8 @@ fun LiveSessionHeroCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val hasNext = snap.nextSlot != null
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                ButtonGroup(
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
                 ) {
                     val toggleInteraction = remember { MutableInteractionSource() }
                     Button(
@@ -449,6 +450,7 @@ fun LiveSessionHeroCard(
                         contentPadding = PaddingValues(horizontal = 18.dp),
                         modifier = Modifier
                             .height(48.dp)
+                            .animateWidth(toggleInteraction)
                             .bouncyPressScale(toggleInteraction)
                             .testTag("hero_toggle_pause_button")
                     ) {
@@ -476,6 +478,7 @@ fun LiveSessionHeroCard(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             modifier = Modifier
                                 .height(48.dp)
+                                .animateWidth(nextInteraction)
                                 .bouncyPressScale(nextInteraction)
                                 .testTag("hero_next_phase_button")
                         ) {

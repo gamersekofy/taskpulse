@@ -1,12 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,14 +18,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
@@ -56,11 +44,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.WorkItem
@@ -69,12 +55,12 @@ import com.example.data.toShared
 import com.example.nlp.AiCoreTaskEnhancer
 import com.example.nlp.AiFocusCoaching
 import com.example.shared.ProjectStatsCalculator
-import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
 import com.example.ui.DashboardData
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FocusTaskWalletOverlay
 import com.example.ui.components.LiveSessionHeroCard
 import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
@@ -528,7 +514,7 @@ private fun FocusHeroSection(
                 FilledTonalButton(
                     onClick = {
                         haptics.select()
-                        switchExpanded = !switchExpanded
+                        switchExpanded = true
                     },
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier
@@ -541,154 +527,22 @@ private fun FocusHeroSection(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Switch Task (${focusCandidates.size})")
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (switchExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Text("Switch task (${focusCandidates.size})")
                 }
             }
 
-            AnimatedVisibility(
-                visible = switchExpanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                FocusCandidateSwitcherCard(
+            if (switchExpanded) {
+                FocusTaskWalletOverlay(
                     candidates = focusCandidates,
                     selectedId = currentHeroId,
                     data = data,
                     nowMillis = nowMillis,
                     onSelectCandidate = { picked ->
-                        haptics.select()
                         onSelectFocusItem(picked.id)
                         switchExpanded = false
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FocusCandidateSwitcherCard(
-    candidates: List<WorkItem>,
-    selectedId: String?,
-    data: DashboardData,
-    nowMillis: Long,
-    onSelectCandidate: (WorkItem) -> Unit
-) {
-    val darkTheme = LocalIsDarkTheme.current
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("focus_candidate_switcher_list")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "Focus Queue",
-                style = MaterialTheme.typography.titleSmall
-            )
-
-            candidates.forEach { candidate ->
-                val isSelected = candidate.id == selectedId
-                val project = data.projectFor(candidate.projectId)
-                val accentColor = project?.accent?.vibrantColor(darkTheme) ?: MaterialTheme.colorScheme.primary
-                val sharedCandidate = candidate.toShared()
-                val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(sharedCandidate, nowMillis)
-                val isDueToday = candidate.deadlineMillis > 0L &&
-                    SharedTimeFormatting.isSameDay(candidate.deadlineMillis, nowMillis) &&
-                    !isOverdue
-                val isScheduledToday = candidate.scheduledStartMillis > 0L &&
-                    SharedTimeFormatting.isSameDay(candidate.scheduledStartMillis, nowMillis)
-                val statusHint = when {
-                    candidate.statusEnum == WorkStatus.PAUSED -> "Paused"
-                    isOverdue -> "Overdue"
-                    isDueToday -> "Due Today"
-                    isScheduledToday -> "Today"
-                    else -> "${candidate.effectiveWorkPeriods}×${candidate.effectiveWorkMinutes}m"
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onSelectCandidate(candidate) }
-                        .testTag("focus_candidate_${candidate.id}")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(accentColor)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = candidate.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isOverdue) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            contentColor = if (isOverdue) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        ) {
-                            Text(
-                                text = statusHint,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Selected focus task",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
+                    onDismiss = { switchExpanded = false }
+                )
             }
         }
     }

@@ -50,11 +50,11 @@ class QuickCaptureTileService : Material3TileService() {
 
         val layout = primaryLayout(
             titleSlot = {
-                expressiveTileHeader(
-                    iconResId = R.drawable.ic_tile_bolt,
-                    resourceId = "ic_tile_bolt",
-                    title = "Quick add",
-                    isLarge = isLarge
+                text(
+                    text = LayoutString("Quick add"),
+                    typography = Typography.TITLE_SMALL,
+                    color = colorScheme.onSurface,
+                    maxLines = 1
                 )
             },
             mainSlot = {
@@ -130,6 +130,6 @@ class QuickCaptureTileService : Material3TileService() {
     }
 
     private companion object {
-        const val RESOURCES_VERSION = "quick_capture_v2"
+        const val RESOURCES_VERSION = "quick_capture_v3"
     }
 }

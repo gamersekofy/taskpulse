@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.unit.dp
 import com.example.data.PomodoroSlot
@@ -1066,8 +1067,11 @@ class UiFixesAndSettingsTest {
         composeRule.onNodeWithText("Practice Math Final").assertIsDisplayed()
         composeRule.onNodeWithTag("focus_switch_task_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("focus_candidate_switcher_list").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("focus_candidate_switcher_list").assertIsDisplayed()
         composeRule.onNodeWithTag("focus_candidate_cookies").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(null, pickedFocusId)
+        composeRule.onNodeWithTag("focus_wallet_confirm_button").performClick()
         composeRule.waitForIdle()
         assertEquals("cookies", pickedFocusId)
     }
@@ -1435,8 +1439,8 @@ class UiFixesAndSettingsTest {
                     onSignOut = {},
                     checkAiCoreSupport = {
                         AiCoreDiagnosticInfo(
-                            status = AiCoreSupportStatus.UNAVAILABLE,
-                            headline = "Unavailable",
+                            status = AiCoreSupportStatus.AVAILABLE,
+                            headline = "Ready",
                             summary = "Test",
                             deviceModel = "Test",
                             androidVersionLabel = "Android 16"
@@ -1908,6 +1912,81 @@ class UiFixesAndSettingsTest {
         composeRule.onNodeWithTag("compact_repeat_pill_land_1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("2×25m", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Hidden Full Project Label").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h891dp-port")
+    fun settingsScreen_disablesBothAiTogglesWhenUnsupportedAndTogglesNavBlur() {
+        var currentPrefs by mutableStateOf(
+            UserPreferences(
+                workloadSuggestionsEnabled = true,
+                aiCoreSuggestionsEnabled = true,
+                smartCaptureAiEnabled = true
+            )
+        )
+        assertFalse(currentPrefs.floatingNavBarBlur)
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                SettingsScreen(
+                    userDisplayName = "Uzair",
+                    userEmail = "uzair@example.com",
+                    preferences = currentPrefs,
+                    hasNotificationPermission = true,
+                    canPostPromotedLiveUpdates = false,
+                    onClose = {},
+                    onSetDefaultWorkMinutes = {},
+                    onSetDefaultBreakMinutes = {},
+                    onSetDefaultWorkPeriods = {},
+                    onResetFocusDefaults = {},
+                    onSetHapticsEnabled = {},
+                    onSetSmartCaptureAiEnabled = { currentPrefs = currentPrefs.copy(smartCaptureAiEnabled = it) },
+                    onSetAiCoreSuggestionsEnabled = { currentPrefs = currentPrefs.copy(aiCoreSuggestionsEnabled = it) },
+                    onSetFloatingNavBarBlur = { currentPrefs = currentPrefs.copy(floatingNavBarBlur = it) },
+                    onSetLiveUpdateAlertsEnabled = {},
+                    onRequestNotificationPermission = {},
+                    onOpenLiveUpdateSettings = {},
+                    onSignOut = {},
+                    checkAiCoreSupport = {
+                        AiCoreDiagnosticInfo(
+                            status = AiCoreSupportStatus.UNAVAILABLE,
+                            headline = "Unavailable",
+                            summary = "Not supported",
+                            deviceModel = "Test",
+                            androidVersionLabel = "Android 16"
+                        )
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Both AI toggles must be disabled and shown off when device lacks support
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_category_smart_capture"))
+        composeRule.onNodeWithTag("settings_category_smart_capture").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_aicore_suggestions_switch")
+            .assertIsNotEnabled()
+            .assertIsOff()
+        composeRule.onNodeWithTag("settings_smart_capture_switch")
+            .assertIsNotEnabled()
+            .assertIsOff()
+
+        // Appearance -> Floating bar blur toggle defaults off and turns on
+        composeRule.onNodeWithTag("settings_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_category_appearance"))
+        composeRule.onNodeWithTag("settings_category_appearance").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_detail_list")
+            .performScrollToNode(hasTestTag("settings_floating_nav_blur_switch"))
+        composeRule.onNodeWithTag("settings_floating_nav_blur_switch")
+            .assertIsEnabled()
+            .assertIsOff()
+            .performClick()
+        assertTrue(currentPrefs.floatingNavBarBlur)
     }
 }
 

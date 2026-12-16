@@ -86,6 +86,8 @@ fun scallopedCookieShape(lobes: Int = 9, depthFraction: Float = 0.065f): Generic
 
 val ExpressiveCookieShape = scallopedCookieShape(lobes = 9, depthFraction = 0.06f)
 val ExpressiveCloverShape = scallopedCookieShape(lobes = 4, depthFraction = 0.09f)
+val ExpressiveSunburstShape = scallopedCookieShape(lobes = 12, depthFraction = 0.10f)
+val ExpressivePentagonShape = scallopedCookieShape(lobes = 5, depthFraction = 0.045f)
 val SplitPillStartShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp)
 val SplitPillEndShape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp)
 

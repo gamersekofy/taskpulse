@@ -9,6 +9,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -40,11 +41,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -70,8 +74,10 @@ fun PulseFloatingNavBar(
     showActionButton: Boolean,
     isQuickCaptureAction: Boolean,
     onActionClick: () -> Unit,
+    useBlur: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val haptics = rememberExpressiveHaptics()
     val insets = WindowInsets.navigationBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
@@ -87,9 +93,18 @@ fun PulseFloatingNavBar(
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 6.dp,
-            tonalElevation = 2.dp,
+            color = if (useBlur) {
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            border = if (useBlur) {
+                BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f))
+            } else {
+                null
+            },
+            shadowElevation = if (useBlur) 0.dp else 6.dp,
+            tonalElevation = if (useBlur) 0.dp else 2.dp,
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 60.dp)
@@ -150,7 +165,10 @@ fun PulseFloatingNavBar(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = ripple(bounded = true),
                                 role = Role.Tab,
-                                onClick = { onSelectDestination(dest) }
+                                onClick = {
+                                    haptics.navTap(isReselect = isSelected)
+                                    onSelectDestination(dest)
+                                }
                             )
                             .testTag("nav_item_${dest.name.lowercase()}")
                     ) {
@@ -198,31 +216,42 @@ fun PulseFloatingNavBar(
 
         if (showActionButton) {
             val fabInteraction = remember { MutableInteractionSource() }
+            var clickCount by remember { mutableIntStateOf(0) }
+            val (shellRotation, iconTilt) = rememberCookieFabRotation(fabInteraction, clickCount)
             val actionDescription = if (isQuickCaptureAction) "Quick Capture" else "Add task"
-            Surface(
-                shape = ExpressiveCookieShape,
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shadowElevation = 6.dp,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(58.dp)
-                    .bouncyPressScale(fabInteraction, pressedScale = 0.91f)
+                    .bouncyPressScale(fabInteraction, pressedScale = 0.90f)
                     .clip(ExpressiveCookieShape)
                     .clickable(
                         interactionSource = fabInteraction,
                         indication = ripple(bounded = true),
                         role = Role.Button,
-                        onClick = onActionClick
+                        onClick = {
+                            clickCount++
+                            onActionClick()
+                        }
                     )
                     .testTag("main_fab")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isQuickCaptureAction) Icons.Rounded.Bolt else Icons.Rounded.Add,
-                        contentDescription = actionDescription,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                Surface(
+                    shape = ExpressiveCookieShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = if (useBlur) 0.dp else 6.dp,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .graphicsLayer { rotationZ = shellRotation }
+                ) {}
+                Icon(
+                    imageVector = if (isQuickCaptureAction) Icons.Rounded.Bolt else Icons.Rounded.Add,
+                    contentDescription = actionDescription,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .graphicsLayer { rotationZ = iconTilt }
+                )
             }
         }
     }
