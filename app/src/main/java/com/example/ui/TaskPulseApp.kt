@@ -136,6 +136,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedRecurrenceEngine
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.GetCredentialCancellationException
@@ -158,12 +159,15 @@ import com.example.data.TaskPulseRepository
 import com.example.data.UiState
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.data.toShared
 import com.example.liveupdates.WatchPresenceCache
 import com.example.liveupdates.WorkSessionForegroundService
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.settings.AppPreferencesStore
 import com.example.settings.UserPreferences
+import com.example.ui.components.FocusTaskWalletOverlay
 import com.example.ui.components.GoogleProfileAvatar
+import com.example.ui.components.LocalCollapsingTopBarScrollBehavior
 import com.example.ui.components.LocalHapticsEnabled
 import com.example.ui.components.PulseFloatingNavBar
 import com.example.ui.components.bouncyPressScale
@@ -380,6 +384,7 @@ private fun AuthenticatedTaskPulse(
     var projectJumpOriginItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteWorkItem by remember { mutableStateOf<WorkItem?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showFocusWallet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(launchAction, dashboardState) {
         if (launchAction == null) return@LaunchedEffect
@@ -511,10 +516,16 @@ private fun AuthenticatedTaskPulse(
     val isSearchActive = currentDestination == PulseDestination.SEARCH
     val useCollapsingHeader = !isLandscape && !isSearchActive
 
-    if (isSearchActive && !showSettings && !showQuickCaptureSheet && !showWorkItemEditor && !showProjectEditor && inspectingWorkItemId == null) {
+    if (isSearchActive && !showSettings && !showFocusWallet && !showQuickCaptureSheet && !showWorkItemEditor && !showProjectEditor && inspectingWorkItemId == null) {
         BackHandler {
             haptics.select()
             currentDestination = lastPrimaryDestination
+        }
+    }
+
+    LaunchedEffect(runningItem?.id, currentDestination) {
+        if (runningItem != null || currentDestination != PulseDestination.FOCUS) {
+            showFocusWallet = false
         }
     }
 
@@ -601,7 +612,7 @@ private fun AuthenticatedTaskPulse(
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-    val showFloatingNavBar = !useNavRail && imeBottomPx == 0 && !isSearchActive && !showSettings
+    val showFloatingNavBar = !useNavRail && imeBottomPx == 0 && !isSearchActive && !showSettings && !showFocusWallet
 
     val scaffoldContent: @Composable () -> Unit = {
         Scaffold(
@@ -781,6 +792,7 @@ private fun AuthenticatedTaskPulse(
                     val collapsedFraction = topBarScrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
                     MediumTopAppBar(
                         windowInsets = topBarWindowInsets,
+                        expandedHeight = 124.dp,
                         scrollBehavior = topBarScrollBehavior,
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background,
@@ -791,9 +803,9 @@ private fun AuthenticatedTaskPulse(
                                 text = stringResource(currentDestination.labelRes),
                                 fontFamily = FrauncesDisplayFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = lerp(34.sp, 22.sp, collapsedFraction),
-                                lineHeight = lerp(40.sp, 28.sp, collapsedFraction),
-                                letterSpacing = lerp((-0.6).sp, (-0.2).sp, collapsedFraction),
+                                fontSize = lerp(40.sp, 24.sp, collapsedFraction),
+                                lineHeight = lerp(46.sp, 30.sp, collapsedFraction),
+                                letterSpacing = lerp((-0.8).sp, (-0.2).sp, collapsedFraction),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -828,7 +840,10 @@ private fun AuthenticatedTaskPulse(
                         title = {
                             Text(
                                 text = stringResource(currentDestination.labelRes),
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = 26.sp,
+                                    lineHeight = 32.sp
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -924,6 +939,9 @@ private fun AuthenticatedTaskPulse(
                 }
             }
         ) { innerPadding ->
+            CompositionLocalProvider(
+                LocalCollapsingTopBarScrollBehavior provides (if (useCollapsingHeader) topBarScrollBehavior else null)
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1007,6 +1025,7 @@ private fun AuthenticatedTaskPulse(
                                         )
                                     },
                                     onSelectFocusItem = viewModel::selectFocusCandidate,
+                                    onOpenFocusWallet = { showFocusWallet = true },
                                     onRequestNotificationPermission = requestNotificationPermission,
                                     onOpenLiveUpdateSettings = {
                                         context.startActivity(
@@ -1195,6 +1214,7 @@ private fun AuthenticatedTaskPulse(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1254,10 +1274,10 @@ private fun AuthenticatedTaskPulse(
         )
     } else {
         val navBackdropLayer = rememberGraphicsLayer()
-        val canBlurBackdrop = userPrefs.floatingNavBarBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val canBlurBackdrop = userPrefs.floatingNavBarBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !showFocusWallet
         var rootHeightPx by remember { mutableIntStateOf(0) }
         var navOverlayHeightPx by remember { mutableIntStateOf(0) }
-        val surfaceTint = MaterialTheme.colorScheme.surface
+        val surfaceTint = MaterialTheme.colorScheme.background
 
         Box(
             modifier = Modifier
@@ -1305,7 +1325,7 @@ private fun AuthenticatedTaskPulse(
                                 drawRect(
                                     brush = Brush.verticalGradient(
                                         0f to Color.Transparent,
-                                        0.38f to Color.Black,
+                                        0.34f to Color.Black,
                                         1f to Color.Black
                                     ),
                                     blendMode = BlendMode.DstIn
@@ -1316,8 +1336,11 @@ private fun AuthenticatedTaskPulse(
                             modifier = Modifier
                                 .matchParentSize()
                                 .clipToBounds()
-                                .blur(radius = 24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                                .blur(radius = 24.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
                                 .drawWithContent {
+                                    // Opaque base + rectangle-clamped blur prevents TileMode.DECAL from
+                                    // fading the bottom edge back to transparent over the sharp list below.
+                                    drawRect(color = surfaceTint)
                                     val offsetY = (rootHeightPx - navOverlayHeightPx).coerceAtLeast(0).toFloat()
                                     translate(top = -offsetY) {
                                         drawLayer(navBackdropLayer)
@@ -1331,8 +1354,8 @@ private fun AuthenticatedTaskPulse(
                             .background(
                                 Brush.verticalGradient(
                                     0f to Color.Transparent,
-                                    0.45f to surfaceTint.copy(alpha = 0.28f),
-                                    1f to surfaceTint.copy(alpha = 0.60f)
+                                    0.40f to surfaceTint.copy(alpha = 0.34f),
+                                    1f to surfaceTint.copy(alpha = 0.72f)
                                 )
                             )
                     )
@@ -1366,33 +1389,6 @@ private fun AuthenticatedTaskPulse(
                 ) {
                     showProjectEditor = false
                 }
-            }
-        )
-    }
-
-    if (showQuickCaptureSheet && successData != null) {
-        QuickCaptureFlyoutSheet(
-            data = successData,
-            nowMillis = nowMillis,
-            smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
-            defaultWorkMinutes = userPrefs.defaultWorkMinutes,
-            defaultBreakMinutes = userPrefs.defaultBreakMinutes,
-            defaultWorkPeriods = userPrefs.defaultWorkPeriods,
-            defaultProjectId = quickCaptureDefaultProjectId,
-            onDismiss = { showQuickCaptureSheet = false },
-            onQuickCreate = { parsed, notes ->
-                viewModel.quickCreateFromNlp(
-                    parsed = parsed,
-                    projects = successData.projects,
-                    notes = notes,
-                    fallbackProjectId = quickCaptureDefaultProjectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
-                )
-            },
-            onRefine = { draft ->
-                editingWorkItem = null
-                pendingWorkItemDraft = draft
-                defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
-                showWorkItemEditor = true
             }
         )
     }
@@ -1453,6 +1449,7 @@ private fun AuthenticatedTaskPulse(
             nowMillis = nowMillis,
             onDismiss = { inspectingWorkItemId = null },
             onStartOrPause = { startOrPauseHandler(inspectedItem) },
+            onRewindPhase = { viewModel.rewindPhase(inspectedItem) },
             onAdvancePhase = { viewModel.advancePhase(inspectedItem) },
             onComplete = {
                 viewModel.completeSession(inspectedItem)
@@ -1498,6 +1495,68 @@ private fun AuthenticatedTaskPulse(
                 }
                 pendingDeleteWorkItem = null
             }
+        )
+    }
+
+    if (showQuickCaptureSheet && successData != null) {
+        QuickCaptureFlyoutSheet(
+            data = successData,
+            nowMillis = nowMillis,
+            smartCaptureAiEnabled = userPrefs.smartCaptureAiEnabled,
+            defaultWorkMinutes = userPrefs.defaultWorkMinutes,
+            defaultBreakMinutes = userPrefs.defaultBreakMinutes,
+            defaultWorkPeriods = userPrefs.defaultWorkPeriods,
+            defaultProjectId = quickCaptureDefaultProjectId,
+            onDismiss = { showQuickCaptureSheet = false },
+            onQuickCreate = { parsed, notes ->
+                viewModel.quickCreateFromNlp(
+                    parsed = parsed,
+                    projects = successData.projects,
+                    notes = notes,
+                    fallbackProjectId = quickCaptureDefaultProjectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                )
+            },
+            onRefine = { draft ->
+                editingWorkItem = null
+                pendingWorkItemDraft = draft
+                defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                showWorkItemEditor = true
+            }
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showFocusWallet && successData != null && runningItem == null,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
+    ) {
+        val walletData = successData ?: return@AnimatedVisibility
+        val walletCandidates = remember(walletData.workItems, nowMillis, userPrefs.hideOverdueInFocusSwitcher) {
+            val itemsById = walletData.workItems.associateBy { it.id }
+            ProjectStatsCalculator.selectFocusCandidates(
+                workItems = walletData.workItems.map { it.toShared() },
+                nowMillis = nowMillis,
+                maxCount = 6,
+                includeOverdue = !userPrefs.hideOverdueInFocusSwitcher
+            ).mapNotNull { itemsById[it.id] }
+        }
+        val selectedOpen = selectedFocusItemId?.let { id ->
+            walletData.workItems.firstOrNull { it.id == id && it.statusEnum != WorkStatus.DONE }
+        }
+        val walletHeroId = selectedOpen?.id
+            ?: walletData.pausedItem?.id
+            ?: walletCandidates.firstOrNull { it.statusEnum == WorkStatus.TODO }?.id
+            ?: walletCandidates.firstOrNull()?.id
+        FocusTaskWalletOverlay(
+            candidates = walletCandidates,
+            selectedId = walletHeroId,
+            data = walletData,
+            nowMillis = nowMillis,
+            onSelectCandidate = { candidate ->
+                viewModel.selectFocusCandidate(candidate.id)
+                showFocusWallet = false
+            },
+            onDismiss = { showFocusWallet = false }
         )
     }
 

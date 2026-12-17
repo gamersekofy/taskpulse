@@ -582,10 +582,29 @@ private fun ProjectsListPane(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val totalOpenTasks = remember(inboxStats, projectsWithStats) {
+                        (inboxStats.totalCount - inboxStats.doneCount).coerceAtLeast(0) +
+                            projectsWithStats.sumOf { (it.totalCount - it.doneCount).coerceAtLeast(0) }
+                    }
+                    val summaryHeadline = when {
+                        projectsWithStats.isEmpty() && totalOpenTasks == 0 -> "No projects yet"
+                        totalOpenTasks == 0 -> "All caught up"
+                        totalOpenTasks == 1 -> "1 open task"
+                        else -> "$totalOpenTasks open tasks"
+                    }
+                    val summarySubtitle = if (projectsWithStats.size == 1) {
+                        "1 active project"
+                    } else {
+                        "${projectsWithStats.size} active projects"
+                    }
                     Column {
-                        Text("Projects", style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            if (projectsWithStats.size == 1) "1 active project" else "${projectsWithStats.size} active projects",
+                            text = summaryHeadline,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.testTag("projects_summary_headline")
+                        )
+                        Text(
+                            text = summarySubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

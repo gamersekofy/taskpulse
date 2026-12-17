@@ -28,7 +28,8 @@ data class SharedPomodoroSnapshot(
     val overallFraction: Float,
     val slots: List<SharedPomodoroSlot>,
     val activeSlotIndex: Int,
-    val nextSlot: SharedPomodoroSlot?
+    val nextSlot: SharedPomodoroSlot?,
+    val previousSlot: SharedPomodoroSlot? = null
 )
 
 data class SharedProject(
@@ -165,9 +166,17 @@ data class SharedWorkItem(
 
     fun liveProgressFraction(nowMillis: Long): Float {
         if (status == "DONE") return 1f
+        val baseRatio = (progressPercent.coerceIn(0L, 100L) / 100f)
+        if (status != "IN_PROGRESS" || sessionStartedAtMillis <= 0L) {
+            return baseRatio.coerceIn(0f, 1f)
+        }
         val snap = computePomodoroSnapshot(nowMillis)
-        val manualRatio = (progressPercent.coerceIn(0L, 100L) / 100f)
-        return maxOf(snap.overallFraction, manualRatio).coerceIn(0f, 1f)
+        val totalTimelineSec = (snap.slots.sumOf { it.durationMinutes }.coerceAtLeast(1L)) * 60L
+        val rawDeltaSec = ((nowMillis - sessionStartedAtMillis) / 1000L).coerceAtLeast(0L)
+        val remainingBeforeRun = (snap.phaseDurationSeconds - phaseElapsedSeconds.coerceAtLeast(0L)).coerceAtLeast(0L)
+        val effectiveDeltaSec = rawDeltaSec.coerceAtMost(remainingBeforeRun)
+        val deltaRatio = effectiveDeltaSec.toFloat() / totalTimelineSec.toFloat()
+        return (baseRatio + deltaRatio).coerceIn(0f, 1f)
     }
 
     // ---- Session state transitions -------------------------------------------------
@@ -223,12 +232,13 @@ data class SharedWorkItem(
         )
     }
 
-    /** Pausing captures the live cursor so the countdown freezes at the right value. */
+    /** Pausing captures the live cursor so the countdown and delta-based progress freeze accurately. */
     fun pausedAt(nowMillis: Long): SessionUpdate {
         val snap = computePomodoroSnapshot(nowMillis)
+        val savedPercent = (liveProgressFraction(nowMillis) * 100f).toLong().coerceIn(0L, 99L)
         return SessionUpdate(
             status = "PAUSED",
-            progressPercent = (snap.overallFraction * 100f).toLong().coerceIn(progressPercent, 99L),
+            progressPercent = savedPercent,
             elapsedSeconds = liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L),
             sessionStartedAtMillis = 0L,
             pomodoroPhase = snap.currentPhase,
@@ -244,17 +254,64 @@ data class SharedWorkItem(
     fun advancedAt(nowMillis: Long, nextSlot: SharedPomodoroSlot?, keepRunning: Boolean): SessionUpdate {
         if (nextSlot == null) return rolledOverOrCompletedAt(nowMillis).first
         val snap = computePomodoroSnapshot(nowMillis)
+        val totalTimelineSec = (snap.slots.sumOf { it.durationMinutes }.coerceAtLeast(1L)) * 60L
+        val targetIndex = (snap.activeSlotIndex + 1).coerceIn(0, snap.slots.size)
+        val priorSec = snap.slots.take(targetIndex).sumOf { it.durationMinutes * 60L }
+        val slotStartPercent = ((priorSec.toFloat() / totalTimelineSec.toFloat()) * 100f).toLong()
         return SessionUpdate(
             status = if (keepRunning) "IN_PROGRESS" else "PAUSED",
-            progressPercent = ((snap.activeSlotIndex + 1).toFloat() / snap.slots.size.toFloat() * 100f)
-                .toLong()
-                .coerceIn(progressPercent, 99L),
+            progressPercent = slotStartPercent.coerceIn(progressPercent.coerceIn(0L, 99L), 99L),
             elapsedSeconds = liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L),
             sessionStartedAtMillis = if (keepRunning) nowMillis.coerceAtLeast(1L) else 0L,
             pomodoroPhase = if (nextSlot.isBreak) "BREAK" else "WORK",
             currentPeriodIndex = nextSlot.index.toLong().coerceIn(1L, 12L),
             phaseElapsedSeconds = 0L
         )
+    }
+
+    /**
+     * Rewinding one slot back to [previousSlot] (including breaks). Resets the target slot's
+     * elapsed clock to zero, preserves running/paused state, and lowers progress back to the
+     * target slot's start share of the session so an accidental advance is cleanly undone.
+     */
+    fun rewoundAt(nowMillis: Long, previousSlot: SharedPomodoroSlot, keepRunning: Boolean): SessionUpdate {
+        val snap = computePomodoroSnapshot(nowMillis)
+        val totalTimelineSec = (snap.slots.sumOf { it.durationMinutes }.coerceAtLeast(1L)) * 60L
+        val targetIndex = (snap.activeSlotIndex - 1).coerceAtLeast(0)
+        val priorSec = snap.slots.take(targetIndex).sumOf { it.durationMinutes * 60L }
+        val slotStartPercent = ((priorSec.toFloat() / totalTimelineSec.toFloat()) * 100f)
+            .toLong()
+            .coerceIn(0L, 99L)
+        return SessionUpdate(
+            status = if (keepRunning) "IN_PROGRESS" else "PAUSED",
+            progressPercent = slotStartPercent,
+            elapsedSeconds = liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L),
+            sessionStartedAtMillis = if (keepRunning) nowMillis.coerceAtLeast(1L) else 0L,
+            pomodoroPhase = if (previousSlot.isBreak) "BREAK" else "WORK",
+            currentPeriodIndex = previousSlot.index.toLong().coerceIn(1L, 12L),
+            phaseElapsedSeconds = 0L
+        )
+    }
+
+    /**
+     * Applies a manual progress slider update. At 100%, completes or rolls over recurring items.
+     * While `IN_PROGRESS`, checkpoints the running cursor at [nowMillis] so live progress starts
+     * immediately from [newPercent] (even below Pomodoro progress) and advances smoothly from there.
+     */
+    fun progressUpdatedAt(nowMillis: Long, newPercent: Long): Pair<SessionUpdate, Boolean> {
+        val clamped = newPercent.coerceIn(0L, 100L)
+        if (clamped >= 100L) return rolledOverOrCompletedAt(nowMillis)
+        val isRunning = status == "IN_PROGRESS" && sessionStartedAtMillis > 0L
+        val snap = if (isRunning) computePomodoroSnapshot(nowMillis) else null
+        return SessionUpdate(
+            status = status,
+            progressPercent = clamped,
+            elapsedSeconds = if (isRunning) liveElapsedSeconds(nowMillis).coerceIn(0L, 8_640_000L) else elapsedSeconds.coerceIn(0L, 8_640_000L),
+            sessionStartedAtMillis = if (isRunning) nowMillis.coerceAtLeast(1L) else sessionStartedAtMillis.coerceAtLeast(0L),
+            pomodoroPhase = snap?.currentPhase ?: pomodoroPhase,
+            currentPeriodIndex = (snap?.currentPeriodIndex ?: currentPeriodIndex).coerceIn(1L, 12L),
+            phaseElapsedSeconds = (snap?.phaseElapsedSeconds ?: phaseElapsedSeconds).coerceIn(0L, 86_400L)
+        ) to false
     }
 
     fun completedAt(nowMillis: Long): SessionUpdate = SessionUpdate(
@@ -459,7 +516,8 @@ object SharedPomodoroEngine {
             overallFraction = timelineFraction,
             slots = statefulSlots,
             activeSlotIndex = activeIdx,
-            nextSlot = rawSlots.getOrNull(activeIdx + 1)
+            nextSlot = rawSlots.getOrNull(activeIdx + 1),
+            previousSlot = rawSlots.getOrNull(activeIdx - 1)
         )
     }
 }

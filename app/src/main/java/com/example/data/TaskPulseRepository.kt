@@ -598,6 +598,40 @@ class TaskPulseRepository(
         }
     }
 
+    /**
+     * Rewinds the Pomodoro session back one slot (including breaks), returning `null` if already on
+     * the first slot (`Work 1`).
+     */
+    suspend fun rewindPomodoroPhase(
+        item: WorkItem,
+        autoContinue: Boolean = item.statusEnum == WorkStatus.IN_PROGRESS,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Result<PomodoroSlot?> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${item.id}"
+        return try {
+            val uid = requireUserId()
+            require(item.id.isNotBlank()) { "Work item ID is required." }
+            val shared = item.toShared()
+            val sharedPrevSlot = shared.computePomodoroSnapshot(nowMillis).previousSlot
+                ?: return Result.success(null)
+            val keepRunning = autoContinue || item.statusEnum == WorkStatus.IN_PROGRESS
+            val update = shared.rewoundAt(nowMillis, sharedPrevSlot, keepRunning)
+            val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
+            docPath = docRef.path
+
+            docRef.update(
+                update.toFirestoreFields() + ("updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+
+            Result.success(item.computePomodoroSnapshot(nowMillis).previousSlot)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun completeWorkSession(
         item: WorkItem,
         nowMillis: Long = System.currentTimeMillis()
@@ -690,25 +724,12 @@ class TaskPulseRepository(
             val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
             docPath = docRef.path
             val nowMillis = System.currentTimeMillis()
-            if (clamped >= 100L) {
-                val (update, rolledOver) = item.toShared().rolledOverOrCompletedAt(nowMillis)
-                docRef.update(
-                    update.toFirestoreFields() +
-                        ("updatedAt" to FieldValue.serverTimestamp())
-                ).await()
-                Result.success(rolledOver)
-            } else {
-                docRef.update(
-                    mapOf(
-                        "status" to item.status,
-                        "progressPercent" to clamped,
-                        "elapsedSeconds" to item.elapsedSeconds.coerceIn(0L, 8640000L),
-                        "sessionStartedAtMillis" to item.sessionStartedAtMillis.coerceAtLeast(0L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                Result.success(false)
-            }
+            val (update, rolledOver) = item.toShared().progressUpdatedAt(nowMillis, clamped)
+            docRef.update(
+                update.toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+            Result.success(rolledOver)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

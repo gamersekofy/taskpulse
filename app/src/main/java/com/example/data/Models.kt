@@ -231,7 +231,8 @@ data class PomodoroSnapshot(
     val overallFraction: Float,
     val slots: List<PomodoroSlot>,
     val activeSlotIndex: Int,
-    val nextSlot: PomodoroSlot?
+    val nextSlot: PomodoroSlot?,
+    val previousSlot: PomodoroSlot? = null
 )
 
 @Keep
@@ -421,7 +422,8 @@ private fun SharedPomodoroSnapshot.toAppSnapshot(): PomodoroSnapshot = PomodoroS
         slot.toAppSlot(state)
     },
     activeSlotIndex = activeSlotIndex,
-    nextSlot = nextSlot?.toAppSlot(PomodoroSlotState.UPCOMING)
+    nextSlot = nextSlot?.toAppSlot(PomodoroSlotState.UPCOMING),
+    previousSlot = previousSlot?.toAppSlot(PomodoroSlotState.COMPLETED)
 )
 
 data class ProjectWithStats(

@@ -12,7 +12,9 @@ import com.example.wear.data.WatchLocalStore
 import com.example.wear.data.WatchPreferencesStore
 import com.example.wear.data.WatchThemeColorPreset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -75,6 +77,19 @@ class WearSyncCodecRobolectricTest {
         assertEquals(WearCommandType.ADVANCE_PHASE, decodedCmd?.type)
         assertEquals("WORK", decodedCmd?.expectedPhase)
         assertEquals(1L, decodedCmd?.expectedPeriodIndex)
+
+        val rewindCmd = WearCommand(
+            commandId = "cmd-rewind",
+            type = WearCommandType.REWIND_PHASE,
+            itemId = "w1",
+            expectedPhase = "BREAK",
+            expectedPeriodIndex = 1L
+        )
+        val decodedRewind = WearSyncCodec.decodeCommand(WearSyncCodec.encodeCommand(rewindCmd))
+        assertNotNull(decodedRewind)
+        assertEquals(WearCommandType.REWIND_PHASE, decodedRewind?.type)
+        assertEquals("BREAK", decodedRewind?.expectedPhase)
+        assertEquals(1L, decodedRewind?.expectedPeriodIndex)
     }
 
     @Test
@@ -107,5 +122,11 @@ class WearSyncCodecRobolectricTest {
 
         reloaded.setThemeColorPreset(WatchThemeColorPreset.INDIGO)
         assertEquals(WatchThemeColorPreset.INDIGO, WatchPreferencesStore(context).preferences.value.themeColorPreset)
+
+        assertFalse(reloaded.preferences.value.edgeBlurEnabled)
+        reloaded.setEdgeBlurEnabled(true)
+        assertTrue(WatchPreferencesStore(context).preferences.value.edgeBlurEnabled)
+        reloaded.setEdgeBlurEnabled(false)
+        assertFalse(WatchPreferencesStore(context).preferences.value.edgeBlurEnabled)
     }
 }

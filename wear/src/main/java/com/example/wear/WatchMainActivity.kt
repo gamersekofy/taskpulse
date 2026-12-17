@@ -72,7 +72,10 @@ import com.example.wear.ui.LazyPagerPage
 import com.example.wear.ui.LocalComposeClock
 import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchViewModel
+import com.example.wear.ui.components.LocalWatchEdgeBlurEnabled
 import com.example.wear.ui.components.WatchDateTimePicker
+import com.example.wear.ui.components.WatchTopEdgeBlurHost
+import com.example.wear.ui.components.isWatchEdgeBlurSupported
 import com.example.wear.ui.components.rememberWatchDateTimePickerState
 import com.example.wear.ui.screens.WatchAccountSyncScreen
 import com.example.wear.ui.screens.WatchAppearanceScreen
@@ -383,6 +386,7 @@ private fun WatchAppRoot(
         CompositionLocalProvider(
             LocalComposeClock provides if (isAmbient) ambientClockState else null,
             LocalIs24HourFormat provides is24HourFormat,
+            LocalWatchEdgeBlurEnabled provides (userPreferences.edgeBlurEnabled && !isAmbient && isWatchEdgeBlurSupported()),
             LocalWatchStepperVisibilityReporter provides { visible ->
                 activeStepperCount = (activeStepperCount + if (visible) 1 else -1).coerceAtLeast(0)
             }
@@ -395,6 +399,7 @@ private fun WatchAppRoot(
                 }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                WatchTopEdgeBlurHost(showTopBlur = activeStepperCount == 0) {
                 SwipeDismissableNavHost(
                     navController = navController,
                     startDestination = WatchRoutes.HOME
@@ -556,6 +561,7 @@ private fun WatchAppRoot(
                             isAmbient = isAmbient,
                             onStartSession = startFocusWithPermission,
                             onPauseSession = { watchViewModel.pauseSession(it) },
+                            onRewindPhase = { watchViewModel.rewindPhase(it) },
                             onAdvancePhase = { watchViewModel.advancePhase(it) },
                             onCompleteSession = { watchViewModel.completeSession(it) },
                             onReopenItem = { watchViewModel.reopenWorkItem(it) },
@@ -757,8 +763,10 @@ private fun WatchAppRoot(
                         WatchAppearanceScreen(
                             themeColorPreset = userPreferences.themeColorPreset,
                             fontSizePreset = userPreferences.fontSizePreset,
+                            edgeBlurEnabled = userPreferences.edgeBlurEnabled,
                             onSelectThemeColorPreset = { watchViewModel.setThemeColorPreset(it) },
-                            onSelectFontSizePreset = { watchViewModel.setFontSizePreset(it) }
+                            onSelectFontSizePreset = { watchViewModel.setFontSizePreset(it) },
+                            onSetEdgeBlurEnabled = { watchViewModel.setEdgeBlurEnabled(it) }
                         )
                     }
 
@@ -814,6 +822,7 @@ private fun WatchAppRoot(
                             }
                         )
                     }
+                }
                 }
 
                 val currentBanner = bannerState

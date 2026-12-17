@@ -433,7 +433,9 @@ fun LiveSessionHeroCard(
             ) {
                 val hasNext = snap.nextSlot != null
                 ButtonGroup(
-                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                    expandedRatio = 0.12f,
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                    modifier = Modifier.weight(1f)
                 ) {
                     val toggleInteraction = remember { MutableInteractionSource() }
                     Button(
@@ -447,8 +449,9 @@ fun LiveSessionHeroCard(
                             containerColor = accentColor,
                             contentColor = onAccentColor
                         ),
-                        contentPadding = PaddingValues(horizontal = 18.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier
+                            .weight(if (hasNext) 1.25f else 1f)
                             .height(48.dp)
                             .animateWidth(toggleInteraction)
                             .bouncyPressScale(toggleInteraction)
@@ -457,12 +460,15 @@ fun LiveSessionHeroCard(
                         Icon(
                             imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = if (isRunning) "Pause" else "Resume",
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip
                         )
                     }
 
@@ -475,8 +481,9 @@ fun LiveSessionHeroCard(
                             },
                             shape = SplitPillEndShape,
                             interactionSource = nextInteraction,
-                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier
+                                .weight(1f)
                                 .height(48.dp)
                                 .animateWidth(nextInteraction)
                                 .bouncyPressScale(nextInteraction)
@@ -485,12 +492,15 @@ fun LiveSessionHeroCard(
                             Icon(
                                 imageVector = Icons.Rounded.SkipNext,
                                 contentDescription = null,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = if (isBreak) "Skip" else "Next",
-                                style = MaterialTheme.typography.labelLarge
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip
                             )
                         }
                     }
@@ -530,12 +540,16 @@ fun LiveSessionHeroCard(
 fun PomodoroTimelineStrip(
     slots: List<PomodoroSlot>,
     workAccent: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    breakActiveColor: Color? = null,
+    breakUpcomingColor: Color? = null,
+    upcomingWorkColor: Color? = null
 ) {
     if (slots.isEmpty()) return
     val darkTheme = LocalIsDarkTheme.current
-    val breakActive = if (darkTheme) DarkMintTertiary else MintTertiary
-    val breakUpcoming = if (darkTheme) DarkMintContainer else MintContainer
+    val breakActive = breakActiveColor ?: if (darkTheme) DarkMintTertiary else MintTertiary
+    val breakUpcoming = breakUpcomingColor ?: if (darkTheme) DarkMintContainer else MintContainer
+    val upcomingWork = upcomingWorkColor ?: MaterialTheme.colorScheme.surfaceContainerHighest
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -549,7 +563,7 @@ fun PomodoroTimelineStrip(
                 slot.isBreak -> breakUpcoming
                 slot.state == PomodoroSlotState.COMPLETED -> workAccent.copy(alpha = 0.55f)
                 slot.state == PomodoroSlotState.ACTIVE -> workAccent
-                else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                else -> upcomingWork
             }
             val height = if (slot.state == PomodoroSlotState.ACTIVE) 10.dp else 7.dp
             Box(

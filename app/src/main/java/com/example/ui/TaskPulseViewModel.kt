@@ -761,6 +761,23 @@ class TaskPulseViewModel(
         }
     }
 
+    fun rewindPhase(item: WorkItem) {
+        viewModelScope.launch {
+            val nowMillis = System.currentTimeMillis()
+            repository.rewindPomodoroPhase(
+                item = item,
+                autoContinue = item.statusEnum == WorkStatus.IN_PROGRESS,
+                nowMillis = nowMillis
+            )
+                .onSuccess { prev ->
+                    if (prev != null) {
+                        emitMessage("Back to ${prev.label} (${prev.durationMinutes}m)")
+                    }
+                }
+                .onFailure { e -> emitMessage(e.message ?: "Could not return to previous period") }
+        }
+    }
+
     fun completeSession(item: WorkItem) {
         viewModelScope.launch {
             val nowMillis = System.currentTimeMillis()

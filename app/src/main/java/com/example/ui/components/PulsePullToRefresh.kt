@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,13 +23,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val PullHapticMilestones = floatArrayOf(0.25f, 0.50f, 0.75f, 0.90f)
+
+/**
+ * Provides the active collapsing top-bar scroll behavior (or `null` when the screen uses a static
+ * non-collapsing header) so [PulsePullToRefreshBox] expands a minimized header before allowing
+ * pull-to-refresh to consume downward drag distance.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+val LocalCollapsingTopBarScrollBehavior = compositionLocalOf<TopAppBarScrollBehavior?> { null }
+
+/** Returns true only when no collapsing header is present or the header is fully expanded. */
+internal fun canTriggerPullToRefresh(hasCollapsingHeader: Boolean, collapsedFraction: Float): Boolean =
+    !hasCollapsingHeader || collapsedFraction <= 0.01f
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -47,6 +67,47 @@ fun PulsePullToRefreshBox(
     }
     val state = rememberPullToRefreshState()
     val haptics = rememberExpressiveHaptics()
+    val topBarScrollBehavior = LocalCollapsingTopBarScrollBehavior.current
+    val pullEnabled by remember(topBarScrollBehavior) {
+        derivedStateOf {
+            canTriggerPullToRefresh(
+                hasCollapsingHeader = topBarScrollBehavior != null,
+                collapsedFraction = topBarScrollBehavior?.state?.collapsedFraction ?: 0f
+            )
+        }
+    }
+
+    // `exitUntilCollapsedScrollBehavior` expands the header in `onPostScroll`, which would normally
+    // run AFTER the inner `pullToRefresh` modifier consumes downward overscroll. Intercept unconsumed
+    // downward scroll when the header is still collapsed and route it to the top bar first.
+    val headerFirstConnection = remember(topBarScrollBehavior) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                val behavior = topBarScrollBehavior ?: return Offset.Zero
+                if (available.y > 0f && behavior.state.heightOffset < 0f) {
+                    val prev = behavior.state.heightOffset
+                    behavior.state.heightOffset =
+                        (prev + available.y).coerceIn(behavior.state.heightOffsetLimit, 0f)
+                    val used = behavior.state.heightOffset - prev
+                    return Offset(0f, used)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val behavior = topBarScrollBehavior ?: return Velocity.Zero
+                if (available.y > 0f && behavior.state.heightOffset < 0f) {
+                    return behavior.nestedScrollConnection.onPostFling(consumed, available)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
     var highestMilestone by remember { mutableIntStateOf(-1) }
     var crossedThreshold by remember { mutableStateOf(false) }
 
@@ -83,24 +144,27 @@ fun PulsePullToRefreshBox(
             }
     }
 
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = {
-            haptics.pullRelease()
-            onRefresh()
-        },
-        state = state,
-        modifier = modifier,
-        contentAlignment = contentAlignment,
-        indicator = {
-            PulseContainedRefreshIndicator(
-                state = state,
+    Box(
+        modifier = modifier
+            .pullToRefresh(
                 isRefreshing = isRefreshing,
-                modifier = Modifier.align(Alignment.TopCenter)
+                state = state,
+                enabled = pullEnabled || isRefreshing,
+                onRefresh = {
+                    haptics.pullRelease()
+                    onRefresh()
+                }
             )
-        },
-        content = content
-    )
+            .nestedScroll(headerFirstConnection),
+        contentAlignment = contentAlignment
+    ) {
+        content()
+        PulseContainedRefreshIndicator(
+            state = state,
+            isRefreshing = isRefreshing,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)

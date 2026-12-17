@@ -1,8 +1,6 @@
 package com.example.ui.components
 
-import android.graphics.drawable.ColorDrawable
-import android.os.Build
-import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -54,7 +52,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,7 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -73,10 +70,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import com.example.data.Project
 import com.example.data.WorkItem
 import com.example.data.WorkPriority
@@ -109,7 +102,7 @@ import java.util.Date
 import java.util.Locale
 
 @Immutable
-private data class WalletCardStyle(
+internal data class WalletCardStyle(
     val background: Color,
     val ink: Color,
     val fontFamily: FontFamily,
@@ -121,7 +114,7 @@ private data class WalletCardStyle(
     val titleOffsetYDp: Float
 )
 
-private val WalletCardStyles = listOf(
+internal val WalletCardStyles = listOf(
     WalletCardStyle(
         background = WalletLimeBg,
         ink = WalletLimeInk,
@@ -170,6 +163,12 @@ private val WalletCardStyles = listOf(
 
 internal fun walletCardStyleIndex(position: Int): Int = ((position % 4) + 4) % 4
 
+internal fun walletCardStyleFor(candidates: List<WorkItem>, item: WorkItem): WalletCardStyle {
+    val idx = candidates.indexOfFirst { it.id == item.id }
+    val styleIdx = if (idx >= 0) walletCardStyleIndex(idx) else walletCardStyleIndex(item.id.hashCode())
+    return WalletCardStyles[styleIdx]
+}
+
 internal fun formatWalletExpiryTag(item: WorkItem, nowMillis: Long): String {
     val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(item.toShared(), nowMillis)
     if (item.deadlineMillis > 0L) {
@@ -208,7 +207,6 @@ fun FocusTaskWalletOverlay(
     }
 
     val haptics = rememberExpressiveHaptics()
-    val darkTheme = LocalIsDarkTheme.current
     var previewedId by rememberSaveable { mutableStateOf(selectedId ?: candidates.first().id) }
     val previewed = remember(candidates, previewedId) {
         candidates.firstOrNull { it.id == previewedId } ?: candidates.first()
@@ -219,44 +217,29 @@ fun FocusTaskWalletOverlay(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    BackHandler(onBack = onDismiss)
+
+    val isCurrent = previewed.id == selectedId
+    val previewedProject = data.projectFor(previewed.projectId)
+
+    // Rendered directly inside the main activity's edge-to-edge root window (instead of a
+    // separate Dialog window) so the background flows seamlessly behind both status and
+    // navigation bars in light and dark themes with matching system-bar icon contrast.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .pointerInput(Unit) {
+                // Consume unconsumed background taps (Main pass runs bottom-up after children)
+                // without `clickable`, which would merge descendant semantics for TalkBack.
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
     ) {
-        val view = LocalView.current
-        SideEffect {
-            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-            WindowCompat.setDecorFitsSystemWindows(window, false)
-            window.setLayout(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            window.setDimAmount(0f)
-            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-            @Suppress("DEPRECATION")
-            run {
-                window.statusBarColor = android.graphics.Color.TRANSPARENT
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.isNavigationBarContrastEnforced = false
-            }
-            val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !darkTheme
-            controller.isAppearanceLightNavigationBars = !darkTheme
-        }
-
-        val isCurrent = previewed.id == selectedId
-        val previewedProject = data.projectFor(previewed.projectId)
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -421,7 +404,6 @@ fun FocusTaskWalletOverlay(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -594,7 +576,7 @@ private fun WalletTaskCard(
 }
 
 @Composable
-private fun WalletExpiryPill(
+internal fun WalletExpiryPill(
     label: String,
     ink: Color,
     emphasized: Boolean

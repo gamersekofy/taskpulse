@@ -464,6 +464,36 @@ class WatchFirestoreRepository(
         }.await()
     }
 
+    suspend fun rewindPomodoroPhase(
+        item: SharedWorkItem,
+        autoContinue: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Result<SharedPomodoroSlot?> = runCatching {
+        val uid = requireUserId()
+        require(item.id.isNotBlank())
+        val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
+
+        db.runTransaction { tx ->
+            val currentDoc = tx.get(docRef).toObject(FirestoreWorkItemDoc::class.java)?.toShared() ?: item
+            if (currentDoc.pomodoroPhase != item.pomodoroPhase ||
+                currentDoc.currentPeriodIndex != item.currentPeriodIndex ||
+                currentDoc.status == WatchWorkStatus.DONE.name
+            ) {
+                return@runTransaction null
+            }
+
+            val previousSlot = currentDoc.computePomodoroSnapshot(nowMillis).previousSlot
+                ?: return@runTransaction null
+            val keepRunning = autoContinue || currentDoc.status == WatchWorkStatus.IN_PROGRESS.name
+            tx.update(
+                docRef,
+                currentDoc.rewoundAt(nowMillis, previousSlot, keepRunning).toFirestoreFields() +
+                    ("updatedAt" to FieldValue.serverTimestamp())
+            )
+            previousSlot
+        }.await()
+    }
+
     suspend fun completeWorkSession(
         item: SharedWorkItem,
         nowMillis: Long = System.currentTimeMillis()
@@ -535,27 +565,13 @@ class WatchFirestoreRepository(
     suspend fun updateProgressPercent(item: SharedWorkItem, newPercent: Long): Result<Boolean> = runCatching {
         val uid = requireUserId()
         require(item.id.isNotBlank())
-        val clamped = newPercent.coerceIn(0L, 100L)
-        val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
-        if (clamped >= 100L) {
-            val (update, rolledOver) = item.rolledOverOrCompletedAt(System.currentTimeMillis())
-            docRef.update(
+        val (update, rolledOver) = item.progressUpdatedAt(System.currentTimeMillis(), newPercent)
+        db.collection("users").document(uid).collection("workItems").document(item.id)
+            .update(
                 update.toFirestoreFields() +
                     ("updatedAt" to FieldValue.serverTimestamp())
             ).await()
-            rolledOver
-        } else {
-            docRef.update(
-                mapOf(
-                    "status" to item.status,
-                    "progressPercent" to clamped,
-                    "elapsedSeconds" to item.elapsedSeconds.coerceIn(0L, 8_640_000L),
-                    "sessionStartedAtMillis" to item.sessionStartedAtMillis.coerceAtLeast(0L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            false
-        }
+        rolledOver
     }
 
     suspend fun deleteWorkItem(workItemId: String): Result<Unit> = runCatching {

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -2305,6 +2306,7 @@ fun WorkItemDetailSheet(
     onDismiss: () -> Unit,
     onStartOrPause: () -> Unit,
     onAdvancePhase: () -> Unit,
+    onRewindPhase: (() -> Unit)? = null,
     onComplete: () -> Unit,
     onReopen: () -> Unit,
     onUpdateProgress: (Long) -> Unit,
@@ -2572,6 +2574,28 @@ fun WorkItemDetailSheet(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(if (isRunning) "Pause" else "Start Work")
+                    }
+
+                    if (snap.previousSlot != null && onRewindPhase != null) {
+                        val prevSlot = snap.previousSlot
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.select()
+                                onRewindPhase()
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("detail_previous_period_button")
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Prev: ${prevSlot.label}",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
 
                     if (snap.nextSlot != null) {

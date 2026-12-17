@@ -7,6 +7,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -113,9 +115,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -163,74 +163,58 @@ fun QuickCaptureFlyoutSheet(
     onQuickCreate: (parsed: NlpParsedTask, notes: String) -> Unit,
     onRefine: (WorkItemDraft) -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    BackHandler(onBack = onDismiss)
+
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
+    val backdropInteraction = remember { MutableInteractionSource() }
+
+    // Hosted directly inside the main activity's edge-to-edge root window so the sheet surface
+    // flows seamlessly behind the 3-button navigation bar in both light and dark modes when the
+    // keyboard is minimized, and lifts flush above the keyboard via imePadding().
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomCenter
     ) {
-        val dialogWindowProvider = LocalView.current.parent as? DialogWindowProvider
-        val isDark = com.example.ui.theme.LocalIsDarkTheme.current
-        SideEffect {
-            dialogWindowProvider?.window?.apply {
-                WindowCompat.setDecorFitsSystemWindows(this, false)
-                setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT
-                )
-                setSoftInputMode(
-                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-                )
-                @Suppress("DEPRECATION")
-                navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    isNavigationBarContrastEnforced = false
-                }
-                WindowCompat.getInsetsController(this, decorView).isAppearanceLightNavigationBars = !isDark
-                setDimAmount(0.32f)
-            }
-        }
-
-        var visible by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { visible = true }
-
-        val backdropInteraction = remember { MutableInteractionSource() }
-        val cardInteraction = remember { MutableInteractionSource() }
-
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
+                .background(Color.Black.copy(alpha = 0.36f))
                 .clickable(
                     interactionSource = backdropInteraction,
                     indication = null,
+                    onClickLabel = "Dismiss quick add",
                     onClick = onDismiss
                 )
+        )
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(durationMillis = 120)) +
+                slideInVertically(animationSpec = tween(durationMillis = 180)) { it / 3 },
+            exit = fadeOut(animationSpec = tween(durationMillis = 90)) +
+                slideOutVertically(animationSpec = tween(durationMillis = 140)) { it / 3 },
+            modifier = Modifier
                 .imePadding()
-                .consumeWindowInsets(WindowInsets.ime),
-            contentAlignment = Alignment.BottomCenter
+                .consumeWindowInsets(WindowInsets.ime)
         ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn(animationSpec = tween(durationMillis = 120)),
-                exit = fadeOut(animationSpec = tween(durationMillis = 90))
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 16.dp,
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                    .testTag("quick_capture_sheet")
             ) {
-                Surface(
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 6.dp,
-                    shadowElevation = 16.dp,
-                    modifier = Modifier
-                        .widthIn(max = 680.dp)
-                        .fillMaxWidth()
-                        .clickable(
-                            interactionSource = cardInteraction,
-                            indication = null,
-                            onClick = {}
-                        )
-                        .testTag("quick_capture_sheet")
-                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -271,7 +255,6 @@ fun QuickCaptureFlyoutSheet(
                 }
             }
         }
-    }
 }
 
 @Composable

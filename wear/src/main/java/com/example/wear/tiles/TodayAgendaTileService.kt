@@ -88,11 +88,11 @@ class TodayAgendaTileService : Material3TileService() {
         isLarge: Boolean
     ): LayoutElementBuilders.LayoutElement {
         val hasTasks = summary.totalTodayCount > 0
-        val cardHeight = if (isLarge) 98f else 80f
-        val arcSize = if (isLarge) 64f else 52f
-        val arcThickness = if (isLarge) 7f else 6f
-        val centerCircleSize = if (isLarge) 30f else 24f
-        val checkIconSize = if (isLarge) 16f else 13f
+        val cardHeight = if (isLarge) 124f else 102f
+        val arcSize = if (isLarge) 78f else 64f
+        val arcThickness = if (isLarge) 8f else 7f
+        val centerCircleSize = if (isLarge) 36f else 28f
+        val checkIconSize = if (isLarge) 18f else 15f
 
         val containerColor = if (hasTasks) colorScheme.primaryContainer.prop else colorScheme.surfaceContainer.prop
         val primaryTextColor = if (hasTasks) colorScheme.onPrimaryContainer else colorScheme.onSurface
@@ -261,8 +261,8 @@ class TodayAgendaTileService : Material3TileService() {
                     )
                     .setPadding(
                         ModifiersBuilders.Padding.Builder()
-                            .setStart(DimensionBuilders.dp(if (isLarge) 16f else 12f))
-                            .setEnd(DimensionBuilders.dp(if (isLarge) 16f else 12f))
+                            .setStart(DimensionBuilders.dp(if (isLarge) 18f else 14f))
+                            .setEnd(DimensionBuilders.dp(if (isLarge) 18f else 14f))
                             .build()
                     )
                     .build()
@@ -272,7 +272,7 @@ class TodayAgendaTileService : Material3TileService() {
     }
 
     private companion object {
-        const val RESOURCES_VERSION = "today_v3"
+        const val RESOURCES_VERSION = "today_v4"
         const val ARC_SWEEP_DEGREES = 270f
     }
 }

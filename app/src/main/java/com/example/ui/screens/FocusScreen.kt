@@ -58,10 +58,12 @@ import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
+import androidx.compose.ui.zIndex
 import com.example.ui.DashboardData
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FocusTaskWalletOverlay
-import com.example.ui.components.LiveSessionHeroCard
+import com.example.ui.components.FocusWalletEmptyCard
+import com.example.ui.components.FocusWalletHeroCard
 import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.bouncyPressScale
@@ -90,6 +92,7 @@ fun FocusScreen(
     onRequestFocusCoaching: ((activeOrTopItem: WorkItem?, openTodayCount: Int, overdueCount: Int, completedTodayCount: Int, focusedTodayMinutes: Long) -> Unit)? = null,
     selectedFocusItemId: String? = null,
     onSelectFocusItem: (String?) -> Unit = {},
+    onOpenFocusWallet: (() -> Unit)? = null,
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onStartOrPauseItem: (WorkItem) -> Unit,
@@ -146,6 +149,14 @@ fun FocusScreen(
 
     val configuration = LocalConfiguration.current
     val adaptiveInfo = currentWindowAdaptiveInfo()
+    var localWalletOpen by remember { mutableStateOf(false) }
+    val openSwitcher: () -> Unit = {
+        if (onOpenFocusWallet != null) {
+            onOpenFocusWallet()
+        } else {
+            localWalletOpen = true
+        }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val adaptiveMetrics = computeFocusAdaptiveMetrics(
@@ -227,7 +238,7 @@ fun FocusScreen(
                             canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
                             isAndroid16OrAbove = isAndroid16OrAbove,
                             compactMode = false,
-                            onSelectFocusItem = onSelectFocusItem,
+                            onOpenSwitcher = openSwitcher,
                             onRequestNotificationPermission = onRequestNotificationPermission,
                             onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                             onStartOrPauseItem = onStartOrPauseItem,
@@ -319,7 +330,7 @@ fun FocusScreen(
                         canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
                         isAndroid16OrAbove = isAndroid16OrAbove,
                         compactMode = isPhoneLandscape,
-                        onSelectFocusItem = onSelectFocusItem,
+                        onOpenSwitcher = openSwitcher,
                         onRequestNotificationPermission = onRequestNotificationPermission,
                         onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                         onStartOrPauseItem = onStartOrPauseItem,
@@ -358,10 +369,25 @@ fun FocusScreen(
             }
         }
         }
+
+        if (localWalletOpen && onOpenFocusWallet == null) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(20f)) {
+                FocusTaskWalletOverlay(
+                    candidates = focusCandidates,
+                    selectedId = currentHeroId,
+                    data = data,
+                    nowMillis = nowMillis,
+                    onSelectCandidate = { picked ->
+                        onSelectFocusItem(picked.id)
+                        localWalletOpen = false
+                    },
+                    onDismiss = { localWalletOpen = false }
+                )
+            }
+        }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FocusHeroSection(
     activeOrPaused: WorkItem?,
@@ -375,7 +401,7 @@ private fun FocusHeroSection(
     canPostPromotedLiveUpdates: Boolean,
     isAndroid16OrAbove: Boolean,
     compactMode: Boolean,
-    onSelectFocusItem: (String?) -> Unit,
+    onOpenSwitcher: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onStartOrPauseItem: (WorkItem) -> Unit,
@@ -384,167 +410,38 @@ private fun FocusHeroSection(
     onInspectItem: (WorkItem) -> Unit,
     onCreateWorkItem: () -> Unit
 ) {
-    val haptics = rememberExpressiveHaptics()
-    var switchExpanded by remember { mutableStateOf(false) }
+    val heroItem = activeOrPaused ?: topQueueItem
+    val showSwitcherTrigger = !isRunning &&
+        (focusCandidates.size > 1 || (currentHeroId != null && focusCandidates.none { it.id == currentHeroId }))
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (activeOrPaused != null) {
-            LiveSessionHeroCard(
-                item = activeOrPaused,
-                project = data.projectFor(activeOrPaused.projectId),
-                nowMillis = nowMillis,
-                hasNotificationPermission = hasNotificationPermission,
-                canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
-                isAndroid16OrAbove = isAndroid16OrAbove,
-                onTogglePauseResume = { onStartOrPauseItem(activeOrPaused) },
-                onAdvancePhase = { onAdvancePhase(activeOrPaused) },
-                onComplete = { onCompleteItem(activeOrPaused) },
-                onRequestNotificationPermission = onRequestNotificationPermission,
-                onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
-                onInspectItem = { onInspectItem(activeOrPaused) },
-                compactMode = compactMode
-            )
-        } else {
-            val density = LocalPulseDensity.current
-            val connectedCards = LocalConnectedListCards.current
-            val darkTheme = LocalIsDarkTheme.current
-            val idleBg = lerp(
-                MaterialTheme.colorScheme.surfaceContainer,
-                MaterialTheme.colorScheme.primaryContainer,
-                if (darkTheme) 0.28f else 0.40f
-            )
-            Card(
-                shape = cardShapeForGroup(
-                    position = CardGroupPosition.SINGLE,
-                    connected = connectedCards,
-                    standardCornerRadius = density.cardCornerRadius
-                ),
-                colors = CardDefaults.cardColors(containerColor = idleBg),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("idle_focus_hero_card")
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(if (compactMode || density.isCompact) density.cardPadding else 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(density.cardVerticalSpacing)
-                ) {
-                    Text(
-                        text = if (topQueueItem != null) "Ready to focus?" else "No tasks yet",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    Text(
-                        text = if (topQueueItem != null) {
-                            "${topQueueItem.title} • ${topQueueItem.effectiveWorkPeriods}×${topQueueItem.effectiveWorkMinutes}m"
-                        } else {
-                            "Add a task to start focusing."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val primaryInteraction = remember { MutableInteractionSource() }
-                        when {
-                            topQueueItem != null -> {
-                                Button(
-                                    onClick = {
-                                        haptics.confirm()
-                                        onStartOrPauseItem(topQueueItem)
-                                    },
-                                    shapes = ButtonDefaults.shapes(),
-                                    interactionSource = primaryInteraction,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .bouncyPressScale(primaryInteraction)
-                                        .testTag("idle_start_focus_button")
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Start focus")
-                                }
-                            }
-                            else -> {
-                                Button(
-                                    onClick = {
-                                        haptics.select()
-                                        onCreateWorkItem()
-                                    },
-                                    shapes = ButtonDefaults.shapes(),
-                                    interactionSource = primaryInteraction,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .bouncyPressScale(primaryInteraction)
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Add task")
-                                }
-                            }
-                        }
-
-                        if (!hasNotificationPermission) {
-                            FilledTonalButton(
-                                onClick = onRequestNotificationPermission,
-                                shapes = ButtonDefaults.shapes(),
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text("Enable alerts")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        val showSwitcherTrigger = !isRunning &&
-            (focusCandidates.size > 1 || (currentHeroId != null && focusCandidates.none { it.id == currentHeroId }))
-        if (showSwitcherTrigger) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        haptics.select()
-                        switchExpanded = true
-                    },
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("focus_switch_task_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SwapHoriz,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Switch task (${focusCandidates.size})")
-                }
-            }
-
-            if (switchExpanded) {
-                FocusTaskWalletOverlay(
-                    candidates = focusCandidates,
-                    selectedId = currentHeroId,
-                    data = data,
-                    nowMillis = nowMillis,
-                    onSelectCandidate = { picked ->
-                        onSelectFocusItem(picked.id)
-                        switchExpanded = false
-                    },
-                    onDismiss = { switchExpanded = false }
-                )
-            }
-        }
+    if (heroItem != null) {
+        FocusWalletHeroCard(
+            item = heroItem,
+            project = data.projectFor(heroItem.projectId),
+            focusCandidates = focusCandidates,
+            data = data,
+            nowMillis = nowMillis,
+            isActiveOrPaused = activeOrPaused != null,
+            showSwitcherTrigger = showSwitcherTrigger,
+            hasNotificationPermission = hasNotificationPermission,
+            canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+            isAndroid16OrAbove = isAndroid16OrAbove,
+            compactMode = compactMode,
+            onTogglePauseResume = { onStartOrPauseItem(heroItem) },
+            onAdvancePhase = { onAdvancePhase(heroItem) },
+            onComplete = { onCompleteItem(heroItem) },
+            onRequestNotificationPermission = onRequestNotificationPermission,
+            onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+            onInspectItem = { onInspectItem(heroItem) },
+            onOpenSwitcher = onOpenSwitcher
+        )
+    } else {
+        FocusWalletEmptyCard(
+            hasNotificationPermission = hasNotificationPermission,
+            compactMode = compactMode,
+            onRequestNotificationPermission = onRequestNotificationPermission,
+            onCreateWorkItem = onCreateWorkItem
+        )
     }
 }
 

@@ -45,8 +45,8 @@ class QuickCaptureTileService : Material3TileService() {
             id = "tile_new_work_item"
         )
 
-        val heroHeight = if (isLarge) 100f else 82f
-        val plusSize = if (isLarge) 32f else 26f
+        val heroHeight = if (isLarge) 124f else 102f
+        val plusSize = if (isLarge) 40f else 32f
 
         val layout = primaryLayout(
             titleSlot = {
@@ -92,7 +92,7 @@ class QuickCaptureTileService : Material3TileService() {
                             )
                             .addContent(
                                 LayoutElementBuilders.Spacer.Builder()
-                                    .setHeight(DimensionBuilders.dp(4f))
+                                    .setHeight(DimensionBuilders.dp(6f))
                                     .build()
                             )
                             .addContent(
@@ -130,6 +130,6 @@ class QuickCaptureTileService : Material3TileService() {
     }
 
     private companion object {
-        const val RESOURCES_VERSION = "quick_capture_v3"
+        const val RESOURCES_VERSION = "quick_capture_v4"
     }
 }

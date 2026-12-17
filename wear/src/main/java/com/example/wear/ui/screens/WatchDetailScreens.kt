@@ -72,7 +72,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ScreenScaffold
+import com.example.wear.ui.components.WatchScreenScaffold as ScreenScaffold
 import androidx.wear.compose.material3.Stepper
 import androidx.wear.compose.material3.StepperDefaults
 import androidx.wear.compose.material3.StepperLevelIndicator
@@ -106,6 +106,7 @@ import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchStepperDonePill
 import com.example.wear.ui.components.WatchWorkItemCard
+import com.example.wear.ui.components.isWatchEdgeBlurSupported
 import com.example.wear.ui.components.rememberSurfaceTransformation
 import com.example.wear.ui.theme.LocalWatchStepperVisibilityReporter
 import com.example.wear.ui.theme.WatchBreakMintColor
@@ -604,6 +605,7 @@ fun WatchWorkItemDetailScreen(
     isAmbient: Boolean = false,
     onStartSession: (SharedWorkItem) -> Unit,
     onPauseSession: (SharedWorkItem) -> Unit,
+    onRewindPhase: ((SharedWorkItem) -> Unit)? = null,
     onAdvancePhase: (SharedWorkItem) -> Unit,
     onCompleteSession: (SharedWorkItem) -> Unit,
     onReopenItem: (SharedWorkItem) -> Unit,
@@ -921,6 +923,31 @@ fun WatchWorkItemDetailScreen(
                 }
             } else {
                 if (!isDone) {
+                    val prevSlot = snap.previousSlot
+                    if (prevSlot != null && onRewindPhase != null) {
+                        item(key = "act_previous_period") {
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.select()
+                                    onRewindPhase(item)
+                                },
+                                transformation = rememberSurfaceTransformation(transformationSpec),
+                                modifier = Modifier
+                                    .transformedHeight(this, transformationSpec)
+                                    .fillMaxWidth()
+                                    .testTag("watch_item_previous_period"),
+                                icon = { Icon(WatchTimerAndNotificationIcons.SkipPrevious, contentDescription = null) },
+                                label = {
+                                    Text(
+                                        text = "Prev: ${prevSlot.label}",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
+                    }
+
                     item(key = "act_next_period") {
                         FilledTonalButton(
                             onClick = {
@@ -1635,8 +1662,10 @@ fun WatchAccountSyncScreen(
 fun WatchAppearanceScreen(
     themeColorPreset: WatchThemeColorPreset,
     fontSizePreset: WatchFontSizePreset,
+    edgeBlurEnabled: Boolean = false,
     onSelectThemeColorPreset: (WatchThemeColorPreset) -> Unit,
-    onSelectFontSizePreset: (WatchFontSizePreset) -> Unit
+    onSelectFontSizePreset: (WatchFontSizePreset) -> Unit,
+    onSetEdgeBlurEnabled: (Boolean) -> Unit = {}
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -1779,6 +1808,46 @@ fun WatchAppearanceScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "app_effects_label") {
+                Text(
+                    text = "VISUAL EFFECTS",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+
+            item(key = "app_edge_blur_toggle") {
+                val blurSupported = isWatchEdgeBlurSupported()
+                SwitchButton(
+                    checked = blurSupported && edgeBlurEnabled,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetEdgeBlurEnabled(checked)
+                    },
+                    enabled = blurSupported,
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_edge_blur"),
+                    label = {
+                        Text(
+                            text = "Edge blur",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = if (blurSupported) "Top & bottom frost" else "Requires Wear OS 4+",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
             }
         }
     }

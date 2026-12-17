@@ -106,6 +106,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFontSizePreset(preset: WatchFontSizePreset) = preferencesStore.setFontSizePreset(preset)
     fun setThemeColorPreset(preset: WatchThemeColorPreset) = preferencesStore.setThemeColorPreset(preset)
+    fun setEdgeBlurEnabled(enabled: Boolean) = preferencesStore.setEdgeBlurEnabled(enabled)
 
     fun setKeepOverdueOnOriginalDate(enabled: Boolean) {
         val currentHideFocus = preferencesStore.preferences.value.hideOverdueInFocusSwitcher
@@ -134,6 +135,9 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     fun pauseSession(item: SharedWorkItem) = coordinator.pauseSession(item)
     fun advancePhase(item: SharedWorkItem) {
         coordinator.advancePhase(item)
+    }
+    fun rewindPhase(item: SharedWorkItem) {
+        coordinator.rewindPhase(item)
     }
     fun completeSession(item: SharedWorkItem) {
         if (_selectedFocusCandidateId.value == item.id) {

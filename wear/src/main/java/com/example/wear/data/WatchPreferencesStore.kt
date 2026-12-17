@@ -36,7 +36,8 @@ data class WatchUserPreferences(
     val keepOverdueOnOriginalDate: Boolean = false,
     val hideOverdueInFocusSwitcher: Boolean = false,
     val hideOverdueInToday: Boolean = false,
-    val overdueSettingsUpdatedAtMillis: Long = 0L
+    val overdueSettingsUpdatedAtMillis: Long = 0L,
+    val edgeBlurEnabled: Boolean = false
 )
 
 class WatchPreferencesStore(context: Context) {
@@ -56,7 +57,8 @@ class WatchPreferencesStore(context: Context) {
             keepOverdueOnOriginalDate = prefs.getBoolean(KEY_KEEP_OVERDUE_ON_ORIGINAL_DATE, false),
             hideOverdueInFocusSwitcher = prefs.getBoolean(KEY_HIDE_OVERDUE_IN_FOCUS_SWITCHER, false),
             hideOverdueInToday = prefs.getBoolean(KEY_HIDE_OVERDUE_IN_TODAY, false),
-            overdueSettingsUpdatedAtMillis = prefs.getLong(KEY_OVERDUE_SETTINGS_UPDATED_AT, 0L)
+            overdueSettingsUpdatedAtMillis = prefs.getLong(KEY_OVERDUE_SETTINGS_UPDATED_AT, 0L),
+            edgeBlurEnabled = prefs.getBoolean(KEY_EDGE_BLUR_ENABLED, false)
         )
     }
 
@@ -68,6 +70,11 @@ class WatchPreferencesStore(context: Context) {
     fun setThemeColorPreset(preset: WatchThemeColorPreset) {
         prefs.edit().putString(KEY_THEME_COLOR_PRESET, preset.name).apply()
         _preferences.value = _preferences.value.copy(themeColorPreset = preset)
+    }
+
+    fun setEdgeBlurEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_EDGE_BLUR_ENABLED, enabled).apply()
+        _preferences.value = _preferences.value.copy(edgeBlurEnabled = enabled)
     }
 
     fun setOverdueSettingsLocal(
@@ -117,6 +124,7 @@ class WatchPreferencesStore(context: Context) {
         private const val KEY_HIDE_OVERDUE_IN_FOCUS_SWITCHER = "hide_overdue_in_focus_switcher"
         private const val KEY_HIDE_OVERDUE_IN_TODAY = "hide_overdue_in_today"
         private const val KEY_OVERDUE_SETTINGS_UPDATED_AT = "overdue_settings_updated_at"
+        private const val KEY_EDGE_BLUR_ENABLED = "watch_edge_blur_enabled"
 
         @Volatile
         private var instance: WatchPreferencesStore? = null

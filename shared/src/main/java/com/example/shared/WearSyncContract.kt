@@ -22,6 +22,7 @@ enum class WearCommandType {
     START_SESSION,
     PAUSE_SESSION,
     ADVANCE_PHASE,
+    REWIND_PHASE,
     COMPLETE_SESSION,
     REOPEN_ITEM,
     POSTPONE_ITEM,

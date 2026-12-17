@@ -591,6 +591,38 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         }
     }
 
+    fun rewindPhase(item: SharedWorkItem): Job = scope.launch {
+        rewindPhaseAwait(item)
+    }
+
+    suspend fun rewindPhaseAwait(item: SharedWorkItem) {
+        val now = System.currentTimeMillis()
+        val cmd = WearCommand(
+            commandId = UUID.randomUUID().toString(),
+            type = WearCommandType.REWIND_PHASE,
+            itemId = item.id,
+            expectedPhase = item.pomodoroPhase,
+            expectedPeriodIndex = item.currentPeriodIndex
+        )
+        if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.rewindPomodoroPhase(
+                item = item,
+                autoContinue = item.status == WatchWorkStatus.IN_PROGRESS.name,
+                nowMillis = now
+            )
+                .onSuccess { prev ->
+                    if (prev != null) {
+                        _events.tryEmit("Back to ${prev.label}")
+                    }
+                }
+                .onFailure { enqueueOrWarn(cmd, it.message) }
+        } else {
+            val prev = applyOptimisticRewind(item.id, now) ?: return
+            sendOrQueueCommand(cmd)
+            _events.tryEmit("Back to ${prev.label}")
+        }
+    }
+
     fun completeSession(item: SharedWorkItem) {
         scope.launch { completeSessionAwait(item) }
     }
@@ -702,13 +734,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                 updateLocalSnapshot { snap ->
                     snap.copy(workItems = snap.workItems.map {
                         if (it.id == item.id) {
-                            if (clamped >= 100L) {
-                                val (update, rolled) = it.rolledOverOrCompletedAt(now)
-                                rolledOver = rolled
-                                it.applySessionUpdate(update)
-                            } else {
-                                it.copy(progressPercent = clamped)
-                            }
+                            val (update, rolled) = it.progressUpdatedAt(now, clamped)
+                            rolledOver = rolled
+                            it.applySessionUpdate(update)
                         } else it
                     })
                 }
@@ -1108,6 +1136,27 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             )
         }
         return nextResult
+    }
+
+    private fun applyOptimisticRewind(itemId: String, now: Long): SharedPomodoroSlot? {
+        var prevResult: SharedPomodoroSlot? = null
+        updateLocalSnapshot { snap ->
+            snap.copy(
+                workItems = snap.workItems.map { item ->
+                    if (item.id == itemId && item.status != WatchWorkStatus.DONE.name) {
+                        val prevSlot = item.computePomodoroSnapshot(now).previousSlot
+                        if (prevSlot != null) {
+                            prevResult = prevSlot
+                            val keepRunning = item.status == WatchWorkStatus.IN_PROGRESS.name
+                            item.applySessionUpdate(item.rewoundAt(now, prevSlot, keepRunning))
+                        } else {
+                            item
+                        }
+                    } else item
+                }
+            )
+        }
+        return prevResult
     }
 
     private fun applyOptimisticComplete(itemId: String, now: Long): Boolean {

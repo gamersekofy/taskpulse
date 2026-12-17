@@ -183,6 +183,19 @@ object PhoneWearSyncManager {
                     }
                 }
             }
+            WearCommandType.REWIND_PHASE -> {
+                if (targetItem != null) {
+                    val phaseMatches = command.expectedPhase.isBlank() ||
+                        (targetItem.phaseEnum.name == command.expectedPhase &&
+                            (command.expectedPeriodIndex <= 0L || targetItem.currentPeriodIndex == command.expectedPeriodIndex))
+                    if (phaseMatches) {
+                        repo.rewindPomodoroPhase(
+                            item = targetItem,
+                            autoContinue = targetItem.statusEnum == WorkStatus.IN_PROGRESS
+                        )
+                    }
+                }
+            }
             WearCommandType.COMPLETE_SESSION -> {
                 if (targetItem != null) {
                     repo.completeWorkSession(targetItem)
