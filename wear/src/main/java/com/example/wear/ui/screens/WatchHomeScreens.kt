@@ -100,17 +100,21 @@ import com.example.wear.data.WatchWorkStatus
 import com.example.wear.data.accentColor
 import com.example.wear.data.snapshot
 import com.example.wear.data.statusEnum
+import com.example.wear.ui.components.LocalWatchVisualEffectsConfig
 import com.example.wear.ui.components.WatchDeadlineChip
 import com.example.wear.ui.rememberNow
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
+import com.example.wear.ui.components.WatchGlowingProgressRing
 import com.example.wear.ui.components.WatchLinearProgressBar
 import com.example.wear.ui.components.WatchOverdueChip
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchPullToRefreshContainer
+import com.example.wear.ui.components.WatchShimmerSkeleton
 import com.example.wear.ui.components.WatchWalletCardStyles
+import com.example.wear.ui.components.WatchWalletHeroCard
 import com.example.wear.ui.components.WatchWalletTaskCard
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.formatWatchWalletExpiryTag
@@ -229,76 +233,77 @@ fun WatchFocusPage(
             }
         }
     ) { contentPadding ->
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val viewportHeight = maxHeight.coerceAtLeast(210.dp)
-            val secondaryItemHorizontalPad = if (activeItem != null) 10.dp else 0.dp
-            TransformingLazyColumn(
-                state = listState,
-                contentPadding = if (activeItem != null) {
-                    // Use zero top/side inset so the active ring spans and centers in the round
-                    // display while keeping secondary items below the fold.
-                    PaddingValues(
-                        start = 0.dp,
-                        end = 0.dp,
-                        top = 0.dp,
-                        bottom = contentPadding.calculateBottomPadding() + 4.dp
+        val effects = LocalWatchVisualEffectsConfig.current
+        val displayHero = activeItem ?: heroCandidate
+        val secondaryItemHorizontalPad = 0.dp
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding),
+            modifier = Modifier
+                .fillMaxSize()
+                // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+        ) {
+            if (activeItem == null && data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
+                item(key = "setup_banner") {
+                    WatchUnlinkedBannerCard(
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier.transformedHeight(this, transformationSpec),
+                        onOpenAccount = onOpenAccount
                     )
-                } else {
-                    WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding)
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
-                    .clipToBounds()
-                    .rotaryScrollableList(listState, rotaryFocusRequester)
-            ) {
-                if (activeItem != null) {
-                    item(key = "active_ring_hero") {
-                        ActivePomodoroHeroRing(
-                            item = activeItem,
-                            project = data.projectFor(activeItem.projectId),
-                            ringHeight = viewportHeight,
-                            onPause = {
-                                haptics.confirm()
-                                onPauseSession(activeItem)
-                            },
-                            onNext = {
-                                haptics.confirm()
-                                onAdvancePhase(activeItem)
-                            },
-                            onComplete = {
-                                haptics.confirm()
-                                onCompleteSession(activeItem)
-                            },
-                            onInspect = {
-                                haptics.select()
-                                onInspectItem(activeItem)
-                            }
-                        )
-                    }
+                }
+            }
 
-                    if (!hasNotificationPermission) {
-                        item(key = "notif_warning") {
-                            WatchNotificationAlertCard(
-                                transformation = rememberSurfaceTransformation(transformationSpec),
-                                modifier = Modifier
-                                    .transformedHeight(this, transformationSpec)
-                                    .padding(horizontal = secondaryItemHorizontalPad),
-                                onEnable = onRequestNotificationPermission
-                            )
-                        }
-                    }
-            } else {
-                if (data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
-                    item(key = "setup_banner") {
-                        WatchUnlinkedBannerCard(
+            if (displayHero != null) {
+                item(key = "wallet_hero_${displayHero.id}") {
+                    WatchWalletHeroCard(
+                        item = displayHero,
+                        project = data.projectFor(displayHero.projectId),
+                        focusCandidates = focusCandidates,
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        onStartOrResume = {
+                            haptics.confirm()
+                            onStartSession(displayHero)
+                        },
+                        onPause = {
+                            haptics.confirm()
+                            onPauseSession(displayHero)
+                        },
+                        onNext = {
+                            haptics.confirm()
+                            onAdvancePhase(displayHero)
+                        },
+                        onComplete = {
+                            haptics.confirm()
+                            onCompleteSession(displayHero)
+                        },
+                        onInspect = {
+                            haptics.select()
+                            onInspectItem(displayHero)
+                        },
+                        onSwitchTask = {
+                            haptics.select()
+                            onOpenFocusSwitcher()
+                        },
+                        modifier = Modifier.transformedHeight(this, transformationSpec)
+                    )
+                }
+
+                if (!hasNotificationPermission) {
+                    item(key = "notif_warning") {
+                        WatchNotificationAlertCard(
                             transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
-                            onOpenAccount = onOpenAccount
+                            onEnable = onRequestNotificationPermission
                         )
                     }
                 }
-
+            } else if (!data.isReady && data.syncMode != SyncConnectionMode.NEEDS_SETUP && effects.shimmerLoading) {
+                item(key = "focus_shimmer") {
+                    WatchShimmerSkeleton()
+                }
+            } else {
                 if (!hasNotificationPermission) {
                     item(key = "notif_warning_idle") {
                         WatchNotificationAlertCard(
@@ -308,31 +313,7 @@ fun WatchFocusPage(
                         )
                     }
                 }
-
-                if (heroCandidate != null) {
-                    item(key = "idle_hero_${heroCandidate.id}") {
-                        IdleHeroFocusCard(
-                            item = heroCandidate,
-                            project = data.projectFor(heroCandidate.projectId),
-                            transformation = rememberSurfaceTransformation(transformationSpec),
-                            modifier = Modifier.transformedHeight(this, transformationSpec),
-                            canSwitch = focusCandidates.size > 1,
-                            candidateCount = focusCandidates.size,
-                            onStart = {
-                                haptics.confirm()
-                                onStartSession(heroCandidate)
-                            },
-                            onInspect = {
-                                haptics.select()
-                                onInspectItem(heroCandidate)
-                            },
-                            onSwitchTask = {
-                                haptics.select()
-                                onOpenFocusSwitcher()
-                            }
-                        )
-                    }
-                } else {
+                if (true) {
                     item(key = "empty_focus") {
                         Card(
                             onClick = {},
@@ -387,7 +368,6 @@ fun WatchFocusPage(
                         onToggleFocus = {}
                     )
                 }
-            }
             }
         }
     }
@@ -1019,6 +999,7 @@ fun WatchTodayPage(
     onRefresh: (() -> Unit)? = null
 ) {
     val haptics = rememberWatchHaptics()
+    val todayEffects = LocalWatchVisualEffectsConfig.current
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
@@ -1083,7 +1064,11 @@ fun WatchTodayPage(
                 )
             }
 
-            item(key = "today_progress_card") {
+            if (!data.isReady && data.workItems.isEmpty() && todayEffects.shimmerLoading) {
+                item(key = "today_shimmer") {
+                    WatchShimmerSkeleton()
+                }
+            } else item(key = "today_progress_card") {
                 val pct = (progressSummary.completionRatio * 100f).toInt().coerceIn(0, 100)
                 Card(
                     onClick = {},
@@ -1095,38 +1080,87 @@ fun WatchTodayPage(
                         .fillMaxWidth()
                         .testTag("watch_today_progress_card")
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
+                    if (todayEffects.glowProgressRings) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "TODAY'S PROGRESS",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = WatchBreakMintColor
+                            Box(contentAlignment = Alignment.Center) {
+                                WatchGlowingProgressRing(
+                                    progress = progressSummary.completionRatio,
+                                    color = WatchBreakMintColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    strokeWidth = 4.5.dp,
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .testTag("watch_today_glow_ring")
+                                )
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = WatchBreakMintColor
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "TODAY'S PROGRESS",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = WatchBreakMintColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${progressSummary.doneCount}/${progressSummary.totalCount} done",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "${SharedTimeFormatting.formatMinutesCompact(progressSummary.plannedMinutesLeft)} left",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "TODAY'S PROGRESS",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = WatchBreakMintColor
+                                )
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = WatchBreakMintColor
+                                )
+                            }
+                            WatchLinearProgressBar(
+                                fraction = progressSummary.completionRatio,
+                                fillColor = WatchBreakMintColor,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             )
                             Text(
-                                text = "$pct%",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = WatchBreakMintColor
+                                text = "${progressSummary.doneCount}/${progressSummary.totalCount} today • ${SharedTimeFormatting.formatMinutesCompact(progressSummary.plannedMinutesLeft)} left",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        WatchLinearProgressBar(
-                            fraction = progressSummary.completionRatio,
-                            fillColor = WatchBreakMintColor,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                        Text(
-                            text = "${progressSummary.doneCount}/${progressSummary.totalCount} today • ${SharedTimeFormatting.formatMinutesCompact(progressSummary.plannedMinutesLeft)} left",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }

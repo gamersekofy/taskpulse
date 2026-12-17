@@ -85,9 +85,14 @@ data class UserPreferences(
     val floatingNavBarBlur: Boolean = false,
     val mediaPlayerDetailView: Boolean = false,
     val fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM,
-    val useQuickCaptureFab: Boolean = false,
+    val useQuickCaptureFab: Boolean = true,
     val workloadSuggestionsEnabled: Boolean = true,
-    val aiCoreSuggestionsEnabled: Boolean = true
+    val aiCoreSuggestionsEnabled: Boolean = true,
+    val auroraBackdropEnabled: Boolean = true,
+    val confettiAndSparksEnabled: Boolean = true,
+    val glowProgressRingsEnabled: Boolean = true,
+    val shimmerLoadingEnabled: Boolean = true,
+    val cardTilt3dEnabled: Boolean = true
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -110,9 +115,15 @@ class AppPreferencesStore(private val context: Context) {
         val FLOATING_NAV_BAR_BLUR = booleanPreferencesKey("floating_nav_bar_blur")
         val MEDIA_PLAYER_DETAIL_VIEW = booleanPreferencesKey("media_player_detail_view")
         val FONT_SIZE_PRESET = stringPreferencesKey("font_size_preset")
-        val USE_QUICK_CAPTURE_FAB = booleanPreferencesKey("use_quick_capture_fab")
+        // Fresh key so upgrading users automatically receive Quick Add as the default FAB.
+        val USE_FULL_EDITOR_FAB = booleanPreferencesKey("use_full_editor_fab")
         val WORKLOAD_SUGGESTIONS_ENABLED = booleanPreferencesKey("workload_suggestions_enabled")
         val AICORE_SUGGESTIONS_ENABLED = booleanPreferencesKey("aicore_suggestions_enabled")
+        val AURORA_BACKDROP_ENABLED = booleanPreferencesKey("aurora_backdrop_enabled")
+        val CONFETTI_AND_SPARKS_ENABLED = booleanPreferencesKey("confetti_and_sparks_enabled")
+        val GLOW_PROGRESS_RINGS_ENABLED = booleanPreferencesKey("glow_progress_rings_enabled")
+        val SHIMMER_LOADING_ENABLED = booleanPreferencesKey("shimmer_loading_enabled")
+        val CARD_TILT_3D_ENABLED = booleanPreferencesKey("card_tilt_3d_enabled")
     }
 
     val preferences: Flow<UserPreferences> = context.taskPulseDataStore.data
@@ -229,7 +240,27 @@ class AppPreferencesStore(private val context: Context) {
     }
 
     suspend fun setUseQuickCaptureFab(enabled: Boolean) {
-        context.taskPulseDataStore.edit { it[Keys.USE_QUICK_CAPTURE_FAB] = enabled }
+        context.taskPulseDataStore.edit { it[Keys.USE_FULL_EDITOR_FAB] = !enabled }
+    }
+
+    suspend fun setAuroraBackdropEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.AURORA_BACKDROP_ENABLED] = enabled }
+    }
+
+    suspend fun setConfettiAndSparksEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.CONFETTI_AND_SPARKS_ENABLED] = enabled }
+    }
+
+    suspend fun setGlowProgressRingsEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.GLOW_PROGRESS_RINGS_ENABLED] = enabled }
+    }
+
+    suspend fun setShimmerLoadingEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.SHIMMER_LOADING_ENABLED] = enabled }
+    }
+
+    suspend fun setCardTilt3dEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.CARD_TILT_3D_ENABLED] = enabled }
     }
 
     suspend fun setWorkloadSuggestionsEnabled(enabled: Boolean) {
@@ -269,9 +300,14 @@ class AppPreferencesStore(private val context: Context) {
                 floatingNavBarBlur = prefs[Keys.FLOATING_NAV_BAR_BLUR] ?: false,
                 mediaPlayerDetailView = prefs[Keys.MEDIA_PLAYER_DETAIL_VIEW] ?: false,
                 fontSizePreset = AppFontSizePreset.safeValueOf(prefs[Keys.FONT_SIZE_PRESET]),
-                useQuickCaptureFab = prefs[Keys.USE_QUICK_CAPTURE_FAB] ?: false,
+                useQuickCaptureFab = !(prefs[Keys.USE_FULL_EDITOR_FAB] ?: false),
                 workloadSuggestionsEnabled = prefs[Keys.WORKLOAD_SUGGESTIONS_ENABLED] ?: true,
-                aiCoreSuggestionsEnabled = prefs[Keys.AICORE_SUGGESTIONS_ENABLED] ?: true
+                aiCoreSuggestionsEnabled = prefs[Keys.AICORE_SUGGESTIONS_ENABLED] ?: true,
+                auroraBackdropEnabled = prefs[Keys.AURORA_BACKDROP_ENABLED] ?: true,
+                confettiAndSparksEnabled = prefs[Keys.CONFETTI_AND_SPARKS_ENABLED] ?: true,
+                glowProgressRingsEnabled = prefs[Keys.GLOW_PROGRESS_RINGS_ENABLED] ?: true,
+                shimmerLoadingEnabled = prefs[Keys.SHIMMER_LOADING_ENABLED] ?: true,
+                cardTilt3dEnabled = prefs[Keys.CARD_TILT_3D_ENABLED] ?: true
             )
         }
     }

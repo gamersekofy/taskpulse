@@ -78,7 +78,10 @@ import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
+import com.example.ui.components.BriefingShimmerPlaceholder
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlowingProgressRing
+import com.example.ui.components.LocalVisualEffectsConfig
 import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.bouncyPressScale
@@ -631,24 +634,35 @@ internal fun TodayWorkloadBriefingCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
+                val useShimmer = LocalVisualEffectsConfig.current.shimmerLoading
+                if (isLoading && useShimmer) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
+                    BriefingShimmerPlaceholder(modifier = Modifier.weight(1f))
+                } else {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = "Checking today…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Text(
-                    text = "Checking today…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         } else {
             val refreshInset = (density.cardPadding - 14.dp).coerceAtLeast(0.dp)
@@ -806,12 +820,25 @@ internal fun TodayProgressCard(
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                CircularWavyProgressIndicator(
-                    progress = { summary.completionRatio },
-                    modifier = Modifier.size(72.dp),
-                    color = mintTone,
-                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = if (darkTheme) 0.45f else 0.65f)
-                )
+                val trackColor = MaterialTheme.colorScheme.surface.copy(alpha = if (darkTheme) 0.45f else 0.65f)
+                if (LocalVisualEffectsConfig.current.glowProgressRings) {
+                    GlowingProgressRing(
+                        progress = summary.completionRatio,
+                        color = mintTone,
+                        trackColor = trackColor,
+                        strokeWidth = 7.dp,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .testTag("today_progress_glow_ring")
+                    )
+                } else {
+                    CircularWavyProgressIndicator(
+                        progress = { summary.completionRatio },
+                        modifier = Modifier.size(72.dp),
+                        color = mintTone,
+                        trackColor = trackColor
+                    )
+                }
                 Text(
                     text = "${(summary.completionRatio * 100).toInt()}%",
                     style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current)

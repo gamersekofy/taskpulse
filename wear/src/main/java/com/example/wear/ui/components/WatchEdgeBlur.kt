@@ -62,39 +62,44 @@ fun WatchTopEdgeBlurHost(
     content: @Composable BoxScope.() -> Unit
 ) {
     val active = LocalWatchEdgeBlurEnabled.current && showTopBlur && isWatchEdgeBlurSupported()
-    if (!active) {
-        Box(modifier = modifier.fillMaxSize(), content = content)
-        return
-    }
-
     val backdropLayer = rememberGraphicsLayer()
     val backdropColor = MaterialTheme.colorScheme.background
 
+    // Keep `content` at a single unconditional composition slot so toggling `showTopBlur`
+    // (e.g. when a stepper hides `TimeText`) never unmounts the NavHost or resets editor state.
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawWithContent {
-                    if (size.width > 0f && size.height > 0f) {
-                        backdropLayer.record {
-                            drawRect(color = backdropColor)
-                            this@drawWithContent.drawContent()
+                .then(
+                    if (active) {
+                        Modifier.drawWithContent {
+                            if (size.width > 0f && size.height > 0f) {
+                                backdropLayer.record {
+                                    drawRect(color = backdropColor)
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(backdropLayer)
+                            } else {
+                                drawContent()
+                            }
                         }
-                        drawLayer(backdropLayer)
                     } else {
-                        drawContent()
+                        Modifier
                     }
-                },
+                ),
             content = content
         )
-        WatchFeatheredBlurBand(
-            backdropLayer = backdropLayer,
-            backdropColor = backdropColor,
-            bandHeight = bandHeight,
-            isTop = true,
-            offsetYPx = 0f,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
+        if (active) {
+            WatchFeatheredBlurBand(
+                backdropLayer = backdropLayer,
+                backdropColor = backdropColor,
+                bandHeight = bandHeight,
+                isTop = true,
+                offsetYPx = 0f,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
     }
 }
 
@@ -109,11 +114,6 @@ fun BoxScope.WatchBottomEdgeBlurBox(
     content: @Composable BoxScope.() -> Unit
 ) {
     val active = LocalWatchEdgeBlurEnabled.current && isWatchEdgeBlurSupported()
-    if (!active) {
-        content()
-        return
-    }
-
     val backdropLayer = rememberGraphicsLayer()
     val backdropColor = MaterialTheme.colorScheme.background
     var containerHeightPx by remember { mutableIntStateOf(0) }
@@ -127,30 +127,38 @@ fun BoxScope.WatchBottomEdgeBlurBox(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawWithContent {
-                    if (size.width > 0f && size.height > 0f) {
-                        backdropLayer.record {
-                            drawRect(color = backdropColor)
-                            this@drawWithContent.drawContent()
+                .then(
+                    if (active) {
+                        Modifier.drawWithContent {
+                            if (size.width > 0f && size.height > 0f) {
+                                backdropLayer.record {
+                                    drawRect(color = backdropColor)
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(backdropLayer)
+                            } else {
+                                drawContent()
+                            }
                         }
-                        drawLayer(backdropLayer)
                     } else {
-                        drawContent()
+                        Modifier
                     }
-                },
+                ),
             content = content
         )
-        val offsetY = (containerHeightPx - bandHeightPx).coerceAtLeast(0).toFloat()
-        WatchFeatheredBlurBand(
-            backdropLayer = backdropLayer,
-            backdropColor = backdropColor,
-            bandHeight = bandHeight,
-            isTop = false,
-            offsetYPx = offsetY,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .onSizeChanged { bandHeightPx = it.height }
-        )
+        if (active) {
+            val offsetY = (containerHeightPx - bandHeightPx).coerceAtLeast(0).toFloat()
+            WatchFeatheredBlurBand(
+                backdropLayer = backdropLayer,
+                backdropColor = backdropColor,
+                bandHeight = bandHeight,
+                isTop = false,
+                offsetYPx = offsetY,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .onSizeChanged { bandHeightPx = it.height }
+            )
+        }
     }
 }
 
@@ -165,6 +173,7 @@ fun WatchScreenScaffold(
     edgeButton: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.(PaddingValues) -> Unit
 ) {
+    val effects = LocalWatchVisualEffectsConfig.current
     if (edgeButton != null) {
         ScreenScaffold(
             scrollState = scrollState,
@@ -172,6 +181,12 @@ fun WatchScreenScaffold(
             edgeButton = edgeButton
         ) { contentPadding ->
             WatchBottomEdgeBlurBox(bandHeight = 52.dp) {
+                WatchAuroraBackdrop(
+                    enabled = effects.auroraBackdrop,
+                    reducedMotion = effects.reducedMotion,
+                    isAmbient = effects.isAmbient,
+                    modifier = Modifier.matchParentSize()
+                )
                 content(contentPadding)
             }
         }
@@ -181,6 +196,12 @@ fun WatchScreenScaffold(
             modifier = modifier
         ) { contentPadding ->
             WatchBottomEdgeBlurBox(bandHeight = 34.dp) {
+                WatchAuroraBackdrop(
+                    enabled = effects.auroraBackdrop,
+                    reducedMotion = effects.reducedMotion,
+                    isAmbient = effects.isAmbient,
+                    modifier = Modifier.matchParentSize()
+                )
                 content(contentPadding)
             }
         }

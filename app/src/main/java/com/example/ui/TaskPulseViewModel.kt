@@ -17,11 +17,13 @@ import com.example.data.toShared
 import com.example.nlp.AiCoreTaskEnhancer
 import com.example.nlp.AiFocusCoaching
 import com.example.nlp.AiWorkloadInsight
+import com.example.shared.CompletionMilestone
 import com.example.shared.NlpProjectHeuristics
 import com.example.shared.ProjectItemSortOrder
 import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SearchDueWindow
 import com.example.shared.SearchStatusFilter
+import com.example.shared.SharedMilestoneDetector
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTaskSearchFilter
 import com.example.shared.SharedTimeFormatting
@@ -105,6 +107,9 @@ class TaskPulseViewModel(
 
     private val _events = MutableSharedFlow<UiFeedbackEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<UiFeedbackEvent> = _events.asSharedFlow()
+
+    private val _milestones = MutableSharedFlow<CompletionMilestone>(extraBufferCapacity = 8)
+    val milestones: SharedFlow<CompletionMilestone> = _milestones.asSharedFlow()
 
     // Persistent UI navigation/filter/sort state across bottom-tab switches
     private val _selectedProjectId = MutableStateFlow<String?>(null)
@@ -782,11 +787,19 @@ class TaskPulseViewModel(
         viewModelScope.launch {
             val nowMillis = System.currentTimeMillis()
             val snapshotBefore = item
+            val itemsBefore = (dashboardState.value as? UiState.Success)?.data
+                ?.workItems.orEmpty().map { it.toShared() }
             repository.completeWorkSession(item, nowMillis)
                 .onSuccess { rolledOver ->
                     if (_selectedFocusItemId.value == item.id) {
                         _selectedFocusItemId.value = null
                     }
+                    SharedMilestoneDetector.detect(
+                        completedItem = snapshotBefore.toShared(),
+                        allItemsBefore = itemsBefore,
+                        rolledOver = rolledOver,
+                        nowMillis = nowMillis
+                    )?.let { _milestones.tryEmit(it) }
                     val msg = when {
                         rolledOver -> {
                             val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
@@ -826,9 +839,24 @@ class TaskPulseViewModel(
 
     fun updateProgress(item: WorkItem, newPercent: Long) {
         viewModelScope.launch {
+            val nowMillis = System.currentTimeMillis()
             val snapshotBefore = item
+            val itemsBefore = if (newPercent >= 100L) {
+                (dashboardState.value as? UiState.Success)?.data
+                    ?.workItems.orEmpty().map { it.toShared() }
+            } else {
+                emptyList()
+            }
             repository.updateProgressPercent(item, newPercent)
                 .onSuccess { rolledOver ->
+                    if (newPercent >= 100L && itemsBefore.isNotEmpty()) {
+                        SharedMilestoneDetector.detect(
+                            completedItem = snapshotBefore.toShared(),
+                            allItemsBefore = itemsBefore,
+                            rolledOver = rolledOver,
+                            nowMillis = nowMillis
+                        )?.let { _milestones.tryEmit(it) }
+                    }
                     if (rolledOver) {
                         _events.tryEmit(
                             UiFeedbackEvent(

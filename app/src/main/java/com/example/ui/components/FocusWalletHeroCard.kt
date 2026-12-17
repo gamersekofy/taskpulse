@@ -194,6 +194,7 @@ fun FocusWalletHeroCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .zIndex(3f)
+                .cardTilt3d(maxDegrees = 3.6f, shape = cardShape)
                 .clip(cardShape)
                 .clickable(onClick = onInspectItem)
                 .testTag(if (isActiveOrPaused) "live_session_hero_card" else "idle_focus_hero_card")

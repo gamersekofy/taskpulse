@@ -176,7 +176,7 @@ internal fun WatchWalletTaskCard(
             contentColor = style.ink
         ),
         contentPadding = PaddingValues(0.dp),
-        modifier = modifier
+        modifier = modifier.watchCardTilt3d(maxDegrees = 3.2f, shape = cardShape)
     ) {
         Box(
             modifier = Modifier

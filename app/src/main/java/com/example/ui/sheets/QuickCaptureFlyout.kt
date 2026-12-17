@@ -3,7 +3,10 @@ package com.example.ui.sheets
 import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -83,6 +86,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -132,6 +136,7 @@ import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.theme.LocalIsDarkTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -163,12 +168,26 @@ fun QuickCaptureFlyoutSheet(
     onQuickCreate: (parsed: NlpParsedTask, notes: String) -> Unit,
     onRefine: (WorkItemDraft) -> Unit
 ) {
-    BackHandler(onBack = onDismiss)
+    val backProgress = remember { Animatable(0f) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    PredictiveBackHandler { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            onDismiss()
+        } catch (_: CancellationException) {
+            backProgress.animateTo(0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f))
+        }
+    }
 
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
 
     val backdropInteraction = remember { MutableInteractionSource() }
+    val progress = backProgress.value
 
     // Hosted directly inside the main activity's edge-to-edge root window so the sheet surface
     // flows seamlessly behind the 3-button navigation bar in both light and dark modes when the
@@ -180,7 +199,7 @@ fun QuickCaptureFlyoutSheet(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(Color.Black.copy(alpha = 0.36f))
+                .background(Color.Black.copy(alpha = (0.36f * (1f - progress * 0.85f)).coerceIn(0f, 0.36f)))
                 .clickable(
                     interactionSource = backdropInteraction,
                     indication = null,
@@ -197,6 +216,12 @@ fun QuickCaptureFlyoutSheet(
             modifier = Modifier
                 .imePadding()
                 .consumeWindowInsets(WindowInsets.ime)
+                .graphicsLayer {
+                    translationY = size.height * 0.42f * progress
+                    val scale = 1f - 0.04f * progress
+                    scaleX = scale
+                    scaleY = scale
+                }
         ) {
             Surface(
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -206,15 +231,22 @@ fun QuickCaptureFlyoutSheet(
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent().changes.forEach { it.consume() }
-                            }
-                        }
-                    }
                     .testTag("quick_capture_sheet")
             ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // Sibling absorber behind the content column blocks empty-space taps from
+                    // leaking to the backdrop without intercepting horizontal chip-row drags.
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent().changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -246,6 +278,8 @@ fun QuickCaptureFlyoutSheet(
                                 onQuickCreate(parsed, notes)
                             },
                             onRefine = { draft ->
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
                                 onDismiss()
                                 onRefine(draft)
                             },
@@ -255,6 +289,7 @@ fun QuickCaptureFlyoutSheet(
                 }
             }
         }
+    }
 }
 
 @Composable

@@ -73,10 +73,15 @@ import com.example.wear.ui.LocalComposeClock
 import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchViewModel
 import com.example.wear.ui.components.LocalWatchEdgeBlurEnabled
+import com.example.wear.ui.components.LocalWatchVisualEffectsConfig
 import com.example.wear.ui.components.WatchDateTimePicker
+import com.example.wear.ui.components.WatchParticleOverlay
 import com.example.wear.ui.components.WatchTopEdgeBlurHost
+import com.example.wear.ui.components.WatchVisualEffectsConfig
 import com.example.wear.ui.components.isWatchEdgeBlurSupported
 import com.example.wear.ui.components.rememberWatchDateTimePickerState
+import com.example.wear.ui.components.rememberWatchParticleController
+import com.example.wear.ui.components.rememberWatchReducedMotion
 import com.example.wear.ui.screens.WatchAccountSyncScreen
 import com.example.wear.ui.screens.WatchAppearanceScreen
 import com.example.wear.ui.screens.WatchArchivedProjectsScreen
@@ -379,6 +384,40 @@ private fun WatchAppRoot(
         onConsumeLaunchTarget(target.requestId)
     }
 
+    val reducedMotion = rememberWatchReducedMotion()
+    val visualEffects = remember(
+        userPreferences.auroraBackdropEnabled,
+        userPreferences.confettiAndSparksEnabled,
+        userPreferences.glowProgressRingsEnabled,
+        userPreferences.shimmerLoadingEnabled,
+        userPreferences.cardTilt3dEnabled,
+        reducedMotion,
+        isAmbient
+    ) {
+        WatchVisualEffectsConfig(
+            auroraBackdrop = userPreferences.auroraBackdropEnabled,
+            confettiAndSparks = userPreferences.confettiAndSparksEnabled,
+            glowProgressRings = userPreferences.glowProgressRingsEnabled,
+            shimmerLoading = userPreferences.shimmerLoadingEnabled,
+            cardTilt3d = userPreferences.cardTilt3dEnabled,
+            reducedMotion = reducedMotion,
+            isAmbient = isAmbient
+        )
+    }
+    val particleController = rememberWatchParticleController()
+    LaunchedEffect(watchViewModel, visualEffects.confettiAndSparks, reducedMotion, isAmbient) {
+        watchViewModel.particleEvents.collect { kind ->
+            if (visualEffects.confettiAndSparks && !reducedMotion && !isAmbient) {
+                particleController.emit(kind)
+            }
+        }
+    }
+    val stepperVisibilityReporter: (Boolean) -> Unit = remember {
+        { visible ->
+            activeStepperCount = (activeStepperCount + if (visible) 1 else -1).coerceAtLeast(0)
+        }
+    }
+
     TaskPulseWearTheme(
         fontSizePreset = userPreferences.fontSizePreset,
         colorPreset = userPreferences.themeColorPreset
@@ -387,9 +426,8 @@ private fun WatchAppRoot(
             LocalComposeClock provides if (isAmbient) ambientClockState else null,
             LocalIs24HourFormat provides is24HourFormat,
             LocalWatchEdgeBlurEnabled provides (userPreferences.edgeBlurEnabled && !isAmbient && isWatchEdgeBlurSupported()),
-            LocalWatchStepperVisibilityReporter provides { visible ->
-                activeStepperCount = (activeStepperCount + if (visible) 1 else -1).coerceAtLeast(0)
-            }
+            LocalWatchVisualEffectsConfig provides visualEffects,
+            LocalWatchStepperVisibilityReporter provides stepperVisibilityReporter
         ) {
             AppScaffold(
                 timeText = {
@@ -579,7 +617,8 @@ private fun WatchAppRoot(
                             },
                             onOpenProject = { projId ->
                                 navController.navigate(WatchRoutes.projectDetail(projId))
-                            }
+                            },
+                            mediaPlayerDetailView = userPreferences.mediaPlayerDetailView
                         )
                     }
 
@@ -764,9 +803,21 @@ private fun WatchAppRoot(
                             themeColorPreset = userPreferences.themeColorPreset,
                             fontSizePreset = userPreferences.fontSizePreset,
                             edgeBlurEnabled = userPreferences.edgeBlurEnabled,
+                            mediaPlayerDetailView = userPreferences.mediaPlayerDetailView,
+                            auroraBackdropEnabled = userPreferences.auroraBackdropEnabled,
+                            confettiAndSparksEnabled = userPreferences.confettiAndSparksEnabled,
+                            glowProgressRingsEnabled = userPreferences.glowProgressRingsEnabled,
+                            shimmerLoadingEnabled = userPreferences.shimmerLoadingEnabled,
+                            cardTilt3dEnabled = userPreferences.cardTilt3dEnabled,
                             onSelectThemeColorPreset = { watchViewModel.setThemeColorPreset(it) },
                             onSelectFontSizePreset = { watchViewModel.setFontSizePreset(it) },
-                            onSetEdgeBlurEnabled = { watchViewModel.setEdgeBlurEnabled(it) }
+                            onSetEdgeBlurEnabled = { watchViewModel.setEdgeBlurEnabled(it) },
+                            onSetMediaPlayerDetailView = { watchViewModel.setMediaPlayerDetailView(it) },
+                            onSetAuroraBackdropEnabled = { watchViewModel.setAuroraBackdropEnabled(it) },
+                            onSetConfettiAndSparksEnabled = { watchViewModel.setConfettiAndSparksEnabled(it) },
+                            onSetGlowProgressRingsEnabled = { watchViewModel.setGlowProgressRingsEnabled(it) },
+                            onSetShimmerLoadingEnabled = { watchViewModel.setShimmerLoadingEnabled(it) },
+                            onSetCardTilt3dEnabled = { watchViewModel.setCardTilt3dEnabled(it) }
                         )
                     }
 
@@ -846,6 +897,12 @@ private fun WatchAppRoot(
                         )
                     }
                 }
+
+                WatchParticleOverlay(
+                    controller = particleController,
+                    enabled = visualEffects.confettiAndSparks && !reducedMotion && !isAmbient,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }

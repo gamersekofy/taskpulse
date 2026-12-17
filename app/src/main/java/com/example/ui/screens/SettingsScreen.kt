@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,8 +48,13 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
@@ -62,6 +70,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TipsAndUpdates
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ButtonDefaults
@@ -96,6 +105,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -113,6 +123,7 @@ import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.theme.ExpressiveCloverShape
 import com.example.ui.theme.ExpressiveCookieShape
+import kotlinx.coroutines.CancellationException
 
 internal enum class SettingsCategory(
     val title: String,
@@ -193,6 +204,11 @@ fun SettingsScreen(
     onSetGroupedListCards: (Boolean) -> Unit = {},
     onSetFloatingNavBarBlur: (Boolean) -> Unit = {},
     onSetMediaPlayerDetailView: (Boolean) -> Unit = {},
+    onSetAuroraBackdropEnabled: (Boolean) -> Unit = {},
+    onSetConfettiAndSparksEnabled: (Boolean) -> Unit = {},
+    onSetGlowProgressRingsEnabled: (Boolean) -> Unit = {},
+    onSetShimmerLoadingEnabled: (Boolean) -> Unit = {},
+    onSetCardTilt3dEnabled: (Boolean) -> Unit = {},
     onSetFontSizePreset: (AppFontSizePreset) -> Unit = {},
     onSetUseQuickCaptureFab: (Boolean) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
@@ -215,20 +231,47 @@ fun SettingsScreen(
         isCheckingAiCore = false
     }
 
+    val backProgress = remember { Animatable(0f) }
+    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isTwoPane = maxWidth >= 720.dp
+        val inPhoneSubCategory = !isTwoPane && phoneOpenCategory != null
 
-        BackHandler {
-            haptics.select()
-            if (!isTwoPane && phoneOpenCategory != null) {
-                phoneOpenCategory = null
-            } else {
-                onClose()
+        PredictiveBackHandler { progressFlow ->
+            try {
+                progressFlow.collect { event ->
+                    backSwipeEdge = event.swipeEdge
+                    backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                }
+                haptics.select()
+                if (inPhoneSubCategory) {
+                    phoneOpenCategory = null
+                    backProgress.snapTo(0f)
+                } else {
+                    onClose()
+                }
+            } catch (_: CancellationException) {
+                backProgress.animateTo(0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f))
             }
         }
 
+        val rootBackP = if (inPhoneSubCategory) 0f else backProgress.value
+        val detailBackP = if (inPhoneSubCategory) backProgress.value else 0f
+        val edgeDir = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val scale = 1f - 0.08f * rootBackP
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = size.width * 0.07f * rootBackP * edgeDir
+                    alpha = (1f - 0.14f * rootBackP).coerceIn(0f, 1f)
+                    shape = RoundedCornerShape((28f * rootBackP).dp)
+                    clip = rootBackP > 0.01f
+                },
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
@@ -376,34 +419,13 @@ fun SettingsScreen(
                                 onSetDefaultBreakMinutes = onSetDefaultBreakMinutes,
                                 onSetDefaultWorkPeriods = onSetDefaultWorkPeriods,
                                 onResetFocusDefaults = onResetFocusDefaults,
-                                onSetHapticsEnabled = {
-                                    haptics.select()
-                                    onSetHapticsEnabled(it)
-                                },
-                                onSetKeepOverdueOnOriginalDate = {
-                                    haptics.select()
-                                    onSetKeepOverdueOnOriginalDate(it)
-                                },
-                                onSetHideOverdueInFocusSwitcher = {
-                                    haptics.select()
-                                    onSetHideOverdueInFocusSwitcher(it)
-                                },
-                                onSetSmartCaptureAiEnabled = {
-                                    haptics.select()
-                                    onSetSmartCaptureAiEnabled(it)
-                                },
-                                onSetWorkloadSuggestionsEnabled = {
-                                    haptics.select()
-                                    onSetWorkloadSuggestionsEnabled(it)
-                                },
-                                onSetAiCoreSuggestionsEnabled = {
-                                    haptics.select()
-                                    onSetAiCoreSuggestionsEnabled(it)
-                                },
-                                onSetLiveUpdateAlertsEnabled = {
-                                    haptics.select()
-                                    onSetLiveUpdateAlertsEnabled(it)
-                                },
+                                onSetHapticsEnabled = onSetHapticsEnabled,
+                                onSetKeepOverdueOnOriginalDate = onSetKeepOverdueOnOriginalDate,
+                                onSetHideOverdueInFocusSwitcher = onSetHideOverdueInFocusSwitcher,
+                                onSetSmartCaptureAiEnabled = onSetSmartCaptureAiEnabled,
+                                onSetWorkloadSuggestionsEnabled = onSetWorkloadSuggestionsEnabled,
+                                onSetAiCoreSuggestionsEnabled = onSetAiCoreSuggestionsEnabled,
+                                onSetLiveUpdateAlertsEnabled = onSetLiveUpdateAlertsEnabled,
                                 onSetThemeMode = {
                                     haptics.select()
                                     onSetThemeMode(it)
@@ -416,26 +438,19 @@ fun SettingsScreen(
                                     haptics.select()
                                     onSetSpacingDensity(it)
                                 },
-                                onSetGroupedListCards = {
-                                    haptics.select()
-                                    onSetGroupedListCards(it)
-                                },
-                                onSetFloatingNavBarBlur = {
-                                    haptics.select()
-                                    onSetFloatingNavBarBlur(it)
-                                },
-                                onSetMediaPlayerDetailView = {
-                                    haptics.select()
-                                    onSetMediaPlayerDetailView(it)
-                                },
+                                onSetGroupedListCards = onSetGroupedListCards,
+                                onSetFloatingNavBarBlur = onSetFloatingNavBarBlur,
+                                onSetMediaPlayerDetailView = onSetMediaPlayerDetailView,
+                                onSetAuroraBackdropEnabled = onSetAuroraBackdropEnabled,
+                                onSetConfettiAndSparksEnabled = onSetConfettiAndSparksEnabled,
+                                onSetGlowProgressRingsEnabled = onSetGlowProgressRingsEnabled,
+                                onSetShimmerLoadingEnabled = onSetShimmerLoadingEnabled,
+                                onSetCardTilt3dEnabled = onSetCardTilt3dEnabled,
                                 onSetFontSizePreset = {
                                     haptics.select()
                                     onSetFontSizePreset(it)
                                 },
-                                onSetUseQuickCaptureFab = {
-                                    haptics.select()
-                                    onSetUseQuickCaptureFab(it)
-                                },
+                                onSetUseQuickCaptureFab = onSetUseQuickCaptureFab,
                                 onRequestNotificationPermission = onRequestNotificationPermission,
                                 onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                                 onSignOut = {
@@ -457,7 +472,16 @@ fun SettingsScreen(
                     AnimatedContent(
                         targetState = phoneOpenCategory,
                         transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(130)) },
-                        label = "phone_settings_nav"
+                        label = "phone_settings_nav",
+                        modifier = Modifier.graphicsLayer {
+                            if (detailBackP > 0f) {
+                                val scale = 1f - 0.06f * detailBackP
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = size.width * 0.14f * detailBackP * edgeDir
+                                alpha = (1f - 0.18f * detailBackP).coerceIn(0f, 1f)
+                            }
+                        }
                     ) { openCat ->
                         if (openCat == null) {
                             PhoneSettingsHubList(
@@ -488,34 +512,13 @@ fun SettingsScreen(
                                 onSetDefaultBreakMinutes = onSetDefaultBreakMinutes,
                                 onSetDefaultWorkPeriods = onSetDefaultWorkPeriods,
                                 onResetFocusDefaults = onResetFocusDefaults,
-                                onSetHapticsEnabled = {
-                                    haptics.select()
-                                    onSetHapticsEnabled(it)
-                                },
-                                onSetKeepOverdueOnOriginalDate = {
-                                    haptics.select()
-                                    onSetKeepOverdueOnOriginalDate(it)
-                                },
-                                onSetHideOverdueInFocusSwitcher = {
-                                    haptics.select()
-                                    onSetHideOverdueInFocusSwitcher(it)
-                                },
-                                onSetSmartCaptureAiEnabled = {
-                                    haptics.select()
-                                    onSetSmartCaptureAiEnabled(it)
-                                },
-                                onSetWorkloadSuggestionsEnabled = {
-                                    haptics.select()
-                                    onSetWorkloadSuggestionsEnabled(it)
-                                },
-                                onSetAiCoreSuggestionsEnabled = {
-                                    haptics.select()
-                                    onSetAiCoreSuggestionsEnabled(it)
-                                },
-                                onSetLiveUpdateAlertsEnabled = {
-                                    haptics.select()
-                                    onSetLiveUpdateAlertsEnabled(it)
-                                },
+                                onSetHapticsEnabled = onSetHapticsEnabled,
+                                onSetKeepOverdueOnOriginalDate = onSetKeepOverdueOnOriginalDate,
+                                onSetHideOverdueInFocusSwitcher = onSetHideOverdueInFocusSwitcher,
+                                onSetSmartCaptureAiEnabled = onSetSmartCaptureAiEnabled,
+                                onSetWorkloadSuggestionsEnabled = onSetWorkloadSuggestionsEnabled,
+                                onSetAiCoreSuggestionsEnabled = onSetAiCoreSuggestionsEnabled,
+                                onSetLiveUpdateAlertsEnabled = onSetLiveUpdateAlertsEnabled,
                                 onSetThemeMode = {
                                     haptics.select()
                                     onSetThemeMode(it)
@@ -528,26 +531,19 @@ fun SettingsScreen(
                                     haptics.select()
                                     onSetSpacingDensity(it)
                                 },
-                                onSetGroupedListCards = {
-                                    haptics.select()
-                                    onSetGroupedListCards(it)
-                                },
-                                onSetFloatingNavBarBlur = {
-                                    haptics.select()
-                                    onSetFloatingNavBarBlur(it)
-                                },
-                                onSetMediaPlayerDetailView = {
-                                    haptics.select()
-                                    onSetMediaPlayerDetailView(it)
-                                },
+                                onSetGroupedListCards = onSetGroupedListCards,
+                                onSetFloatingNavBarBlur = onSetFloatingNavBarBlur,
+                                onSetMediaPlayerDetailView = onSetMediaPlayerDetailView,
+                                onSetAuroraBackdropEnabled = onSetAuroraBackdropEnabled,
+                                onSetConfettiAndSparksEnabled = onSetConfettiAndSparksEnabled,
+                                onSetGlowProgressRingsEnabled = onSetGlowProgressRingsEnabled,
+                                onSetShimmerLoadingEnabled = onSetShimmerLoadingEnabled,
+                                onSetCardTilt3dEnabled = onSetCardTilt3dEnabled,
                                 onSetFontSizePreset = {
                                     haptics.select()
                                     onSetFontSizePreset(it)
                                 },
-                                onSetUseQuickCaptureFab = {
-                                    haptics.select()
-                                    onSetUseQuickCaptureFab(it)
-                                },
+                                onSetUseQuickCaptureFab = onSetUseQuickCaptureFab,
                                 onRequestNotificationPermission = onRequestNotificationPermission,
                                 onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                                 onSignOut = {
@@ -584,7 +580,7 @@ private fun buildCategorySummaries(
         !preferences.workloadSuggestionsEnabled -> "Suggestions off"
         preferences.aiCoreSuggestionsEnabled -> "On-device AI"
         else -> "Standard suggestions"
-    } + if (preferences.useQuickCaptureFab) " • Quick add" else ""
+    } + if (!preferences.useQuickCaptureFab) " • Full editor" else ""
     val aiSuffix = if (isCheckingAiCore) " • Checking…" else aiCoreInfo?.status?.let {
         if (it == AiCoreSupportStatus.AVAILABLE) " • Ready" else ""
     }.orEmpty()
@@ -776,6 +772,11 @@ private fun SettingsCategoryDetailView(
     onSetGroupedListCards: (Boolean) -> Unit,
     onSetFloatingNavBarBlur: (Boolean) -> Unit,
     onSetMediaPlayerDetailView: (Boolean) -> Unit,
+    onSetAuroraBackdropEnabled: (Boolean) -> Unit,
+    onSetConfettiAndSparksEnabled: (Boolean) -> Unit,
+    onSetGlowProgressRingsEnabled: (Boolean) -> Unit,
+    onSetShimmerLoadingEnabled: (Boolean) -> Unit,
+    onSetCardTilt3dEnabled: (Boolean) -> Unit,
     onSetFontSizePreset: (AppFontSizePreset) -> Unit,
     onSetUseQuickCaptureFab: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -904,6 +905,67 @@ private fun SettingsCategoryDetailView(
                             position = SegmentPosition.BOTTOM,
                             switchTag = "settings_media_player_detail_switch"
                         )
+                    }
+                }
+                item {
+                    SettingsGroupSection(title = "Visual Effects") {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            SettingsToggleRow(
+                                title = "Aurora backdrop",
+                                subtitle = "Soft, shifting atmospheric mesh behind the workspace",
+                                icon = Icons.Rounded.Gradient,
+                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                checked = preferences.auroraBackdropEnabled,
+                                onCheckedChange = onSetAuroraBackdropEnabled,
+                                position = SegmentPosition.TOP,
+                                switchTag = "settings_aurora_backdrop_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "Confetti & sparks",
+                                subtitle = "3D confetti on milestones and ember sparks when deleting tasks",
+                                icon = Icons.Rounded.Celebration,
+                                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                checked = preferences.confettiAndSparksEnabled,
+                                onCheckedChange = onSetConfettiAndSparksEnabled,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_confetti_sparks_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "Glowing progress rings",
+                                subtitle = "Layered optical glow and specular crest on progress rings",
+                                icon = Icons.Rounded.Flare,
+                                iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                checked = preferences.glowProgressRingsEnabled,
+                                onCheckedChange = onSetGlowProgressRingsEnabled,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_glow_rings_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "Shimmer loading",
+                                subtitle = "Synchronized glass sheen over loading placeholders",
+                                icon = Icons.Rounded.AutoFixHigh,
+                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                checked = preferences.shimmerLoadingEnabled,
+                                onCheckedChange = onSetShimmerLoadingEnabled,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_shimmer_loading_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "3D card tilt",
+                                subtitle = "Subtle perspective tilt and moving sheen on wallet cards",
+                                icon = Icons.Rounded.ViewInAr,
+                                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                checked = preferences.cardTilt3dEnabled,
+                                onCheckedChange = onSetCardTilt3dEnabled,
+                                position = SegmentPosition.BOTTOM,
+                                switchTag = "settings_card_tilt_switch"
+                            )
+                        }
                     }
                 }
             }
@@ -1053,7 +1115,8 @@ private fun SettingsCategoryDetailView(
                                 checked = preferences.hapticsEnabled,
                                 onCheckedChange = onSetHapticsEnabled,
                                 position = SegmentPosition.BOTTOM,
-                                switchTag = "settings_haptics_switch"
+                                switchTag = "settings_haptics_switch",
+                                forceHapticWhenEnabling = true
                             )
                         }
                     }
@@ -1105,13 +1168,13 @@ private fun SettingsCategoryDetailView(
                     SettingsGroupSection(title = "Quick add & suggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             SettingsToggleRow(
-                                title = "Quick add button",
-                                subtitle = "Open quick add from the main button",
-                                icon = Icons.Rounded.Bolt,
+                                title = "Use full task form",
+                                subtitle = "Replace Quick Add with the full New Work Item form",
+                                icon = Icons.Rounded.EditNote,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                checked = preferences.useQuickCaptureFab,
-                                onCheckedChange = onSetUseQuickCaptureFab,
+                                checked = !preferences.useQuickCaptureFab,
+                                onCheckedChange = { useFullForm -> onSetUseQuickCaptureFab(!useFullForm) },
                                 position = SegmentPosition.TOP,
                                 switchTag = "settings_quick_capture_fab_switch"
                             )
@@ -1553,16 +1616,22 @@ private fun SettingsToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     position: SegmentPosition,
     switchTag: String,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    forceHapticWhenEnabling: Boolean = false
 ) {
+    val haptics = rememberExpressiveHaptics()
     val shape = segmentShape(position)
+    val handleToggle: (Boolean) -> Unit = { next ->
+        haptics.toggle(isOn = next, forceWhenEnabling = forceHapticWhenEnabling)
+        onCheckedChange(next)
+    }
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { handleToggle(!checked) }
             .alpha(if (enabled) 1f else 0.52f)
     ) {
         Row(
@@ -1595,7 +1664,7 @@ private fun SettingsToggleRow(
             Switch(
                 checked = checked,
                 enabled = enabled,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = handleToggle,
                 modifier = Modifier.testTag(switchTag)
             )
         }

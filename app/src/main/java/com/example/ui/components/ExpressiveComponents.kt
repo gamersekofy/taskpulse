@@ -767,6 +767,7 @@ fun WorkItemExpressiveCard(
         colors = CardDefaults.cardColors(containerColor = cardColor),
         modifier = modifier
             .fillMaxWidth()
+            .trackWorkItemBounds(item.id)
             .clip(cardShape)
             .consumeSecondaryClickForContextMenu {
                 haptics.thud()

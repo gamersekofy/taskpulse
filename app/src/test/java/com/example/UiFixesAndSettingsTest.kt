@@ -1471,8 +1471,9 @@ class UiFixesAndSettingsTest {
         composeRule.onNodeWithTag("settings_category_smart_capture").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_quick_capture_fab_switch").performClick()
         assertTrue(currentPrefs.useQuickCaptureFab)
+        composeRule.onNodeWithTag("settings_quick_capture_fab_switch").performClick()
+        assertFalse(currentPrefs.useQuickCaptureFab)
 
         assertTrue(currentPrefs.workloadSuggestionsEnabled)
         composeRule.onNodeWithTag("settings_aicore_suggestions_switch").assertIsEnabled()

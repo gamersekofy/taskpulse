@@ -3,11 +3,15 @@ package com.example.ui
 import android.Manifest
 import android.content.res.Configuration
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -132,6 +136,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -164,15 +169,25 @@ import com.example.liveupdates.WorkSessionForegroundService
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.settings.AppPreferencesStore
 import com.example.settings.UserPreferences
+import com.example.ui.components.AuroraBackdropHost
 import com.example.ui.components.CollapsingTitleTopBar
 import com.example.ui.components.FocusTaskWalletOverlay
 import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.LocalCollapsingTopBarScrollBehavior
 import com.example.ui.components.LocalHapticsEnabled
+import com.example.ui.components.LocalVisualEffectsConfig
+import com.example.ui.components.LocalWorkItemBoundsRegistry
+import com.example.ui.components.NormalizedRect
+import com.example.ui.components.ParticleOverlay
 import com.example.ui.components.PulseFloatingNavBar
+import com.example.ui.components.TaskPulseLoadingSkeleton
+import com.example.ui.components.VisualEffectsConfig
+import com.example.ui.components.WorkItemBoundsRegistry
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberCookieFabRotation
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.components.rememberParticleBurstController
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.ExpressiveCookieShape
 import com.example.ui.theme.FrauncesDisplayFamily
 import com.example.ui.screens.FocusScreen
@@ -198,6 +213,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 
 enum class PulseDestination(
     val labelRes: Int,
@@ -311,7 +327,33 @@ private fun AuthenticatedTaskPulse(
     val userPrefs = externalUserPrefs ?: collectedPrefs
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    CompositionLocalProvider(LocalHapticsEnabled provides userPrefs.hapticsEnabled) {
+    val reducedMotion = rememberReducedMotion()
+    val visualEffects = remember(
+        userPrefs.auroraBackdropEnabled,
+        userPrefs.confettiAndSparksEnabled,
+        userPrefs.glowProgressRingsEnabled,
+        userPrefs.shimmerLoadingEnabled,
+        userPrefs.cardTilt3dEnabled,
+        reducedMotion
+    ) {
+        VisualEffectsConfig(
+            auroraBackdrop = userPrefs.auroraBackdropEnabled,
+            confettiAndSparks = userPrefs.confettiAndSparksEnabled,
+            glowProgressRings = userPrefs.glowProgressRingsEnabled,
+            shimmerLoading = userPrefs.shimmerLoadingEnabled,
+            cardTilt3d = userPrefs.cardTilt3dEnabled,
+            reducedMotion = reducedMotion
+        )
+    }
+    val boundsRegistry = remember { WorkItemBoundsRegistry() }
+    val particleController = rememberParticleBurstController()
+    var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
+
+    CompositionLocalProvider(
+        LocalHapticsEnabled provides userPrefs.hapticsEnabled,
+        LocalVisualEffectsConfig provides visualEffects,
+        LocalWorkItemBoundsRegistry provides boundsRegistry
+    ) {
         val haptics = rememberExpressiveHaptics()
 
     val viewModel: TaskPulseViewModel = viewModel(
@@ -347,6 +389,14 @@ private fun AuthenticatedTaskPulse(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val saveableStateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(viewModel, visualEffects.confettiAndSparks, reducedMotion) {
+        viewModel.milestones.collect {
+            if (visualEffects.confettiAndSparks && !reducedMotion) {
+                particleController.emitConfetti()
+            }
+        }
+    }
 
     LaunchedEffect(viewModel) {
         var currentJob: Job? = null
@@ -516,10 +566,21 @@ private fun AuthenticatedTaskPulse(
     val isSearchActive = currentDestination == PulseDestination.SEARCH
     val useCollapsingHeader = !isLandscape && !isSearchActive
 
-    if (isSearchActive && !showSettings && !showFocusWallet && !showQuickCaptureSheet && !showWorkItemEditor && !showProjectEditor && inspectingWorkItemId == null) {
-        BackHandler {
+    val searchBackProgress = remember { Animatable(0f) }
+    var searchBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    PredictiveBackHandler(
+        enabled = isSearchActive && !showSettings && !showFocusWallet && !showQuickCaptureSheet && !showWorkItemEditor && !showProjectEditor && inspectingWorkItemId == null
+    ) { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                searchBackEdge = event.swipeEdge
+                searchBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            searchBackProgress.snapTo(0f)
             haptics.select()
             currentDestination = lastPrimaryDestination
+        } catch (_: CancellationException) {
+            searchBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
         }
     }
 
@@ -621,7 +682,7 @@ private fun AuthenticatedTaskPulse(
             } else {
                 Modifier
             },
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = if (visualEffects.auroraBackdrop) Color.Transparent else MaterialTheme.colorScheme.background,
             contentWindowInsets = contentWindowInsets,
             snackbarHost = {
                 SnackbarHost(
@@ -788,13 +849,14 @@ private fun AuthenticatedTaskPulse(
                     }
                 }
 
+                val barContainer = if (visualEffects.auroraBackdrop) Color.Transparent else MaterialTheme.colorScheme.background
                 if (useCollapsingHeader) {
                     CollapsingTitleTopBar(
                         title = stringResource(currentDestination.labelRes),
                         scrollBehavior = topBarScrollBehavior,
                         expandedHeight = 124.dp,
                         windowInsets = topBarWindowInsets,
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = barContainer,
                         titleColor = MaterialTheme.colorScheme.onBackground,
                         actions = { barActions() }
                     )
@@ -802,8 +864,12 @@ private fun AuthenticatedTaskPulse(
                     TopAppBar(
                         windowInsets = topBarWindowInsets,
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            scrolledContainerColor = MaterialTheme.colorScheme.background
+                            containerColor = barContainer,
+                            scrolledContainerColor = if (visualEffects.auroraBackdrop) {
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
+                            } else {
+                                MaterialTheme.colorScheme.background
+                            }
                         ),
                         navigationIcon = {
                             if (isSearchActive) {
@@ -937,8 +1003,12 @@ private fun AuthenticatedTaskPulse(
             ) {
                 when (val state = dashboardState) {
                     UiState.Loading -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            ContainedLoadingIndicator(modifier = Modifier.size(64.dp))
+                        if (visualEffects.shimmerLoading) {
+                            TaskPulseLoadingSkeleton(modifier = Modifier.fillMaxSize())
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                ContainedLoadingIndicator(modifier = Modifier.size(64.dp))
+                            }
                         }
                     }
 
@@ -1166,35 +1236,53 @@ private fun AuthenticatedTaskPulse(
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
-                                PulseDestination.SEARCH -> SearchScreen(
-                                    data = data,
-                                    nowMillis = nowMillis,
-                                    onStartOrPauseItem = startOrPauseHandler,
-                                    onAdvancePhase = { viewModel.advancePhase(it) },
-                                    onCompleteItem = { viewModel.completeSession(it) },
-                                    onReopenItem = { viewModel.reopenWorkItem(it) },
-                                    onInspectItem = { inspectingWorkItemId = it.id },
-                                    onEditItem = openEditWorkItem,
-                                    onPostponeItem = { viewModel.postponeWorkItem(it) },
-                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                    onDeleteItem = { pendingDeleteWorkItem = it },
-                                    onCreateWorkItem = {
-                                        editingWorkItem = null
-                                        pendingWorkItemDraft = null
-                                        defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
-                                        showWorkItemEditor = true
-                                    },
-                                    filter = searchFilter,
-                                    onUpdateQuery = viewModel::updateSearchQuery,
-                                    onSetStatus = viewModel::setSearchStatus,
-                                    onTogglePriority = viewModel::toggleSearchPriority,
-                                    onSetDueWindow = viewModel::setSearchDueWindow,
-                                    onToggleProjectId = viewModel::toggleSearchProjectId,
-                                    onClearAll = viewModel::clearAllSearch,
-                                    isRefreshing = isRefreshing,
-                                    onRefresh = onRefreshWorkspace,
-                                    onFabExpandedChange = { isFabExpanded = it }
-                                )
+                                PulseDestination.SEARCH -> {
+                                    val sbp = searchBackProgress.value
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                if (sbp > 0.001f) {
+                                                    val s = 1f - 0.07f * sbp
+                                                    scaleX = s
+                                                    scaleY = s
+                                                    alpha = 1f - 0.16f * sbp
+                                                    val dir = if (searchBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                                                    translationX = dir * size.width * 0.07f * sbp
+                                                }
+                                            }
+                                    ) {
+                                        SearchScreen(
+                                            data = data,
+                                            nowMillis = nowMillis,
+                                            onStartOrPauseItem = startOrPauseHandler,
+                                            onAdvancePhase = { viewModel.advancePhase(it) },
+                                            onCompleteItem = { viewModel.completeSession(it) },
+                                            onReopenItem = { viewModel.reopenWorkItem(it) },
+                                            onInspectItem = { inspectingWorkItemId = it.id },
+                                            onEditItem = openEditWorkItem,
+                                            onPostponeItem = { viewModel.postponeWorkItem(it) },
+                                            onDuplicateItem = { viewModel.duplicateWorkItem(it) },
+                                            onDeleteItem = { pendingDeleteWorkItem = it },
+                                            onCreateWorkItem = {
+                                                editingWorkItem = null
+                                                pendingWorkItemDraft = null
+                                                defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                                                showWorkItemEditor = true
+                                            },
+                                            filter = searchFilter,
+                                            onUpdateQuery = viewModel::updateSearchQuery,
+                                            onSetStatus = viewModel::setSearchStatus,
+                                            onTogglePriority = viewModel::toggleSearchPriority,
+                                            onSetDueWindow = viewModel::setSearchDueWindow,
+                                            onToggleProjectId = viewModel::toggleSearchProjectId,
+                                            onClearAll = viewModel::clearAllSearch,
+                                            isRefreshing = isRefreshing,
+                                            onRefresh = onRefreshWorkspace,
+                                            onFabExpandedChange = { isFabExpanded = it }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1204,7 +1292,16 @@ private fun AuthenticatedTaskPulse(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { rootSizePx = it }
+    ) {
+    AuroraBackdropHost(
+        enabled = visualEffects.auroraBackdrop,
+        reducedMotion = reducedMotion,
+        modifier = Modifier.fillMaxSize()
+    )
     if (useNavRail) {
         NavigationSuiteScaffoldLayout(
             layoutType = NavigationSuiteType.NavigationRail,
@@ -1500,6 +1597,21 @@ private fun AuthenticatedTaskPulse(
             projectName = projectName,
             onDismiss = { pendingDeleteWorkItem = null },
             onConfirmDelete = {
+                haptics.reject()
+                if (visualEffects.confettiAndSparks && !reducedMotion) {
+                    val rect = boundsRegistry.get(itemToDelete.id)
+                    val origin = if (rect != null && rootSizePx.width > 0 && rootSizePx.height > 0) {
+                        NormalizedRect(
+                            left = rect.left / rootSizePx.width,
+                            top = rect.top / rootSizePx.height,
+                            right = rect.right / rootSizePx.width,
+                            bottom = rect.bottom / rootSizePx.height
+                        )
+                    } else {
+                        NormalizedRect.CenterCard
+                    }
+                    particleController.emitDeleteSparks(origin)
+                }
                 viewModel.deleteWorkItem(itemToDelete)
                 if (inspectingWorkItemId == itemToDelete.id) {
                     inspectingWorkItemId = null
@@ -1593,6 +1705,11 @@ private fun AuthenticatedTaskPulse(
             onSetGroupedListCards = { enabled -> scope.launch { prefsStore.setGroupedListCards(enabled) } },
             onSetFloatingNavBarBlur = { enabled -> scope.launch { prefsStore.setFloatingNavBarBlur(enabled) } },
             onSetMediaPlayerDetailView = { enabled -> scope.launch { prefsStore.setMediaPlayerDetailView(enabled) } },
+            onSetAuroraBackdropEnabled = { enabled -> scope.launch { prefsStore.setAuroraBackdropEnabled(enabled) } },
+            onSetConfettiAndSparksEnabled = { enabled -> scope.launch { prefsStore.setConfettiAndSparksEnabled(enabled) } },
+            onSetGlowProgressRingsEnabled = { enabled -> scope.launch { prefsStore.setGlowProgressRingsEnabled(enabled) } },
+            onSetShimmerLoadingEnabled = { enabled -> scope.launch { prefsStore.setShimmerLoadingEnabled(enabled) } },
+            onSetCardTilt3dEnabled = { enabled -> scope.launch { prefsStore.setCardTilt3dEnabled(enabled) } },
             onSetFontSizePreset = { preset -> scope.launch { prefsStore.setFontSizePreset(preset) } },
             onSetUseQuickCaptureFab = { enabled -> scope.launch { prefsStore.setUseQuickCaptureFab(enabled) } },
             onRequestNotificationPermission = requestNotificationPermission,
@@ -1608,6 +1725,12 @@ private fun AuthenticatedTaskPulse(
             }
         )
     }
+
+    ParticleOverlay(
+        controller = particleController,
+        enabled = visualEffects.confettiAndSparks && !reducedMotion,
+        modifier = Modifier.fillMaxSize()
+    )
     }
     }
 }

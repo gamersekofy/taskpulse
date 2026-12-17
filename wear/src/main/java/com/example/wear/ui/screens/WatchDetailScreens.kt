@@ -101,6 +101,7 @@ import com.example.wear.ui.components.WatchDeadlineChip
 import com.example.wear.ui.components.WatchDeleteConfirmDialog
 import com.example.wear.ui.components.WatchFilterPillBar
 import com.example.wear.ui.components.WatchLinearProgressBar
+import com.example.wear.ui.components.WatchMediaPlayerDetailCard
 import com.example.wear.ui.components.WatchOverdueChip
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
@@ -614,7 +615,8 @@ fun WatchWorkItemDetailScreen(
     onOpenProgressStepper: (SharedWorkItem) -> Unit,
     onEditItem: (SharedWorkItem) -> Unit,
     onDeleteItem: (SharedWorkItem) -> Unit,
-    onOpenProject: ((String) -> Unit)? = null
+    onOpenProject: ((String) -> Unit)? = null,
+    mediaPlayerDetailView: Boolean = false
 ) {
     val item = (data.workItems + data.archivedWorkItems).firstOrNull { it.id == itemId }
     val haptics = rememberWatchHaptics()
@@ -667,10 +669,12 @@ fun WatchWorkItemDetailScreen(
         return
     }
 
+    val showMediaPlayer = mediaPlayerDetailView
+    val showPrimaryEdgeButton = !isReadOnly && (!showMediaPlayer || isDone)
     val bodyContent: @Composable BoxScope.(PaddingValues) -> Unit = { contentPadding ->
         TransformingLazyColumn(
             state = listState,
-            contentPadding = if (isReadOnly) {
+            contentPadding = if (!showPrimaryEdgeButton) {
                 WatchListDefaults.edgeAwareContentPadding(contentPadding)
             } else {
                 WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding)
@@ -683,7 +687,30 @@ fun WatchWorkItemDetailScreen(
                 .rotaryScrollableList(listState, rotaryFocusRequester)
         ) {
             item(key = "item_summary") {
-                Card(
+                if (showMediaPlayer) {
+                    WatchMediaPlayerDetailCard(
+                        item = item,
+                        project = project,
+                        isReadOnly = isReadOnly,
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        onStartOrPause = {
+                            haptics.confirm()
+                            if (isRunning) onPauseSession(item) else onStartSession(item)
+                        },
+                        onRewindPhase = onRewindPhase?.let { rewind ->
+                            {
+                                haptics.select()
+                                rewind(item)
+                            }
+                        },
+                        onAdvancePhase = {
+                            haptics.confirm()
+                            onAdvancePhase(item)
+                        },
+                        onEdit = { onEditItem(item) },
+                        modifier = Modifier.transformedHeight(this, transformationSpec)
+                    )
+                } else Card(
                     onClick = { if (!isReadOnly) onEditItem(item) },
                     enabled = !isReadOnly,
                     transformation = rememberSurfaceTransformation(transformationSpec),
@@ -924,7 +951,7 @@ fun WatchWorkItemDetailScreen(
             } else {
                 if (!isDone) {
                     val prevSlot = snap.previousSlot
-                    if (prevSlot != null && onRewindPhase != null) {
+                    if (!showMediaPlayer && prevSlot != null && onRewindPhase != null) {
                         item(key = "act_previous_period") {
                             FilledTonalButton(
                                 onClick = {
@@ -948,7 +975,7 @@ fun WatchWorkItemDetailScreen(
                         }
                     }
 
-                    item(key = "act_next_period") {
+                    if (!showMediaPlayer) item(key = "act_next_period") {
                         FilledTonalButton(
                             onClick = {
                                 haptics.confirm()
@@ -1071,7 +1098,7 @@ fun WatchWorkItemDetailScreen(
         }
     }
 
-    if (isReadOnly) {
+    if (!showPrimaryEdgeButton) {
         ScreenScaffold(scrollState = listState, content = bodyContent)
     } else {
         ScreenScaffold(
@@ -1663,9 +1690,21 @@ fun WatchAppearanceScreen(
     themeColorPreset: WatchThemeColorPreset,
     fontSizePreset: WatchFontSizePreset,
     edgeBlurEnabled: Boolean = false,
+    mediaPlayerDetailView: Boolean = false,
+    auroraBackdropEnabled: Boolean = false,
+    confettiAndSparksEnabled: Boolean = true,
+    glowProgressRingsEnabled: Boolean = true,
+    shimmerLoadingEnabled: Boolean = true,
+    cardTilt3dEnabled: Boolean = false,
     onSelectThemeColorPreset: (WatchThemeColorPreset) -> Unit,
     onSelectFontSizePreset: (WatchFontSizePreset) -> Unit,
-    onSetEdgeBlurEnabled: (Boolean) -> Unit = {}
+    onSetEdgeBlurEnabled: (Boolean) -> Unit = {},
+    onSetMediaPlayerDetailView: (Boolean) -> Unit = {},
+    onSetAuroraBackdropEnabled: (Boolean) -> Unit = {},
+    onSetConfettiAndSparksEnabled: (Boolean) -> Unit = {},
+    onSetGlowProgressRingsEnabled: (Boolean) -> Unit = {},
+    onSetShimmerLoadingEnabled: (Boolean) -> Unit = {},
+    onSetCardTilt3dEnabled: (Boolean) -> Unit = {}
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -1847,6 +1886,108 @@ fun WatchAppearanceScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                )
+            }
+
+            item(key = "app_media_player_toggle") {
+                SwitchButton(
+                    checked = mediaPlayerDetailView,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetMediaPlayerDetailView(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_media_player_detail"),
+                    label = { Text("Media-player task view", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Wallet controls in details", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+
+            item(key = "app_aurora_toggle") {
+                SwitchButton(
+                    checked = auroraBackdropEnabled,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetAuroraBackdropEnabled(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_aurora_backdrop"),
+                    label = { Text("Aurora backdrop", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Subtle ambient glow", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+
+            item(key = "app_confetti_toggle") {
+                SwitchButton(
+                    checked = confettiAndSparksEnabled,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetConfettiAndSparksEnabled(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_confetti_sparks"),
+                    label = { Text("Confetti & sparks", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Milestones & deletes", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+
+            item(key = "app_glow_rings_toggle") {
+                SwitchButton(
+                    checked = glowProgressRingsEnabled,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetGlowProgressRingsEnabled(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_glow_rings"),
+                    label = { Text("Glowing progress rings", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Soft luminous arcs", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+
+            item(key = "app_shimmer_toggle") {
+                SwitchButton(
+                    checked = shimmerLoadingEnabled,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetShimmerLoadingEnabled(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_shimmer_loading"),
+                    label = { Text("Shimmer loading", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Animated sync placeholders", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+
+            item(key = "app_card_tilt_toggle") {
+                SwitchButton(
+                    checked = cardTilt3dEnabled,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetCardTilt3dEnabled(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_card_tilt"),
+                    label = { Text("3D card tilt", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Subtle press perspective", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
             }
         }

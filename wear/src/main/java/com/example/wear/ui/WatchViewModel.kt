@@ -7,6 +7,7 @@ import com.example.shared.NlpParsedTask
 import com.example.shared.ProjectItemSortOrder
 import com.example.shared.SearchDueWindow
 import com.example.shared.SearchStatusFilter
+import com.example.shared.SharedMilestoneDetector
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTaskSearchFilter
 import com.example.shared.SharedWorkItem
@@ -16,10 +17,13 @@ import com.example.wear.data.WatchPreferencesStore
 import com.example.wear.data.WatchSyncCoordinator
 import com.example.wear.data.WatchThemeColorPreset
 import com.example.wear.data.WatchUserPreferences
+import com.example.wear.ui.components.WatchParticleKind
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -33,6 +37,9 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     val events: SharedFlow<String> = coordinator.events
     val isRefreshing: StateFlow<Boolean> = coordinator.isRefreshing
     val userPreferences: StateFlow<WatchUserPreferences> = preferencesStore.preferences
+
+    private val _particleEvents = MutableSharedFlow<WatchParticleKind>(extraBufferCapacity = 8)
+    val particleEvents: SharedFlow<WatchParticleKind> = _particleEvents.asSharedFlow()
 
     private val _projectFilters = MutableStateFlow<Map<String, String>>(emptyMap())
     val projectFilters: StateFlow<Map<String, String>> = _projectFilters.asStateFlow()
@@ -107,6 +114,12 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     fun setFontSizePreset(preset: WatchFontSizePreset) = preferencesStore.setFontSizePreset(preset)
     fun setThemeColorPreset(preset: WatchThemeColorPreset) = preferencesStore.setThemeColorPreset(preset)
     fun setEdgeBlurEnabled(enabled: Boolean) = preferencesStore.setEdgeBlurEnabled(enabled)
+    fun setMediaPlayerDetailView(enabled: Boolean) = preferencesStore.setMediaPlayerDetailView(enabled)
+    fun setAuroraBackdropEnabled(enabled: Boolean) = preferencesStore.setAuroraBackdropEnabled(enabled)
+    fun setConfettiAndSparksEnabled(enabled: Boolean) = preferencesStore.setConfettiAndSparksEnabled(enabled)
+    fun setGlowProgressRingsEnabled(enabled: Boolean) = preferencesStore.setGlowProgressRingsEnabled(enabled)
+    fun setShimmerLoadingEnabled(enabled: Boolean) = preferencesStore.setShimmerLoadingEnabled(enabled)
+    fun setCardTilt3dEnabled(enabled: Boolean) = preferencesStore.setCardTilt3dEnabled(enabled)
 
     fun setKeepOverdueOnOriginalDate(enabled: Boolean) {
         val currentHideFocus = preferencesStore.preferences.value.hideOverdueInFocusSwitcher
@@ -143,16 +156,33 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         if (_selectedFocusCandidateId.value == item.id) {
             _selectedFocusCandidateId.value = null
         }
+        val nowMillis = System.currentTimeMillis()
+        val itemsBefore = dashboardData.value.workItems
+        val rolledOver = item.rolledOverOrCompletedAt(nowMillis).second
+        if (SharedMilestoneDetector.detect(item, itemsBefore, rolledOver, nowMillis) != null) {
+            _particleEvents.tryEmit(WatchParticleKind.CONFETTI)
+        }
         coordinator.completeSession(item)
     }
     fun reopenWorkItem(item: SharedWorkItem) = coordinator.reopenWorkItem(item)
     fun postponeWorkItem(item: SharedWorkItem) = coordinator.postponeWorkItem(item)
     fun duplicateWorkItem(item: SharedWorkItem) = coordinator.duplicateWorkItem(item)
-    fun updateProgress(item: SharedWorkItem, percent: Long) = coordinator.updateProgress(item, percent)
+    fun updateProgress(item: SharedWorkItem, percent: Long) {
+        if (percent >= 100L) {
+            val nowMillis = System.currentTimeMillis()
+            val itemsBefore = dashboardData.value.workItems
+            val rolledOver = item.rolledOverOrCompletedAt(nowMillis).second
+            if (SharedMilestoneDetector.detect(item, itemsBefore, rolledOver, nowMillis) != null) {
+                _particleEvents.tryEmit(WatchParticleKind.CONFETTI)
+            }
+        }
+        coordinator.updateProgress(item, percent)
+    }
     fun deleteWorkItem(item: SharedWorkItem) {
         if (_selectedFocusCandidateId.value == item.id) {
             _selectedFocusCandidateId.value = null
         }
+        _particleEvents.tryEmit(WatchParticleKind.DELETE_SPARKS)
         coordinator.deleteWorkItem(item)
     }
 

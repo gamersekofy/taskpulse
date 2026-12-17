@@ -9,9 +9,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,7 +31,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -43,7 +46,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -223,38 +228,42 @@ internal fun WorkItemMediaPlayerCard(
                     } else {
                         Modifier.testTag("detail_project_badge")
                     }
-                    Row(
-                        modifier = badgeModifier.weight(1f, fill = false),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(baseStyle.badgeShape)
-                                .background(cardInk),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = badgeModifier,
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = projectIcon,
-                                contentDescription = null,
-                                tint = cardBg,
-                                modifier = Modifier.size(19.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(baseStyle.badgeShape)
+                                    .background(cardInk),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = projectIcon,
+                                    contentDescription = null,
+                                    tint = cardBg,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Text(
+                                text = projectLabel,
+                                style = MonoBadgeStyle.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    color = cardInk.copy(alpha = 0.80f)
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
-                        Text(
-                            text = projectLabel,
-                            style = MonoBadgeStyle.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
-                                color = cardInk.copy(alpha = 0.80f)
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
-
-                    Spacer(modifier = Modifier.weight(1f))
 
                     if (readOnly) {
                         Surface(
@@ -280,6 +289,31 @@ internal fun WorkItemMediaPlayerCard(
                     }
                 }
 
+                val titleStyle = when {
+                    item.title.length <= 36 -> MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold
+                    )
+                    item.title.length <= 68 -> MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 27.sp
+                    )
+                    else -> MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        lineHeight = 23.sp
+                    )
+                }
+                Text(
+                    text = item.title,
+                    style = titleStyle,
+                    color = cardInk,
+                    maxLines = Int.MAX_VALUE,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_media_player_title")
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Bottom,
@@ -287,15 +321,8 @@ internal fun WorkItemMediaPlayerCard(
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = cardInk,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
                         Text(
                             text = phaseLabel,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -364,12 +391,64 @@ internal fun WorkItemMediaPlayerCard(
                     val prevInteraction = remember { MutableInteractionSource() }
                     val playInteraction = remember { MutableInteractionSource() }
                     val nextInteraction = remember { MutableInteractionSource() }
+                    val prevPressed by prevInteraction.collectIsPressedAsState()
+                    val playPressed by playInteraction.collectIsPressedAsState()
+                    val nextPressed by nextInteraction.collectIsPressedAsState()
+                    val density = LocalDensity.current
+                    val nudgePx = with(density) { 4.dp.toPx() }
+                    val bounceSpring = remember {
+                        spring<Float>(dampingRatio = 0.50f, stiffness = 480f)
+                    }
+                    // Post-layout graphicsLayer squash/stretch and neighbor nudge keep bounciness
+                    // crisp while never shrinking measured width or truncating "Play" / "Pause".
+                    val prevScale by animateFloatAsState(
+                        targetValue = when {
+                            prevPressed && canRewind -> 1.08f
+                            playPressed -> 0.94f
+                            else -> 1f
+                        },
+                        animationSpec = bounceSpring,
+                        label = "detail_prev_scale"
+                    )
+                    val playScaleX by animateFloatAsState(
+                        targetValue = when {
+                            playPressed -> 1.035f
+                            (prevPressed && canRewind) || (nextPressed && canAdvance) -> 0.97f
+                            else -> 1f
+                        },
+                        animationSpec = bounceSpring,
+                        label = "detail_play_scale_x"
+                    )
+                    val playScaleY by animateFloatAsState(
+                        targetValue = if (playPressed) 0.94f else 1f,
+                        animationSpec = bounceSpring,
+                        label = "detail_play_scale_y"
+                    )
+                    val nextScale by animateFloatAsState(
+                        targetValue = when {
+                            nextPressed && canAdvance -> 1.08f
+                            playPressed -> 0.94f
+                            else -> 1f
+                        },
+                        animationSpec = bounceSpring,
+                        label = "detail_next_scale"
+                    )
+                    val prevShift by animateFloatAsState(
+                        targetValue = if (playPressed) -nudgePx else 0f,
+                        animationSpec = bounceSpring,
+                        label = "detail_prev_shift"
+                    )
+                    val nextShift by animateFloatAsState(
+                        targetValue = if (playPressed) nudgePx else 0f,
+                        animationSpec = bounceSpring,
+                        label = "detail_next_shift"
+                    )
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilledTonalIconButton(
@@ -389,8 +468,12 @@ internal fun WorkItemMediaPlayerCard(
                                 disabledContentColor = cardInk.copy(alpha = 0.30f)
                             ),
                             modifier = Modifier
-                                .size(54.dp)
-                                .bouncyPressScale(prevInteraction)
+                                .size(56.dp)
+                                .graphicsLayer {
+                                    scaleX = prevScale
+                                    scaleY = prevScale
+                                    translationX = prevShift
+                                }
                                 .testTag("detail_previous_period_button")
                         ) {
                             Icon(
@@ -401,27 +484,42 @@ internal fun WorkItemMediaPlayerCard(
                             )
                         }
 
-                        FilledIconButton(
+                        Button(
                             onClick = {
                                 haptics.confirm()
                                 onStartOrPause()
                             },
                             shape = RoundedCornerShape(playCornerRadius),
                             interactionSource = playInteraction,
-                            colors = IconButtonDefaults.filledIconButtonColors(
+                            colors = ButtonDefaults.buttonColors(
                                 containerColor = cardInk,
                                 contentColor = cardBg
                             ),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .width(78.dp)
+                                .weight(1f)
                                 .height(64.dp)
-                                .bouncyPressScale(playInteraction)
+                                .graphicsLayer {
+                                    scaleX = playScaleX
+                                    scaleY = playScaleY
+                                }
                                 .testTag("detail_media_play_pause_button")
                         ) {
                             Icon(
                                 imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isRunning) "Pause" else "Start Work",
-                                modifier = Modifier.size(34.dp)
+                                contentDescription = null,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isRunning) "Pause" else "Play",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible
                             )
                         }
 
@@ -442,8 +540,12 @@ internal fun WorkItemMediaPlayerCard(
                                 disabledContentColor = cardInk.copy(alpha = 0.30f)
                             ),
                             modifier = Modifier
-                                .size(54.dp)
-                                .bouncyPressScale(nextInteraction)
+                                .size(56.dp)
+                                .graphicsLayer {
+                                    scaleX = nextScale
+                                    scaleY = nextScale
+                                    translationX = nextShift
+                                }
                                 .testTag("detail_media_next_button")
                         ) {
                             Icon(

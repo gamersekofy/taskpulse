@@ -59,6 +59,17 @@ class ExpressiveHaptics(
         view.performHapticFeedback(code)
     }
 
+    /** Crisp switch detent using Android 14+ TOGGLE_ON/TOGGLE_OFF with fallback. */
+    fun toggle(isOn: Boolean, forceWhenEnabling: Boolean = false) {
+        if (!enabled && !(forceWhenEnabling && isOn)) return
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (isOn) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+        } else {
+            HapticFeedbackConstants.CONTEXT_CLICK
+        }
+        view.performHapticFeedback(code)
+    }
+
     fun confirm() {
         if (!enabled) return
         val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

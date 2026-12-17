@@ -141,6 +141,44 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawExpressiveLobeS
     drawPath(path = path, color = color)
 }
 
+internal data class WatchPullToRefreshZone(
+    val triggerMinPx: Float,
+    val maxPullPx: Float
+)
+
+internal fun computeWatchPullToRefreshZone(
+    containerHeightPx: Float,
+    minTriggerPx: Float,
+    minSpanPx: Float
+): WatchPullToRefreshZone {
+    val safeHeight = containerHeightPx.coerceAtLeast(0f)
+    val triggerMin = (safeHeight * 0.20f).coerceAtLeast(minTriggerPx)
+    val maxPull = (safeHeight * 0.52f).coerceAtLeast(triggerMin + minSpanPx)
+    return WatchPullToRefreshZone(triggerMinPx = triggerMin, maxPullPx = maxPull)
+}
+
+internal fun shouldTriggerWatchRefresh(
+    pullOffsetPx: Float,
+    zone: WatchPullToRefreshZone
+): Boolean = pullOffsetPx.coerceIn(0f, zone.maxPullPx) >= zone.triggerMinPx
+
+internal fun applyWatchPullDelta(
+    currentOffsetPx: Float,
+    deltaPx: Float,
+    zone: WatchPullToRefreshZone
+): Float {
+    if (deltaPx <= 0f) return (currentOffsetPx + deltaPx).coerceAtLeast(0f)
+    // Crisp 1:0.85 tracking up into the zone, then softer resistance as it approaches halfway clamp.
+    val resistance = if (currentOffsetPx < zone.triggerMinPx) {
+        0.85f
+    } else {
+        val zoneSpan = (zone.maxPullPx - zone.triggerMinPx).coerceAtLeast(1f)
+        val inZoneFraction = ((currentOffsetPx - zone.triggerMinPx) / zoneSpan).coerceIn(0f, 1f)
+        (0.68f * (1f - inZoneFraction * 0.55f)).coerceAtLeast(0.24f)
+    }
+    return (currentOffsetPx + deltaPx * resistance).coerceIn(0f, zone.maxPullPx)
+}
+
 /**
  * Wear OS pull-to-refresh wrapper supporting both touch pull-down and upward rotary crown spin
  * when the scrolling list is already at the top (`!listState.canScrollBackward`).
@@ -170,8 +208,15 @@ fun WatchPullToRefreshContainer(
         val topPadPx = with(density) { 4.dp.toPx() }
         val centerY = (containerHeightPx * 0.50f - indicatorSizePx / 2f - topPadPx).coerceAtLeast(0f)
         val dockY = (containerHeightPx * 0.17f - topPadPx).coerceAtLeast(with(density) { 24.dp.toPx() })
-        val triggerPx = (containerHeightPx * 0.57f).coerceAtLeast(with(density) { 96.dp.toPx() })
-        val maxPullPx = triggerPx * 1.18f
+        val zone = remember(containerHeightPx, density) {
+            computeWatchPullToRefreshZone(
+                containerHeightPx = containerHeightPx,
+                minTriggerPx = with(density) { 38.dp.toPx() },
+                minSpanPx = with(density) { 24.dp.toPx() }
+            )
+        }
+        val triggerPx = zone.triggerMinPx
+        val maxPullPx = zone.maxPullPx
 
         val pullOffset = remember { Animatable(0f) }
         val indicatorY = remember { Animatable(0f) }
@@ -190,16 +235,25 @@ fun WatchPullToRefreshContainer(
         val latestDockY by rememberUpdatedState(dockY)
 
         fun snapIndicatorToPull(offsetPx: Float) {
-            val frac = (offsetPx / triggerPx).coerceIn(0f, 1.18f)
-            if (frac > 0.04f) {
+            val clamped = offsetPx.coerceIn(0f, maxPullPx)
+            val triggerFrac = (clamped / triggerPx).coerceIn(0f, 1.25f)
+            val maxFrac = (clamped / maxPullPx).coerceIn(0f, 1f)
+            if (triggerFrac > 0.08f) {
                 isIndicatorVisible = true
             }
             scope.launch {
-                pullOffset.snapTo(offsetPx)
-                indicatorY.snapTo(latestCenterY * frac.coerceIn(0f, 1.08f))
-                indicatorAlpha.snapTo((frac * 1.4f).coerceIn(0f, 1f))
-                indicatorScale.snapTo(frac.coerceIn(0.45f, 1f))
-                if (offsetPx <= 0f && !isTouchDragging && !latestRefreshing && !pendingRefresh) {
+                pullOffset.snapTo(clamped)
+                // Maps [0, maxPullPx (~52%)] cleanly to [0, centerY] so the pill clamps at midpoint.
+                val mappedY = if (clamped <= triggerPx) {
+                    latestDockY * (clamped / triggerPx).coerceIn(0f, 1f)
+                } else {
+                    val zoneFrac = ((clamped - triggerPx) / (maxPullPx - triggerPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    latestDockY + (latestCenterY - latestDockY).coerceAtLeast(0f) * zoneFrac
+                }
+                indicatorY.snapTo(mappedY.coerceAtMost(latestCenterY))
+                indicatorAlpha.snapTo((triggerFrac * 1.35f).coerceIn(0f, 1f))
+                indicatorScale.snapTo((0.45f + 0.55f * triggerFrac.coerceIn(0f, 1f) + 0.04f * maxFrac).coerceIn(0.45f, 1.04f))
+                if (clamped <= 0f && !isTouchDragging && !latestRefreshing && !pendingRefresh) {
                     isIndicatorVisible = false
                 }
             }
@@ -323,8 +377,8 @@ fun WatchPullToRefreshContainer(
                     if (latestRefreshing || pendingRefresh || source != NestedScrollSource.UserInput) return Offset.Zero
                     if (available.y > 0f && !listState.canScrollBackward) {
                         isTouchDragging = true
-                        val next = (pullOffset.value + available.y * 0.85f).coerceIn(0f, maxPullPx)
-                        if (next >= triggerPx && !thresholdHapticPlayed) {
+                        val next = applyWatchPullDelta(pullOffset.value, available.y, zone)
+                        if (shouldTriggerWatchRefresh(next, zone) && !thresholdHapticPlayed) {
                             thresholdHapticPlayed = true
                             haptics.select()
                         }
@@ -336,7 +390,7 @@ fun WatchPullToRefreshContainer(
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
                     isTouchDragging = false
-                    if (!latestRefreshing && !pendingRefresh && pullOffset.value >= triggerPx) {
+                    if (!latestRefreshing && !pendingRefresh && shouldTriggerWatchRefresh(pullOffset.value, zone)) {
                         triggerRefreshFromPull()
                     } else if (!pendingRefresh && pullOffset.value > 0f) {
                         thresholdHapticPlayed = false
@@ -366,12 +420,11 @@ fun WatchPullToRefreshContainer(
                         return@onPreRotaryScrollEvent true
                     }
                     if (delta < 0f && !listState.canScrollBackward) {
-                        val next = (pullOffset.value + (-delta) * 0.55f).coerceIn(0f, maxPullPx)
+                        val next = (pullOffset.value + (-delta) * 0.45f).coerceIn(0f, maxPullPx)
                         lastRotaryEventMs = event.uptimeMillis
-                        if (next >= triggerPx) {
+                        if (shouldTriggerWatchRefresh(next, zone)) {
                             scope.launch {
-                                val frac = (next / triggerPx).coerceIn(0f, 1.08f)
-                                indicatorY.snapTo(latestCenterY * frac)
+                                indicatorY.snapTo(latestDockY)
                                 indicatorAlpha.snapTo(1f)
                                 indicatorScale.snapTo(1f)
                             }

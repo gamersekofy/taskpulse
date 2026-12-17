@@ -1,7 +1,9 @@
 package com.example.ui.components
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -54,6 +56,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -102,6 +106,7 @@ import com.example.ui.theme.WalletSkyInk
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 
 @Immutable
 internal data class WalletCardStyle(
@@ -219,7 +224,19 @@ fun FocusTaskWalletOverlay(
         }
     }
 
-    BackHandler(onBack = onDismiss)
+    val backProgress = remember { Animatable(0f) }
+    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    PredictiveBackHandler { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                backEdge = event.swipeEdge
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            onDismiss()
+        } catch (_: CancellationException) {
+            backProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+        }
+    }
 
     val isCurrent = previewed.id == selectedId
     val previewedProject = data.projectFor(previewed.projectId)
@@ -236,7 +253,22 @@ fun FocusTaskWalletOverlay(
     // The touch-blocker sits on a sibling backdrop Box (NOT an ancestor of the scrollable Column)
     // so pass-through taps to the screen beneath are blocked without ever consuming pointer
     // events belonging to verticalScroll or TalkBack descendant semantics.
-    Box(modifier = Modifier.fillMaxSize()) {
+    val p = backProgress.value
+    val overlayCorner = RoundedCornerShape((28f * p).dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val scale = 1f - 0.10f * p
+                scaleX = scale
+                scaleY = scale
+                val dir = if (backEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                translationX = dir * size.width * 0.05f * p
+                alpha = 1f - 0.12f * p
+                shape = overlayCorner
+                clip = p > 0.001f
+            }
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -464,6 +496,7 @@ private fun WalletTaskCard(
         modifier = Modifier
             .fillMaxWidth()
             .height(cardHeight)
+            .cardTilt3d(maxDegrees = 3.2f, shape = shape)
             .clip(shape)
             .clickable(onClick = onClick)
             .testTag("focus_candidate_${candidate.id}")

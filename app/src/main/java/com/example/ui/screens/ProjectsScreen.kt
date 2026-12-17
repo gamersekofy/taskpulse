@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -72,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,10 +84,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.Project
 import com.example.data.ProjectColor
 import com.example.data.ProjectWithStats
@@ -96,6 +104,8 @@ import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlowingProgressRing
+import com.example.ui.components.LocalVisualEffectsConfig
 import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.bouncyPressScale
@@ -112,6 +122,7 @@ import com.example.ui.theme.LocalPulseDensity
 import com.example.ui.theme.LocalPulseFontScale
 import com.example.ui.theme.cardShapeForGroup
 import com.example.ui.theme.scaledBy
+import kotlin.coroutines.cancellation.CancellationException
 
 private enum class ProjectItemFilter(val label: String) {
     ALL("All"),
@@ -264,22 +275,42 @@ fun ProjectsScreen(
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize()
         ) {
+        val effects = LocalVisualEffectsConfig.current
+        val paneBg = if (effects.auroraBackdrop) Color.Transparent else MaterialTheme.colorScheme.background
+        val twoPaneBackProgress = remember { Animatable(0f) }
+        val singlePaneBackProgress = remember { Animatable(0f) }
+        var singlePaneBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
         if (isTwoPane) {
-            BackHandler(enabled = onNavigateBackFromJump != null || activeViewingArchived) {
-                if (onNavigateBackFromJump != null) {
-                    onNavigateBackFromJump()
-                } else {
-                    updateViewingArchived(false)
+            PredictiveBackHandler(enabled = onNavigateBackFromJump != null || activeViewingArchived) { progressFlow ->
+                try {
+                    progressFlow.collect { event ->
+                        twoPaneBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                    }
+                    twoPaneBackProgress.snapTo(0f)
+                    if (onNavigateBackFromJump != null) {
+                        onNavigateBackFromJump()
+                    } else {
+                        updateViewingArchived(false)
+                    }
+                } catch (_: CancellationException) {
+                    twoPaneBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
                 }
             }
+            val tp = twoPaneBackProgress.value
             Row(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        val s = 1f - 0.04f * tp
+                        scaleX = s
+                        scaleY = s
+                    }
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.background,
+                    color = paneBg,
                     modifier = Modifier
                         .weight(0.95f)
                         .fillMaxHeight()
@@ -309,7 +340,7 @@ fun ProjectsScreen(
                 }
 
                 Surface(
-                    color = MaterialTheme.colorScheme.background,
+                    color = paneBg,
                     modifier = Modifier
                         .weight(1.25f)
                         .fillMaxHeight()
@@ -351,18 +382,28 @@ fun ProjectsScreen(
         } else {
             val showingDetail = activeDetailOpen
 
-            BackHandler(enabled = showingDetail || activeViewingArchived || onNavigateBackFromJump != null) {
-                if (onNavigateBackFromJump != null) {
-                    onNavigateBackFromJump()
-                } else if (showingDetail) {
-                    updateSelectedProject(activeSelectedId, false)
-                } else if (activeViewingArchived) {
-                    updateViewingArchived(false)
+            PredictiveBackHandler(enabled = showingDetail || activeViewingArchived || onNavigateBackFromJump != null) { progressFlow ->
+                try {
+                    progressFlow.collect { event ->
+                        singlePaneBackEdge = event.swipeEdge
+                        singlePaneBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                    }
+                    singlePaneBackProgress.snapTo(0f)
+                    if (onNavigateBackFromJump != null) {
+                        onNavigateBackFromJump()
+                    } else if (showingDetail) {
+                        updateSelectedProject(activeSelectedId, false)
+                    } else if (activeViewingArchived) {
+                        updateViewingArchived(false)
+                    }
+                } catch (_: CancellationException) {
+                    singlePaneBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
                 }
             }
 
             LaunchedEffect(showingDetail) {
                 onFabExpandedChange(true)
+                singlePaneBackProgress.snapTo(0f)
             }
 
             AnimatedContent(
@@ -381,9 +422,25 @@ fun ProjectsScreen(
                 label = "projects_single_pane_transition",
                 modifier = Modifier.fillMaxSize()
             ) { showDetail ->
+                val sp = if (showDetail || activeViewingArchived) singlePaneBackProgress.value else 0f
+                val activeBg = if (effects.auroraBackdrop && !transition.isRunning && sp <= 0.001f) {
+                    Color.Transparent
+                } else {
+                    MaterialTheme.colorScheme.background
+                }
                 Surface(
-                    color = MaterialTheme.colorScheme.background,
-                    modifier = Modifier.fillMaxSize()
+                    color = activeBg,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (sp > 0.001f) {
+                                val s = 1f - 0.06f * sp
+                                scaleX = s
+                                scaleY = s
+                                val dir = if (singlePaneBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                                translationX = dir * size.width * 0.08f * sp
+                            }
+                        }
                 ) {
                     if (showDetail) {
                         ProjectDetailPane(
@@ -1041,6 +1098,7 @@ private fun ProjectDetailPane(
                         }
                     }
 
+                    val useGlowRings = LocalVisualEffectsConfig.current.glowProgressRings
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1049,24 +1107,44 @@ private fun ProjectDetailPane(
                         Text(
                             text = "${stats.doneCount} of ${stats.totalCount} work items done",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = "${(stats.completionFraction * 100).toInt()}%",
-                            style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current),
-                            color = accentVibrant
-                        )
+                        if (useGlowRings) {
+                            Box(contentAlignment = Alignment.Center) {
+                                GlowingProgressRing(
+                                    progress = stats.completionFraction,
+                                    color = accentVibrant,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    strokeWidth = 5.5.dp,
+                                    modifier = Modifier.size(54.dp)
+                                )
+                                Text(
+                                    text = "${(stats.completionFraction * 100).toInt()}%",
+                                    style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current).copy(fontSize = 14.sp),
+                                    color = accentVibrant
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "${(stats.completionFraction * 100).toInt()}%",
+                                style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current),
+                                color = accentVibrant
+                            )
+                        }
                     }
 
-                    LinearWavyProgressIndicator(
-                        progress = { stats.completionFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(12.dp),
-                        color = accentVibrant,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        amplitude = { 0f }
-                    )
+                    if (!useGlowRings) {
+                        LinearWavyProgressIndicator(
+                            progress = { stats.completionFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(12.dp),
+                            color = accentVibrant,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            amplitude = { 0f }
+                        )
+                    }
 
                     if (!isReadOnly || project.deadlineMillis > 0L) {
                         Row(
@@ -1376,15 +1454,33 @@ private fun WorkspaceSummaryCard(
                     }
                 }
 
+                val useGlowRings = LocalVisualEffectsConfig.current.glowProgressRings
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = "${(stats.completionFraction * 100).toInt()}%",
-                        style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current),
-                        color = accentVibrant
-                    )
+                    if (useGlowRings) {
+                        Box(contentAlignment = Alignment.Center) {
+                            GlowingProgressRing(
+                                progress = stats.completionFraction,
+                                color = accentVibrant,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                strokeWidth = 4.5.dp,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = "${(stats.completionFraction * 100).toInt()}%",
+                                style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current).copy(fontSize = 12.sp),
+                                color = accentVibrant
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "${(stats.completionFraction * 100).toInt()}%",
+                            style = CondensedStatStyle.scaledBy(LocalPulseFontScale.current),
+                            color = accentVibrant
+                        )
+                    }
 
                     Box {
                         IconButton(
@@ -1492,15 +1588,17 @@ private fun WorkspaceSummaryCard(
                 )
             }
 
-            LinearWavyProgressIndicator(
-                progress = { stats.completionFraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(10.dp),
-                color = accentVibrant,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                amplitude = { 0f }
-            )
+            if (!LocalVisualEffectsConfig.current.glowProgressRings) {
+                LinearWavyProgressIndicator(
+                    progress = { stats.completionFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp),
+                    color = accentVibrant,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    amplitude = { 0f }
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
