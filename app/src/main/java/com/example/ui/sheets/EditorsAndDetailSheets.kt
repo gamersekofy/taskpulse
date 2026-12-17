@@ -144,8 +144,10 @@ import com.example.ui.components.InboxAccentBadge
 import com.example.ui.components.MetaPill
 import com.example.ui.components.PomodoroTimelineStrip
 import com.example.ui.components.ProjectAccentBadge
+import com.example.ui.components.PulseModalBottomSheet
 import com.example.ui.components.bouncyPressScale
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.components.trackSheetTextFocus
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CountdownCondensedLargeStyle
 import com.example.ui.theme.DarkAmberContainer
@@ -275,7 +277,7 @@ fun ProjectEditorSheet(
     }
     var showDateTimePicker by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
+    PulseModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
@@ -323,6 +325,7 @@ fun ProjectEditorSheet(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .trackSheetTextFocus()
                     .testTag("project_name_input")
             )
 
@@ -340,7 +343,9 @@ fun ProjectEditorSheet(
                 minLines = 2,
                 maxLines = 5,
                 shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .trackSheetTextFocus()
             )
 
             Text("Color", style = MaterialTheme.typography.titleSmall)
@@ -888,7 +893,7 @@ fun WorkItemEditorSheet(
     val sheetScrollState = rememberScrollState()
     val upwardOverscrollClamp = rememberSheetUpwardOverscrollClamp(sheetScrollState)
 
-    ModalBottomSheet(
+    PulseModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
@@ -1024,6 +1029,7 @@ fun WorkItemEditorSheet(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .trackSheetTextFocus()
                     .testTag("work_item_title_input")
             )
 
@@ -1041,7 +1047,9 @@ fun WorkItemEditorSheet(
                 minLines = 2,
                 maxLines = 5,
                 shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .trackSheetTextFocus()
             )
 
             Text("Priority", style = MaterialTheme.typography.titleSmall)
@@ -1941,7 +1949,7 @@ private fun WorkspacePickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val darkTheme = LocalIsDarkTheme.current
-    ModalBottomSheet(
+    PulseModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -2231,6 +2239,7 @@ private fun PomodoroCountStepper(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(numberFocusRequester)
+                                .trackSheetTextFocus()
                                 .onFocusChanged { state ->
                                     if (state.isFocused) {
                                         hasReceivedFocus = true
@@ -2333,7 +2342,7 @@ fun WorkItemDetailSheet(
     val scrollState = rememberScrollState()
     val upwardOverscrollClamp = rememberSheetUpwardOverscrollClamp(scrollState)
 
-    ModalBottomSheet(
+    PulseModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)

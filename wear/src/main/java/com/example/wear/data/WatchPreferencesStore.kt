@@ -40,6 +40,7 @@ data class WatchUserPreferences(
     val edgeBlurEnabled: Boolean = false,
     val mediaPlayerDetailView: Boolean = false,
     val auroraBackdropEnabled: Boolean = false,
+    val auroraColorCycleEnabled: Boolean = false,
     val confettiAndSparksEnabled: Boolean = true,
     val glowProgressRingsEnabled: Boolean = true,
     val shimmerLoadingEnabled: Boolean = true,
@@ -67,6 +68,7 @@ class WatchPreferencesStore(context: Context) {
             edgeBlurEnabled = prefs.getBoolean(KEY_EDGE_BLUR_ENABLED, false),
             mediaPlayerDetailView = prefs.getBoolean(KEY_MEDIA_PLAYER_DETAIL_VIEW, false),
             auroraBackdropEnabled = prefs.getBoolean(KEY_AURORA_BACKDROP_ENABLED, false),
+            auroraColorCycleEnabled = prefs.getBoolean(KEY_AURORA_COLOR_CYCLE_ENABLED, false),
             confettiAndSparksEnabled = prefs.getBoolean(KEY_CONFETTI_AND_SPARKS_ENABLED, true),
             glowProgressRingsEnabled = prefs.getBoolean(KEY_GLOW_PROGRESS_RINGS_ENABLED, true),
             shimmerLoadingEnabled = prefs.getBoolean(KEY_SHIMMER_LOADING_ENABLED, true),
@@ -97,6 +99,11 @@ class WatchPreferencesStore(context: Context) {
     fun setAuroraBackdropEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AURORA_BACKDROP_ENABLED, enabled).apply()
         _preferences.value = _preferences.value.copy(auroraBackdropEnabled = enabled)
+    }
+
+    fun setAuroraColorCycleEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AURORA_COLOR_CYCLE_ENABLED, enabled).apply()
+        _preferences.value = _preferences.value.copy(auroraColorCycleEnabled = enabled)
     }
 
     fun setConfettiAndSparksEnabled(enabled: Boolean) {
@@ -169,6 +176,7 @@ class WatchPreferencesStore(context: Context) {
         private const val KEY_EDGE_BLUR_ENABLED = "watch_edge_blur_enabled"
         private const val KEY_MEDIA_PLAYER_DETAIL_VIEW = "watch_media_player_detail_view"
         private const val KEY_AURORA_BACKDROP_ENABLED = "watch_aurora_backdrop_enabled"
+        private const val KEY_AURORA_COLOR_CYCLE_ENABLED = "watch_aurora_color_cycle_enabled"
         private const val KEY_CONFETTI_AND_SPARKS_ENABLED = "watch_confetti_and_sparks_enabled"
         private const val KEY_GLOW_PROGRESS_RINGS_ENABLED = "watch_glow_progress_rings_enabled"
         private const val KEY_SHIMMER_LOADING_ENABLED = "watch_shimmer_loading_enabled"

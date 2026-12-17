@@ -128,4 +128,31 @@ object ProjectStatsCalculator {
             .take(maxCount)
             .toList()
     }
+
+    /**
+     * Picks a candidate uniformly at random from [candidates], excluding [currentId] whenever two
+     * or more distinct candidates are available so the user always gets a fresh surprise pick.
+     */
+    fun <T> pickRandomCandidate(
+        candidates: List<T>,
+        currentId: String?,
+        idSelector: (T) -> String,
+        random: kotlin.random.Random = kotlin.random.Random.Default
+    ): T? {
+        if (candidates.isEmpty()) return null
+        if (candidates.size == 1) return candidates.first()
+        val pool = if (currentId != null) {
+            candidates.filter { idSelector(it) != currentId }.ifEmpty { candidates }
+        } else {
+            candidates
+        }
+        return pool[random.nextInt(pool.size)]
+    }
+
+    /** Shared primary action label for the media-player task detail card on mobile and Wear OS. */
+    fun mediaPlayerPrimaryLabel(isRunning: Boolean, isPaused: Boolean): String = when {
+        isRunning -> "Pause"
+        isPaused -> "Resume"
+        else -> "Focus"
+    }
 }

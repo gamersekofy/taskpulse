@@ -80,6 +80,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -173,13 +174,16 @@ import com.example.ui.components.AuroraBackdropHost
 import com.example.ui.components.CollapsingTitleTopBar
 import com.example.ui.components.FocusTaskWalletOverlay
 import com.example.ui.components.GoogleProfileAvatar
+import com.example.ui.components.InstallWindowEscapeHost
 import com.example.ui.components.LocalCollapsingTopBarScrollBehavior
 import com.example.ui.components.LocalHapticsEnabled
 import com.example.ui.components.LocalVisualEffectsConfig
+import com.example.ui.components.LocalWindowEscapeRegistry
 import com.example.ui.components.LocalWorkItemBoundsRegistry
 import com.example.ui.components.NormalizedRect
 import com.example.ui.components.ParticleOverlay
 import com.example.ui.components.PulseFloatingNavBar
+import com.example.ui.components.RandomTaskSpotlightOverlay
 import com.example.ui.components.TaskPulseLoadingSkeleton
 import com.example.ui.components.VisualEffectsConfig
 import com.example.ui.components.WorkItemBoundsRegistry
@@ -188,6 +192,7 @@ import com.example.ui.components.rememberCookieFabRotation
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.components.rememberParticleBurstController
 import com.example.ui.components.rememberReducedMotion
+import com.example.ui.components.rememberWindowEscapeRegistry
 import com.example.ui.theme.ExpressiveCookieShape
 import com.example.ui.theme.FrauncesDisplayFamily
 import com.example.ui.screens.FocusScreen
@@ -211,6 +216,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -347,12 +353,18 @@ private fun AuthenticatedTaskPulse(
     }
     val boundsRegistry = remember { WorkItemBoundsRegistry() }
     val particleController = rememberParticleBurstController()
+    val windowEscapeRegistry = rememberWindowEscapeRegistry()
     var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var spotlightPick by remember { mutableStateOf<Pair<WorkItem, List<WorkItem>>?>(null) }
+
+    InstallWindowEscapeHost(windowEscapeRegistry)
 
     CompositionLocalProvider(
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
         LocalHapticsEnabled provides userPrefs.hapticsEnabled,
         LocalVisualEffectsConfig provides visualEffects,
-        LocalWorkItemBoundsRegistry provides boundsRegistry
+        LocalWorkItemBoundsRegistry provides boundsRegistry,
+        LocalWindowEscapeRegistry provides windowEscapeRegistry
     ) {
         val haptics = rememberExpressiveHaptics()
 
@@ -683,6 +695,7 @@ private fun AuthenticatedTaskPulse(
                 Modifier
             },
             containerColor = if (visualEffects.auroraBackdrop) Color.Transparent else MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             contentWindowInsets = contentWindowInsets,
             snackbarHost = {
                 SnackbarHost(
@@ -869,7 +882,10 @@ private fun AuthenticatedTaskPulse(
                                 MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
                             } else {
                                 MaterialTheme.colorScheme.background
-                            }
+                            },
+                            navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                            titleContentColor = MaterialTheme.colorScheme.onBackground,
+                            actionIconContentColor = MaterialTheme.colorScheme.onBackground
                         ),
                         navigationIcon = {
                             if (isSearchActive) {
@@ -1307,10 +1323,12 @@ private fun AuthenticatedTaskPulse(
             layoutType = NavigationSuiteType.NavigationRail,
             navigationSuite = {
                 val suiteColors = NavigationSuiteDefaults.colors(
-                    navigationRailContainerColor = Color.Transparent
+                    navigationRailContainerColor = Color.Transparent,
+                    navigationRailContentColor = MaterialTheme.colorScheme.onSurface
                 )
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxHeight()
                 ) {
                     val isCompactHeightRail = configuration.screenHeightDp < 520
@@ -1598,9 +1616,9 @@ private fun AuthenticatedTaskPulse(
             onDismiss = { pendingDeleteWorkItem = null },
             onConfirmDelete = {
                 haptics.reject()
-                if (visualEffects.confettiAndSparks && !reducedMotion) {
+                val sparkOrigin = if (visualEffects.confettiAndSparks && !reducedMotion) {
                     val rect = boundsRegistry.get(itemToDelete.id)
-                    val origin = if (rect != null && rootSizePx.width > 0 && rootSizePx.height > 0) {
+                    if (rect != null && rootSizePx.width > 0 && rootSizePx.height > 0) {
                         NormalizedRect(
                             left = rect.left / rootSizePx.width,
                             top = rect.top / rootSizePx.height,
@@ -1610,13 +1628,20 @@ private fun AuthenticatedTaskPulse(
                     } else {
                         NormalizedRect.CenterCard
                     }
-                    particleController.emitDeleteSparks(origin)
+                } else {
+                    null
                 }
                 viewModel.deleteWorkItem(itemToDelete)
                 if (inspectingWorkItemId == itemToDelete.id) {
                     inspectingWorkItemId = null
                 }
                 pendingDeleteWorkItem = null
+                if (sparkOrigin != null) {
+                    scope.launch {
+                        delay(90L)
+                        particleController.emitDeleteSparks(sparkOrigin)
+                    }
+                }
             }
         )
     }
@@ -1671,7 +1696,10 @@ private fun AuthenticatedTaskPulse(
                 viewModel.selectFocusCandidate(candidate.id)
                 showFocusWallet = false
             },
-            onDismiss = { showFocusWallet = false }
+            onDismiss = { showFocusWallet = false },
+            onPickRandom = { picked, all ->
+                spotlightPick = picked to all
+            }
         )
     }
 
@@ -1722,6 +1750,21 @@ private fun AuthenticatedTaskPulse(
                 showSettings = false
                 WorkSessionForegroundService.stop(context)
                 signOutUser(credentialManager, scope)
+            }
+        )
+    }
+
+    spotlightPick?.let { (picked, all) ->
+        RandomTaskSpotlightOverlay(
+            item = picked,
+            project = successData?.projectFor(picked.projectId),
+            candidates = all,
+            nowMillis = walletBucketNowMillis,
+            reducedMotion = reducedMotion,
+            onFinish = {
+                viewModel.selectFocusCandidate(picked.id)
+                spotlightPick = null
+                showFocusWallet = false
             }
         )
     }

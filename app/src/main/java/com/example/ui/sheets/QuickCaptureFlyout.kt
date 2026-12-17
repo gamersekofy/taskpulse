@@ -14,6 +14,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -67,12 +69,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,6 +123,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -134,10 +140,15 @@ import com.example.shared.OfflineNlpTaskParser
 import com.example.shared.SharedRecurrenceEngine
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
+import com.example.ui.components.LocalSheetFocusTracker
+import com.example.ui.components.RegisterWindowEscapeHandler
+import com.example.ui.components.SheetFocusTracker
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.components.trackSheetTextFocus
 import com.example.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -169,17 +180,27 @@ fun QuickCaptureFlyoutSheet(
     onRefine: (WorkItemDraft) -> Unit
 ) {
     val backProgress = remember { Animatable(0f) }
+    val handleDragY = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 96.dp.toPx() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusTracker = remember { SheetFocusTracker() }
 
     PredictiveBackHandler { progressFlow ->
         try {
             progressFlow.collect { event ->
                 backProgress.snapTo(event.progress.coerceIn(0f, 1f))
             }
+            backProgress.snapTo(0f)
             onDismiss()
         } catch (_: CancellationException) {
-            backProgress.animateTo(0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f))
+            try {
+                backProgress.animateTo(0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f))
+            } finally {
+                backProgress.snapTo(0f)
+            }
         }
     }
 
@@ -188,103 +209,145 @@ fun QuickCaptureFlyoutSheet(
 
     val backdropInteraction = remember { MutableInteractionSource() }
     val progress = backProgress.value
+    val dragOffset = handleDragY.value.coerceAtLeast(0f)
+    val dragFraction = (dragOffset / (dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+    val combinedProgress = (progress + dragFraction).coerceIn(0f, 1f)
 
     // Hosted directly inside the main activity's edge-to-edge root window so the sheet surface
     // flows seamlessly behind the 3-button navigation bar in both light and dark modes when the
     // keyboard is minimized, and lifts flush above the keyboard via imePadding().
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter
-    ) {
+    CompositionLocalProvider(LocalSheetFocusTracker provides focusTracker) {
         Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(Color.Black.copy(alpha = (0.36f * (1f - progress * 0.85f)).coerceIn(0f, 0.36f)))
-                .clickable(
-                    interactionSource = backdropInteraction,
-                    indication = null,
-                    onClickLabel = "Dismiss quick add",
-                    onClick = onDismiss
-                )
-        )
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(animationSpec = tween(durationMillis = 120)) +
-                slideInVertically(animationSpec = tween(durationMillis = 180)) { it / 3 },
-            exit = fadeOut(animationSpec = tween(durationMillis = 90)) +
-                slideOutVertically(animationSpec = tween(durationMillis = 140)) { it / 3 },
-            modifier = Modifier
-                .imePadding()
-                .consumeWindowInsets(WindowInsets.ime)
-                .graphicsLayer {
-                    translationY = size.height * 0.42f * progress
-                    val scale = 1f - 0.04f * progress
-                    scaleX = scale
-                    scaleY = scale
-                }
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                shadowElevation = 16.dp,
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxWidth()
-                    .testTag("quick_capture_sheet")
-            ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    // Sibling absorber behind the content column blocks empty-space taps from
-                    // leaking to the backdrop without intercepting horizontal chip-row drags.
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        awaitPointerEvent().changes.forEach { it.consume() }
-                                    }
-                                }
-                            }
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = (0.36f * (1f - combinedProgress * 0.85f)).coerceIn(0f, 0.36f)))
+                    .clickable(
+                        interactionSource = backdropInteraction,
+                        indication = null,
+                        onClickLabel = "Dismiss quick add",
+                        onClick = onDismiss
                     )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                    ) {
+            )
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(animationSpec = tween(durationMillis = 120)) +
+                    slideInVertically(animationSpec = tween(durationMillis = 180)) { it / 3 },
+                exit = fadeOut(animationSpec = tween(durationMillis = 90)) +
+                    slideOutVertically(animationSpec = tween(durationMillis = 140)) { it / 3 },
+                modifier = Modifier
+                    .imePadding()
+                    .consumeWindowInsets(WindowInsets.ime)
+                    .graphicsLayer {
+                        translationY = size.height * 0.42f * progress + dragOffset
+                        val scale = 1f - 0.04f * progress
+                        scaleX = scale
+                        scaleY = scale
+                    }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 16.dp,
+                    modifier = Modifier
+                        .widthIn(max = 680.dp)
+                        .fillMaxWidth()
+                        .testTag("quick_capture_sheet")
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        // Sibling absorber behind the content column blocks empty-space taps from
+                        // leaking to the backdrop without intercepting horizontal chip-row drags.
                         Box(
                             modifier = Modifier
+                                .matchParentSize()
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent().changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                        )
+                        Column(
+                            modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 10.dp, bottom = 4.dp),
-                            contentAlignment = Alignment.Center
+                                .navigationBarsPadding()
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(width = 36.dp, height = 4.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .pointerInput(dismissThresholdPx) {
+                                        detectVerticalDragGestures(
+                                            onVerticalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                scope.launch {
+                                                    val next = (handleDragY.value + dragAmount).coerceAtLeast(0f)
+                                                    handleDragY.snapTo(next)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                if (handleDragY.value > dismissThresholdPx) {
+                                                    focusManager.clearFocus(force = true)
+                                                    keyboardController?.hide()
+                                                    onDismiss()
+                                                } else {
+                                                    scope.launch {
+                                                        handleDragY.animateTo(
+                                                            0f,
+                                                            spring(dampingRatio = 0.78f, stiffness = 460f)
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                scope.launch {
+                                                    handleDragY.animateTo(
+                                                        0f,
+                                                        spring(dampingRatio = 0.78f, stiffness = 460f)
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                    .testTag("quick_capture_drag_handle"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 36.dp, height = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
+                                )
+                            }
+                            QuickCaptureFlyoutContent(
+                                data = data,
+                                nowMillis = nowMillis,
+                                autoFocus = true,
+                                smartCaptureAiEnabled = smartCaptureAiEnabled,
+                                defaultWorkMinutes = defaultWorkMinutes,
+                                defaultBreakMinutes = defaultBreakMinutes,
+                                defaultWorkPeriods = defaultWorkPeriods,
+                                defaultProjectId = defaultProjectId,
+                                handleWindowEscape = true,
+                                onQuickCreate = { parsed, notes ->
+                                    onQuickCreate(parsed, notes)
+                                },
+                                onRefine = { draft ->
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    onDismiss()
+                                    onRefine(draft)
+                                },
+                                onRequestClose = onDismiss
                             )
                         }
-                        QuickCaptureFlyoutContent(
-                            data = data,
-                            nowMillis = nowMillis,
-                            autoFocus = true,
-                            smartCaptureAiEnabled = smartCaptureAiEnabled,
-                            defaultWorkMinutes = defaultWorkMinutes,
-                            defaultBreakMinutes = defaultBreakMinutes,
-                            defaultWorkPeriods = defaultWorkPeriods,
-                            defaultProjectId = defaultProjectId,
-                            onQuickCreate = { parsed, notes ->
-                                onQuickCreate(parsed, notes)
-                            },
-                            onRefine = { draft ->
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
-                                onDismiss()
-                                onRefine(draft)
-                            },
-                            onRequestClose = onDismiss
-                        )
                     }
                 }
             }
@@ -302,6 +365,7 @@ internal fun QuickCaptureFlyoutContent(
     defaultBreakMinutes: Int = 5,
     defaultWorkPeriods: Int = 2,
     defaultProjectId: String? = null,
+    handleWindowEscape: Boolean = false,
     onQuickCreate: (parsed: NlpParsedTask, notes: String) -> Unit,
     onRefine: (WorkItemDraft) -> Unit,
     onRequestClose: () -> Unit = {},
@@ -576,7 +640,25 @@ internal fun QuickCaptureFlyoutContent(
         }
     }
 
-    BackHandler(enabled = activeChipPopup != null || isFocused) {
+    val sheetFocusTracker = LocalSheetFocusTracker.current
+    var notesFocused by remember { mutableStateOf(false) }
+
+    RegisterWindowEscapeHandler(
+        enabled = handleWindowEscape,
+        hasInnerPopup = { activeChipPopup != null || customPickerTarget != null },
+        hasFocusedTextInput = { sheetFocusTracker?.hasFocusedTextInput == true || isFocused || notesFocused },
+        onCloseInnerPopup = {
+            activeChipPopup = null
+            customPickerTarget = null
+        },
+        onClearTextFocus = {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        },
+        onDismiss = onRequestClose
+    )
+
+    BackHandler(enabled = activeChipPopup != null || isFocused || notesFocused) {
         if (activeChipPopup != null) {
             activeChipPopup = null
         } else {
@@ -855,6 +937,7 @@ internal fun QuickCaptureFlyoutContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(titleFocusRequester)
+                    .trackSheetTextFocus()
                     .onFocusChanged { isFocused = it.isFocused }
                     .onPreviewKeyEvent { keyEvent ->
                         val nativeKeyCode = keyEvent.nativeKeyEvent.keyCode
@@ -866,16 +949,17 @@ internal fun QuickCaptureFlyoutContent(
                             nativeKeyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
                         when {
                             isEscape -> {
-                                if (keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp) {
+                                if (keyEvent.type == KeyEventType.KeyDown &&
+                                    keyEvent.nativeKeyEvent.repeatCount == 0
+                                ) {
                                     if (activeChipPopup != null) {
                                         activeChipPopup = null
                                     } else {
                                         focusManager.clearFocus(force = true)
                                         keyboardController?.hide()
-                                        onRequestClose()
                                     }
                                 }
-                                true
+                                keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp
                             }
                             isEnter && !keyEvent.isShiftPressed && !keyEvent.isCtrlPressed && !keyEvent.isAltPressed -> {
                                 if (keyEvent.type == KeyEventType.KeyDown) {
@@ -913,6 +997,8 @@ internal fun QuickCaptureFlyoutContent(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .trackSheetTextFocus()
+                        .onFocusChanged { notesFocused = it.isFocused }
                         .testTag("quick_capture_notes_input")
                 )
             }

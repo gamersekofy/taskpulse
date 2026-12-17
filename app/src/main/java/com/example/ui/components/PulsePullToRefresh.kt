@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Velocity
@@ -47,6 +52,65 @@ val LocalCollapsingTopBarScrollBehavior = compositionLocalOf<TopAppBarScrollBeha
 /** Returns true only when no collapsing header is present or the header is fully expanded. */
 internal fun canTriggerPullToRefresh(hasCollapsingHeader: Boolean, collapsedFraction: Float): Boolean =
     !hasCollapsingHeader || collapsedFraction <= 0.01f
+
+/**
+ * Prevents a single continuous upward scroll or mouse-wheel burst (including fling carryover) that
+ * actually scrolled content or expanded the top bar from immediately bleeding into pull-to-refresh.
+ * After [idleResetMs] without upward scroll events, or on a fresh touch press, a new pull can
+ * trigger refresh normally.
+ */
+internal class PullToRefreshBurstGuard(
+    private val idleResetMs: Long = 260L
+) {
+    private var lastEventMs: Long = Long.MIN_VALUE
+    private var burstConsumedScroll: Boolean = false
+
+    fun shouldAbsorbOverscroll(
+        consumedY: Float,
+        availableY: Float,
+        nowMs: Long
+    ): Boolean {
+        val timedOut = lastEventMs == Long.MIN_VALUE || (nowMs - lastEventMs) >= idleResetMs
+        if (timedOut) {
+            burstConsumedScroll = false
+        }
+        if (consumedY > 0.5f) {
+            burstConsumedScroll = true
+            lastEventMs = nowMs
+            return availableY > 0f
+        }
+        if (availableY > 0f) {
+            if (burstConsumedScroll) {
+                lastEventMs = nowMs
+                return true
+            }
+            lastEventMs = nowMs
+            return false
+        }
+        if (consumedY < -0.5f) {
+            burstConsumedScroll = false
+            lastEventMs = nowMs
+        }
+        return false
+    }
+
+    fun shouldAbsorbFling(availableY: Float, nowMs: Long): Boolean {
+        if (availableY <= 0f) return false
+        val active = lastEventMs != Long.MIN_VALUE && (nowMs - lastEventMs) < idleResetMs * 2L
+        return burstConsumedScroll && active
+    }
+
+    fun onFlingFinished(nowMs: Long) {
+        if (burstConsumedScroll) {
+            lastEventMs = nowMs
+        }
+    }
+
+    fun onNewTouchDown() {
+        burstConsumedScroll = false
+        lastEventMs = Long.MIN_VALUE
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -68,6 +132,7 @@ fun PulsePullToRefreshBox(
     val state = rememberPullToRefreshState()
     val haptics = rememberExpressiveHaptics()
     val topBarScrollBehavior = LocalCollapsingTopBarScrollBehavior.current
+    val burstGuard = remember { PullToRefreshBurstGuard(idleResetMs = 260L) }
     val pullEnabled by remember(topBarScrollBehavior) {
         derivedStateOf {
             canTriggerPullToRefresh(
@@ -79,31 +144,50 @@ fun PulsePullToRefreshBox(
 
     // `exitUntilCollapsedScrollBehavior` expands the header in `onPostScroll`, which would normally
     // run AFTER the inner `pullToRefresh` modifier consumes downward overscroll. Intercept unconsumed
-    // downward scroll when the header is still collapsed and route it to the top bar first.
-    val headerFirstConnection = remember(topBarScrollBehavior) {
+    // downward scroll when the header is still collapsed and route it to the top bar first, then
+    // guard against single-burst mouse-wheel/fling carryover into pull-to-refresh.
+    val headerFirstConnection = remember(topBarScrollBehavior, burstGuard) {
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                val behavior = topBarScrollBehavior ?: return Offset.Zero
-                if (available.y > 0f && behavior.state.heightOffset < 0f) {
+                val nowMs = SystemClock.uptimeMillis()
+                var headerUsed = 0f
+                val behavior = topBarScrollBehavior
+                if (behavior != null && available.y > 0f && behavior.state.heightOffset < 0f) {
                     val prev = behavior.state.heightOffset
                     behavior.state.heightOffset =
                         (prev + available.y).coerceIn(behavior.state.heightOffsetLimit, 0f)
-                    val used = behavior.state.heightOffset - prev
-                    return Offset(0f, used)
+                    headerUsed = behavior.state.heightOffset - prev
                 }
-                return Offset.Zero
+                val remainingY = (available.y - headerUsed).coerceAtLeast(0f)
+                val totalConsumedY = consumed.y + headerUsed
+                val absorbed = if (burstGuard.shouldAbsorbOverscroll(totalConsumedY, remainingY, nowMs)) {
+                    remainingY
+                } else {
+                    0f
+                }
+                val totalHandled = headerUsed + absorbed
+                return if (totalHandled != 0f) Offset(0f, totalHandled) else Offset.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                val behavior = topBarScrollBehavior ?: return Velocity.Zero
-                if (available.y > 0f && behavior.state.heightOffset < 0f) {
-                    return behavior.nestedScrollConnection.onPostFling(consumed, available)
+                val nowMs = SystemClock.uptimeMillis()
+                val behavior = topBarScrollBehavior
+                var headerVelocity = Velocity.Zero
+                if (behavior != null && available.y > 0f && behavior.state.heightOffset < 0f) {
+                    headerVelocity = behavior.nestedScrollConnection.onPostFling(consumed, available)
                 }
-                return Velocity.Zero
+                val remainingY = (available.y - headerVelocity.y).coerceAtLeast(0f)
+                val absorbY = if (burstGuard.shouldAbsorbFling(remainingY, nowMs)) {
+                    remainingY
+                } else {
+                    0f
+                }
+                burstGuard.onFlingFinished(nowMs)
+                return Velocity(headerVelocity.x, headerVelocity.y + absorbY)
             }
         }
     }
@@ -146,6 +230,18 @@ fun PulsePullToRefreshBox(
 
     Box(
         modifier = modifier
+            .pointerInput(burstGuard) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press &&
+                            event.changes.any { it.type == PointerType.Touch }
+                        ) {
+                            burstGuard.onNewTouchDown()
+                        }
+                    }
+                }
+            }
             .pullToRefresh(
                 isRefreshing = isRefreshing,
                 state = state,

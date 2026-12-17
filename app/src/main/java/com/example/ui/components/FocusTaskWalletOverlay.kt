@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
@@ -81,6 +82,7 @@ import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
@@ -206,7 +208,8 @@ fun FocusTaskWalletOverlay(
     data: DashboardData,
     nowMillis: Long,
     onSelectCandidate: (WorkItem) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onPickRandom: ((WorkItem, List<WorkItem>) -> Unit)? = null
 ) {
     if (candidates.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -226,15 +229,22 @@ fun FocusTaskWalletOverlay(
 
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    RegisterWindowEscapeHandler(onDismiss = onDismiss)
+
     PredictiveBackHandler { progressFlow ->
         try {
             progressFlow.collect { event ->
                 backEdge = event.swipeEdge
                 backProgress.snapTo(event.progress.coerceIn(0f, 1f))
             }
+            backProgress.snapTo(0f)
             onDismiss()
         } catch (_: CancellationException) {
-            backProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+            try {
+                backProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+            } finally {
+                backProgress.snapTo(0f)
+            }
         }
     }
 
@@ -264,7 +274,7 @@ fun FocusTaskWalletOverlay(
                 scaleY = scale
                 val dir = if (backEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
                 translationX = dir * size.width * 0.05f * p
-                alpha = 1f - 0.12f * p
+                alpha = 1f
                 shape = overlayCorner
                 clip = p > 0.001f
             }
@@ -301,23 +311,55 @@ fun FocusTaskWalletOverlay(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    FilledTonalIconButton(
-                        onClick = {
-                            haptics.select()
-                            onDismiss()
-                        },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("focus_wallet_close_button")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close"
-                        )
+                        if (candidates.size >= 2 && onPickRandom != null) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val picked = ProjectStatsCalculator.pickRandomCandidate(
+                                        candidates = candidates,
+                                        currentId = selectedId,
+                                        idSelector = { it.id }
+                                    )
+                                    if (picked != null) {
+                                        haptics.confirm()
+                                        onPickRandom(picked, candidates)
+                                    }
+                                },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("focus_wallet_random_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shuffle,
+                                    contentDescription = "Pick random task"
+                                )
+                            }
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                haptics.select()
+                                onDismiss()
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("focus_wallet_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close"
+                            )
+                        }
                     }
                 }
 

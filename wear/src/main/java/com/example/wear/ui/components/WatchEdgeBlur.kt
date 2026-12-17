@@ -185,6 +185,7 @@ fun WatchScreenScaffold(
                     enabled = effects.auroraBackdrop,
                     reducedMotion = effects.reducedMotion,
                     isAmbient = effects.isAmbient,
+                    colorCycle = effects.auroraColorCycle,
                     modifier = Modifier.matchParentSize()
                 )
                 content(contentPadding)
@@ -200,6 +201,7 @@ fun WatchScreenScaffold(
                     enabled = effects.auroraBackdrop,
                     reducedMotion = effects.reducedMotion,
                     isAmbient = effects.isAmbient,
+                    colorCycle = effects.auroraColorCycle,
                     modifier = Modifier.matchParentSize()
                 )
                 content(contentPadding)

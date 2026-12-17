@@ -61,7 +61,9 @@ import com.example.data.PomodoroPhase
 import com.example.data.PomodoroSnapshot
 import com.example.data.Project
 import com.example.data.WorkItem
+import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.TimeFormatting
@@ -511,8 +513,12 @@ internal fun WorkItemMediaPlayerCard(
                                 modifier = Modifier.size(28.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
+                            val actionLabel = ProjectStatsCalculator.mediaPlayerPrimaryLabel(
+                                isRunning = isRunning,
+                                isPaused = item.statusEnum == WorkStatus.PAUSED
+                            )
                             Text(
-                                text = if (isRunning) "Pause" else "Play",
+                                text = actionLabel,
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 18.sp

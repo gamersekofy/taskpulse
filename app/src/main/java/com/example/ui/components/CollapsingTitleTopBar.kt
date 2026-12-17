@@ -150,6 +150,7 @@ fun CollapsingTitleTopBar(
 
     Surface(
         color = containerColor,
+        contentColor = titleColor,
         modifier = modifier
             .fillMaxWidth()
             .then(dragModifier)

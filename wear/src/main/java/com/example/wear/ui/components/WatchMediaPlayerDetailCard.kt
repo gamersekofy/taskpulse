@@ -49,6 +49,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.ripple
+import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
@@ -247,6 +248,10 @@ internal fun WatchMediaPlayerDetailCard(
                             testTag = "watch_media_prev_button"
                         )
 
+                        val actionLabel = ProjectStatsCalculator.mediaPlayerPrimaryLabel(
+                            isRunning = isRunning,
+                            isPaused = status == WatchWorkStatus.PAUSED
+                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -258,7 +263,7 @@ internal fun WatchMediaPlayerDetailCard(
                                     onClick = onStartOrPause
                                 )
                                 .semantics {
-                                    contentDescription = if (isRunning) "Pause" else "Play"
+                                    contentDescription = actionLabel
                                 }
                                 .testTag("watch_media_play_pause_button"),
                             contentAlignment = Alignment.Center
@@ -273,7 +278,7 @@ internal fun WatchMediaPlayerDetailCard(
                                     }
                                     .clip(RoundedCornerShape(playCorner.dp))
                                     .background(cardInk)
-                                    .padding(horizontal = 8.dp),
+                                    .padding(horizontal = 6.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -281,11 +286,11 @@ internal fun WatchMediaPlayerDetailCard(
                                     imageVector = if (isRunning) WatchTimerAndNotificationIcons.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = null,
                                     tint = cardBg,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
                                 Text(
-                                    text = if (isRunning) "Pause" else "Play",
+                                    text = actionLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = cardBg,
                                     maxLines = 1,

@@ -21,6 +21,7 @@ import com.example.wear.ui.components.WatchTopEdgeBlurHost
 import com.example.wear.ui.components.WatchVisualEffectsConfig
 import com.example.wear.ui.components.WatchWalletCardStyles
 import com.example.wear.ui.components.applyWatchPullDelta
+import com.example.wear.ui.components.computeWatchAdaptiveTiltDegrees
 import com.example.wear.ui.components.computeWatchPullToRefreshZone
 import com.example.wear.ui.components.isWatchEdgeBlurSupported
 import com.example.wear.ui.components.shouldTriggerWatchRefresh
@@ -84,6 +85,7 @@ class WatchWallet134Test {
         val defaults = WatchUserPreferences()
         assertFalse(defaults.mediaPlayerDetailView)
         assertFalse(defaults.auroraBackdropEnabled)
+        assertFalse(defaults.auroraColorCycleEnabled)
         assertTrue(defaults.confettiAndSparksEnabled)
         assertTrue(defaults.glowProgressRingsEnabled)
         assertTrue(defaults.shimmerLoadingEnabled)
@@ -91,6 +93,7 @@ class WatchWallet134Test {
 
         val effectDefaults = WatchVisualEffectsConfig()
         assertFalse(effectDefaults.auroraBackdrop)
+        assertFalse(effectDefaults.auroraColorCycle)
         assertTrue(effectDefaults.confettiAndSparks)
         assertTrue(effectDefaults.glowProgressRings)
         assertTrue(effectDefaults.shimmerLoading)
@@ -100,6 +103,7 @@ class WatchWallet134Test {
         val store = WatchPreferencesStore(context)
         store.setMediaPlayerDetailView(true)
         store.setAuroraBackdropEnabled(true)
+        store.setAuroraColorCycleEnabled(true)
         store.setConfettiAndSparksEnabled(false)
         store.setGlowProgressRingsEnabled(false)
         store.setShimmerLoadingEnabled(false)
@@ -108,10 +112,14 @@ class WatchWallet134Test {
         val reloaded = WatchPreferencesStore(context).preferences.value
         assertTrue(reloaded.mediaPlayerDetailView)
         assertTrue(reloaded.auroraBackdropEnabled)
+        assertTrue(reloaded.auroraColorCycleEnabled)
         assertFalse(reloaded.confettiAndSparksEnabled)
         assertFalse(reloaded.glowProgressRingsEnabled)
         assertFalse(reloaded.shimmerLoadingEnabled)
         assertTrue(reloaded.cardTilt3dEnabled)
+
+        val watchTilt = computeWatchAdaptiveTiltDegrees(widthDp = 180f)
+        assertTrue("Expected noticeable watch tilt > 10°, got $watchTilt", watchTilt > 10f)
     }
 
     @Test

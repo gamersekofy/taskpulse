@@ -1692,6 +1692,7 @@ fun WatchAppearanceScreen(
     edgeBlurEnabled: Boolean = false,
     mediaPlayerDetailView: Boolean = false,
     auroraBackdropEnabled: Boolean = false,
+    auroraColorCycleEnabled: Boolean = false,
     confettiAndSparksEnabled: Boolean = true,
     glowProgressRingsEnabled: Boolean = true,
     shimmerLoadingEnabled: Boolean = true,
@@ -1701,6 +1702,7 @@ fun WatchAppearanceScreen(
     onSetEdgeBlurEnabled: (Boolean) -> Unit = {},
     onSetMediaPlayerDetailView: (Boolean) -> Unit = {},
     onSetAuroraBackdropEnabled: (Boolean) -> Unit = {},
+    onSetAuroraColorCycleEnabled: (Boolean) -> Unit = {},
     onSetConfettiAndSparksEnabled: (Boolean) -> Unit = {},
     onSetGlowProgressRingsEnabled: (Boolean) -> Unit = {},
     onSetShimmerLoadingEnabled: (Boolean) -> Unit = {},
@@ -1921,6 +1923,25 @@ fun WatchAppearanceScreen(
                     label = { Text("Aurora backdrop", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text("Subtle ambient glow", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
+            }
+
+            if (auroraBackdropEnabled) {
+                item(key = "app_aurora_cycle_toggle") {
+                    SwitchButton(
+                        checked = auroraColorCycleEnabled,
+                        onCheckedChange = { checked ->
+                            haptics.select()
+                            onSetAuroraColorCycleEnabled(checked)
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_settings_aurora_color_cycle"),
+                        label = { Text("Cycle aurora colors", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = { Text("Smooth hue rotation", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
+                }
             }
 
             item(key = "app_confetti_toggle") {

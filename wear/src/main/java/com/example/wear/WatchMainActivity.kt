@@ -76,6 +76,7 @@ import com.example.wear.ui.components.LocalWatchEdgeBlurEnabled
 import com.example.wear.ui.components.LocalWatchVisualEffectsConfig
 import com.example.wear.ui.components.WatchDateTimePicker
 import com.example.wear.ui.components.WatchParticleOverlay
+import com.example.wear.ui.components.WatchRandomTaskSpotlightOverlay
 import com.example.wear.ui.components.WatchTopEdgeBlurHost
 import com.example.wear.ui.components.WatchVisualEffectsConfig
 import com.example.wear.ui.components.isWatchEdgeBlurSupported
@@ -387,6 +388,7 @@ private fun WatchAppRoot(
     val reducedMotion = rememberWatchReducedMotion()
     val visualEffects = remember(
         userPreferences.auroraBackdropEnabled,
+        userPreferences.auroraColorCycleEnabled,
         userPreferences.confettiAndSparksEnabled,
         userPreferences.glowProgressRingsEnabled,
         userPreferences.shimmerLoadingEnabled,
@@ -396,6 +398,7 @@ private fun WatchAppRoot(
     ) {
         WatchVisualEffectsConfig(
             auroraBackdrop = userPreferences.auroraBackdropEnabled,
+            auroraColorCycle = userPreferences.auroraColorCycleEnabled,
             confettiAndSparks = userPreferences.confettiAndSparksEnabled,
             glowProgressRings = userPreferences.glowProgressRingsEnabled,
             shimmerLoading = userPreferences.shimmerLoadingEnabled,
@@ -404,6 +407,7 @@ private fun WatchAppRoot(
             isAmbient = isAmbient
         )
     }
+    var spotlightPick by remember { mutableStateOf<Pair<SharedWorkItem, List<SharedWorkItem>>?>(null) }
     val particleController = rememberWatchParticleController()
     LaunchedEffect(watchViewModel, visualEffects.confettiAndSparks, reducedMotion, isAmbient) {
         watchViewModel.particleEvents.collect { kind ->
@@ -431,13 +435,13 @@ private fun WatchAppRoot(
         ) {
             AppScaffold(
                 timeText = {
-                    if (activeStepperCount == 0) {
+                    if (activeStepperCount == 0 && spotlightPick == null) {
                         TimeText()
                     }
                 }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                WatchTopEdgeBlurHost(showTopBlur = activeStepperCount == 0) {
+                WatchTopEdgeBlurHost(showTopBlur = activeStepperCount == 0 && spotlightPick == null) {
                 SwipeDismissableNavHost(
                     navController = navController,
                     startDestination = WatchRoutes.HOME
@@ -805,6 +809,7 @@ private fun WatchAppRoot(
                             edgeBlurEnabled = userPreferences.edgeBlurEnabled,
                             mediaPlayerDetailView = userPreferences.mediaPlayerDetailView,
                             auroraBackdropEnabled = userPreferences.auroraBackdropEnabled,
+                            auroraColorCycleEnabled = userPreferences.auroraColorCycleEnabled,
                             confettiAndSparksEnabled = userPreferences.confettiAndSparksEnabled,
                             glowProgressRingsEnabled = userPreferences.glowProgressRingsEnabled,
                             shimmerLoadingEnabled = userPreferences.shimmerLoadingEnabled,
@@ -814,6 +819,7 @@ private fun WatchAppRoot(
                             onSetEdgeBlurEnabled = { watchViewModel.setEdgeBlurEnabled(it) },
                             onSetMediaPlayerDetailView = { watchViewModel.setMediaPlayerDetailView(it) },
                             onSetAuroraBackdropEnabled = { watchViewModel.setAuroraBackdropEnabled(it) },
+                            onSetAuroraColorCycleEnabled = { watchViewModel.setAuroraColorCycleEnabled(it) },
                             onSetConfettiAndSparksEnabled = { watchViewModel.setConfettiAndSparksEnabled(it) },
                             onSetGlowProgressRingsEnabled = { watchViewModel.setGlowProgressRingsEnabled(it) },
                             onSetShimmerLoadingEnabled = { watchViewModel.setShimmerLoadingEnabled(it) },
@@ -829,6 +835,9 @@ private fun WatchAppRoot(
                             onSelectCandidate = { item ->
                                 watchViewModel.selectFocusCandidate(item.id)
                                 navController.popBackStack()
+                            },
+                            onPickRandom = { picked, all ->
+                                spotlightPick = picked to all
                             }
                         )
                     }
@@ -896,6 +905,21 @@ private fun WatchAppRoot(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+
+                spotlightPick?.let { (picked, all) ->
+                    WatchRandomTaskSpotlightOverlay(
+                        item = picked,
+                        project = dashboardData.projectFor(picked.projectId),
+                        candidates = all,
+                        nowMillis = System.currentTimeMillis(),
+                        reducedMotion = reducedMotion,
+                        onFinish = {
+                            watchViewModel.selectFocusCandidate(picked.id)
+                            spotlightPick = null
+                            navController.popBackStack(WatchRoutes.HOME, inclusive = false)
+                        }
+                    )
                 }
 
                 WatchParticleOverlay(

@@ -88,6 +88,7 @@ import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PulseModalBottomSheet
 import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.rememberExpressiveHaptics
@@ -775,7 +776,7 @@ fun ScheduleScreen(
 
     if (showUnscheduledSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        PulseModalBottomSheet(
             onDismissRequest = { showUnscheduledSheet = false },
             sheetState = sheetState,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)

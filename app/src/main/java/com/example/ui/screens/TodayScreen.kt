@@ -809,7 +809,10 @@ internal fun TodayProgressCard(
             connected = connectedCards,
             standardCornerRadius = density.cardCornerRadius
         ),
-        colors = CardDefaults.cardColors(containerColor = heroBg),
+        colors = CardDefaults.cardColors(
+            containerColor = heroBg,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

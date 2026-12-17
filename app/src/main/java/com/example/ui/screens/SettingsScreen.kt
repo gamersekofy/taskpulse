@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -120,6 +121,7 @@ import com.example.settings.AppThemeMode
 import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
 import com.example.ui.components.GoogleProfileAvatar
+import com.example.ui.components.RegisterWindowEscapeHandler
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.theme.ExpressiveCloverShape
 import com.example.ui.theme.ExpressiveCookieShape
@@ -233,10 +235,42 @@ fun SettingsScreen(
 
     val backProgress = remember { Animatable(0f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val detailSlide = remember { Animatable(if (phoneOpenCategory != null) 1f else 0f) }
+    var lastPhoneCategory by remember { mutableStateOf(phoneOpenCategory) }
+
+    LaunchedEffect(phoneOpenCategory) {
+        if (phoneOpenCategory != null) {
+            lastPhoneCategory = phoneOpenCategory
+            detailSlide.animateTo(
+                1f,
+                animationSpec = tween(durationMillis = 260)
+            )
+        } else {
+            try {
+                detailSlide.animateTo(
+                    0f,
+                    animationSpec = tween(durationMillis = 220)
+                )
+            } finally {
+                detailSlide.snapTo(0f)
+            }
+        }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isTwoPane = maxWidth >= 720.dp
         val inPhoneSubCategory = !isTwoPane && phoneOpenCategory != null
+
+        RegisterWindowEscapeHandler(
+            onDismiss = {
+                haptics.select()
+                if (inPhoneSubCategory) {
+                    phoneOpenCategory = null
+                } else {
+                    onClose()
+                }
+            }
+        )
 
         PredictiveBackHandler { progressFlow ->
             try {
@@ -246,13 +280,20 @@ fun SettingsScreen(
                 }
                 haptics.select()
                 if (inPhoneSubCategory) {
+                    val remaining = (1f - backProgress.value).coerceIn(0f, 1f)
+                    detailSlide.snapTo(remaining)
                     phoneOpenCategory = null
                     backProgress.snapTo(0f)
                 } else {
+                    backProgress.snapTo(0f)
                     onClose()
                 }
             } catch (_: CancellationException) {
-                backProgress.animateTo(0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f))
+                try {
+                    backProgress.animateTo(0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f))
+                } finally {
+                    backProgress.snapTo(0f)
+                }
             }
         }
 
@@ -268,56 +309,46 @@ fun SettingsScreen(
                     scaleX = scale
                     scaleY = scale
                     translationX = size.width * 0.07f * rootBackP * edgeDir
-                    alpha = (1f - 0.14f * rootBackP).coerceIn(0f, 1f)
+                    alpha = 1f
                     shape = RoundedCornerShape((28f * rootBackP).dp)
-                    clip = rootBackP > 0.01f
+                    clip = rootBackP > 0.001f
                 },
             containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            contentWindowInsets = if (isTwoPane) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0),
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    ),
-                    navigationIcon = {
-                        IconButton(
-                            onClick = {
-                                haptics.select()
-                                if (!isTwoPane && phoneOpenCategory != null) {
-                                    phoneOpenCategory = null
-                                } else {
+                if (isTwoPane) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                            titleContentColor = MaterialTheme.colorScheme.onBackground
+                        ),
+                        navigationIcon = {
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
                                     onClose()
-                                }
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("settings_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = if (!isTwoPane && phoneOpenCategory != null) {
-                                    "Back to Settings"
-                                } else {
-                                    "Back to TaskPulse"
-                                }
-                            )
-                        }
-                    },
-                    title = {
-                        val barTitle = when {
-                            isTwoPane -> "Settings"
-                            phoneOpenCategory != null -> phoneOpenCategory!!.title
-                            else -> ""
-                        }
-                        if (barTitle.isNotEmpty()) {
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("settings_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back to TaskPulse"
+                                )
+                            }
+                        },
+                        title = {
                             Text(
-                                text = barTitle,
+                                text = "Settings",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                    }
-                )
+                    )
+                }
             }
         ) { innerPadding ->
             val categorySummaries = remember(
@@ -462,95 +493,212 @@ fun SettingsScreen(
                     }
                 }
             } else {
-                // Single-Pane Phone Mode: Hub -> Category Detail Subviews
+                // Single-Pane Phone Mode: Layered Hub + Category Detail for true predictive back
+                val slide = detailSlide.value
+                val showHub = phoneOpenCategory == null || detailBackP > 0.001f || slide < 0.999f
+                val activeCat = phoneOpenCategory ?: lastPhoneCategory
+                val showDetail = activeCat != null && (phoneOpenCategory != null || slide > 0.001f)
+                val revealP = (1f - slide + detailBackP).coerceIn(0f, 1f)
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.TopCenter
+                        .background(MaterialTheme.colorScheme.background)
                 ) {
-                    AnimatedContent(
-                        targetState = phoneOpenCategory,
-                        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(130)) },
-                        label = "phone_settings_nav",
-                        modifier = Modifier.graphicsLayer {
-                            if (detailBackP > 0f) {
-                                val scale = 1f - 0.06f * detailBackP
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = size.width * 0.14f * detailBackP * edgeDir
-                                alpha = (1f - 0.18f * detailBackP).coerceIn(0f, 1f)
+                    if (showHub) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (showDetail) {
+                                        val s = 0.94f + 0.06f * revealP
+                                        scaleX = s
+                                        scaleY = s
+                                        translationX = -size.width * 0.04f * (1f - revealP)
+                                    }
+                                }
+                        ) {
+                            TopAppBar(
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                                    titleContentColor = MaterialTheme.colorScheme.onBackground
+                                ),
+                                navigationIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.select()
+                                            onClose()
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag(
+                                                if (phoneOpenCategory == null) "settings_back_button"
+                                                else "settings_hub_back_button"
+                                            )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Back to TaskPulse"
+                                        )
+                                    }
+                                },
+                                title = {}
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding(),
+                                contentAlignment = Alignment.TopCenter
+                            ) {
+                                PhoneSettingsHubList(
+                                    categorySummaries = categorySummaries,
+                                    onSelectCategory = { cat ->
+                                        haptics.select()
+                                        lastPhoneCategory = cat
+                                        phoneOpenCategory = cat
+                                        selectedCategory = cat
+                                    }
+                                )
                             }
                         }
-                    ) { openCat ->
-                        if (openCat == null) {
-                            PhoneSettingsHubList(
-                                categorySummaries = categorySummaries,
-                                onSelectCategory = { cat ->
-                                    haptics.select()
-                                    phoneOpenCategory = cat
-                                    selectedCategory = cat
-                                }
+
+                        if (showDetail) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.28f * (1f - revealP)))
                             )
-                        } else {
-                            SettingsCategoryDetailView(
-                                category = openCat,
-                                showHeader = false,
-                                userDisplayName = userDisplayName,
-                                userEmail = userEmail,
-                                userPhotoUrl = userPhotoUrl,
-                                preferences = preferences,
-                                hasNotificationPermission = hasNotificationPermission,
-                                canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
-                                aiCoreInfo = aiCoreInfo,
-                                isCheckingAiCore = isCheckingAiCore,
-                                onRecheckAiCore = {
-                                    haptics.select()
-                                    recheckNonce++
-                                },
-                                onSetDefaultWorkMinutes = onSetDefaultWorkMinutes,
-                                onSetDefaultBreakMinutes = onSetDefaultBreakMinutes,
-                                onSetDefaultWorkPeriods = onSetDefaultWorkPeriods,
-                                onResetFocusDefaults = onResetFocusDefaults,
-                                onSetHapticsEnabled = onSetHapticsEnabled,
-                                onSetKeepOverdueOnOriginalDate = onSetKeepOverdueOnOriginalDate,
-                                onSetHideOverdueInFocusSwitcher = onSetHideOverdueInFocusSwitcher,
-                                onSetSmartCaptureAiEnabled = onSetSmartCaptureAiEnabled,
-                                onSetWorkloadSuggestionsEnabled = onSetWorkloadSuggestionsEnabled,
-                                onSetAiCoreSuggestionsEnabled = onSetAiCoreSuggestionsEnabled,
-                                onSetLiveUpdateAlertsEnabled = onSetLiveUpdateAlertsEnabled,
-                                onSetThemeMode = {
-                                    haptics.select()
-                                    onSetThemeMode(it)
-                                },
-                                onSetThemeColorPreset = {
-                                    haptics.select()
-                                    onSetThemeColorPreset(it)
-                                },
-                                onSetSpacingDensity = {
-                                    haptics.select()
-                                    onSetSpacingDensity(it)
-                                },
-                                onSetGroupedListCards = onSetGroupedListCards,
-                                onSetFloatingNavBarBlur = onSetFloatingNavBarBlur,
-                                onSetMediaPlayerDetailView = onSetMediaPlayerDetailView,
-                                onSetAuroraBackdropEnabled = onSetAuroraBackdropEnabled,
-                                onSetConfettiAndSparksEnabled = onSetConfettiAndSparksEnabled,
-                                onSetGlowProgressRingsEnabled = onSetGlowProgressRingsEnabled,
-                                onSetShimmerLoadingEnabled = onSetShimmerLoadingEnabled,
-                                onSetCardTilt3dEnabled = onSetCardTilt3dEnabled,
-                                onSetFontSizePreset = {
-                                    haptics.select()
-                                    onSetFontSizePreset(it)
-                                },
-                                onSetUseQuickCaptureFab = onSetUseQuickCaptureFab,
-                                onRequestNotificationPermission = onRequestNotificationPermission,
-                                onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
-                                onSignOut = {
-                                    haptics.reject()
-                                    onSignOut()
+                        }
+                    }
+
+                    if (showDetail && activeCat != null) {
+                        val isDraggingBack = detailBackP > 0.001f
+                        val cornerDp = if (isDraggingBack) (28f * detailBackP).dp else 0.dp
+                        Surface(
+                            color = MaterialTheme.colorScheme.background,
+                            contentColor = MaterialTheme.colorScheme.onBackground,
+                            shadowElevation = if (isDraggingBack || slide < 0.999f) 12.dp else 0.dp,
+                            shape = RoundedCornerShape(cornerDp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val baseTx = size.width * (1f - slide)
+                                    val dragTx = if (isDraggingBack) {
+                                        size.width * 0.16f * detailBackP * edgeDir
+                                    } else {
+                                        0f
+                                    }
+                                    val s = if (isDraggingBack) 1f - 0.07f * detailBackP else 1f
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = baseTx + dragTx
+                                    alpha = 1f
+                                    shape = RoundedCornerShape(cornerDp)
+                                    clip = isDraggingBack
                                 }
-                            )
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                TopAppBar(
+                                    colors = TopAppBarDefaults.topAppBarColors(
+                                        containerColor = MaterialTheme.colorScheme.background,
+                                        navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                                        titleContentColor = MaterialTheme.colorScheme.onBackground
+                                    ),
+                                    navigationIcon = {
+                                        IconButton(
+                                            onClick = {
+                                                haptics.select()
+                                                phoneOpenCategory = null
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("settings_back_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = "Back to Settings"
+                                            )
+                                        }
+                                    },
+                                    title = {
+                                        Text(
+                                            text = activeCat.title,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding(),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    SettingsCategoryDetailView(
+                                        category = activeCat,
+                                        showHeader = false,
+                                        userDisplayName = userDisplayName,
+                                        userEmail = userEmail,
+                                        userPhotoUrl = userPhotoUrl,
+                                        preferences = preferences,
+                                        hasNotificationPermission = hasNotificationPermission,
+                                        canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+                                        aiCoreInfo = aiCoreInfo,
+                                        isCheckingAiCore = isCheckingAiCore,
+                                        onRecheckAiCore = {
+                                            haptics.select()
+                                            recheckNonce++
+                                        },
+                                        onSetDefaultWorkMinutes = onSetDefaultWorkMinutes,
+                                        onSetDefaultBreakMinutes = onSetDefaultBreakMinutes,
+                                        onSetDefaultWorkPeriods = onSetDefaultWorkPeriods,
+                                        onResetFocusDefaults = onResetFocusDefaults,
+                                        onSetHapticsEnabled = onSetHapticsEnabled,
+                                        onSetKeepOverdueOnOriginalDate = onSetKeepOverdueOnOriginalDate,
+                                        onSetHideOverdueInFocusSwitcher = onSetHideOverdueInFocusSwitcher,
+                                        onSetSmartCaptureAiEnabled = onSetSmartCaptureAiEnabled,
+                                        onSetWorkloadSuggestionsEnabled = onSetWorkloadSuggestionsEnabled,
+                                        onSetAiCoreSuggestionsEnabled = onSetAiCoreSuggestionsEnabled,
+                                        onSetLiveUpdateAlertsEnabled = onSetLiveUpdateAlertsEnabled,
+                                        onSetThemeMode = {
+                                            haptics.select()
+                                            onSetThemeMode(it)
+                                        },
+                                        onSetThemeColorPreset = {
+                                            haptics.select()
+                                            onSetThemeColorPreset(it)
+                                        },
+                                        onSetSpacingDensity = {
+                                            haptics.select()
+                                            onSetSpacingDensity(it)
+                                        },
+                                        onSetGroupedListCards = onSetGroupedListCards,
+                                        onSetFloatingNavBarBlur = onSetFloatingNavBarBlur,
+                                        onSetMediaPlayerDetailView = onSetMediaPlayerDetailView,
+                                        onSetAuroraBackdropEnabled = onSetAuroraBackdropEnabled,
+                                        onSetConfettiAndSparksEnabled = onSetConfettiAndSparksEnabled,
+                                        onSetGlowProgressRingsEnabled = onSetGlowProgressRingsEnabled,
+                                        onSetShimmerLoadingEnabled = onSetShimmerLoadingEnabled,
+                                        onSetCardTilt3dEnabled = onSetCardTilt3dEnabled,
+                                        onSetFontSizePreset = {
+                                            haptics.select()
+                                            onSetFontSizePreset(it)
+                                        },
+                                        onSetUseQuickCaptureFab = onSetUseQuickCaptureFab,
+                                        onRequestNotificationPermission = onRequestNotificationPermission,
+                                        onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+                                        onSignOut = {
+                                            haptics.reject()
+                                            onSignOut()
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

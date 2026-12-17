@@ -50,6 +50,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +73,7 @@ import androidx.wear.compose.material3.CircularProgressIndicatorDefaults
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.IconButtonDefaults
@@ -261,7 +263,7 @@ fun WatchFocusPage(
                         item = displayHero,
                         project = data.projectFor(displayHero.projectId),
                         focusCandidates = focusCandidates,
-                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        transformation = null,
                         onStartOrResume = {
                             haptics.confirm()
                             onStartSession(displayHero)
@@ -286,7 +288,13 @@ fun WatchFocusPage(
                             haptics.select()
                             onOpenFocusSwitcher()
                         },
-                        modifier = Modifier.transformedHeight(this, transformationSpec)
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .graphicsLayer {
+                                with(transformationSpec) {
+                                    applyContainerTransformation(scrollProgress)
+                                }
+                            }
                     )
                 }
 
@@ -883,7 +891,8 @@ fun WatchFocusSwitcherScreen(
     data: WatchDashboardData,
     selectedCandidateId: String?,
     hideOverdueInFocusSwitcher: Boolean = false,
-    onSelectCandidate: (SharedWorkItem) -> Unit
+    onSelectCandidate: (SharedWorkItem) -> Unit,
+    onPickRandom: ((SharedWorkItem, List<SharedWorkItem>) -> Unit)? = null
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -919,6 +928,38 @@ fun WatchFocusSwitcherScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
+            }
+
+            if (candidates.size >= 2 && onPickRandom != null) {
+                item(key = "fs_random") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                val picked = ProjectStatsCalculator.pickRandomCandidate(
+                                    candidates = candidates,
+                                    currentId = selectedCandidateId,
+                                    idSelector = { it.id }
+                                )
+                                if (picked != null) {
+                                    haptics.confirm()
+                                    onPickRandom(picked, candidates)
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("watch_focus_random_button")
+                        ) {
+                            Icon(
+                                imageVector = WatchSyncAndEditorIcons.Shuffle,
+                                contentDescription = "Pick random task",
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (candidates.isEmpty()) {

@@ -53,6 +53,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.minimumInteractiveComponentSize
 import androidx.wear.compose.material3.ripple
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
@@ -94,7 +95,7 @@ internal fun WatchWalletHeroCard(
     item: SharedWorkItem,
     project: SharedProject?,
     focusCandidates: List<SharedWorkItem>,
-    transformation: SurfaceTransformation,
+    transformation: SurfaceTransformation? = null,
     onStartOrResume: () -> Unit,
     onPause: () -> Unit,
     onNext: () -> Unit,
@@ -418,6 +419,7 @@ internal fun WatchWalletHeroCard(
                         color = nextStyle.ink.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
                     )
+                    .minimumInteractiveComponentSize()
                     .clickable(
                         role = Role.Button,
                         onClick = onSwitchTask

@@ -116,6 +116,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     fun setEdgeBlurEnabled(enabled: Boolean) = preferencesStore.setEdgeBlurEnabled(enabled)
     fun setMediaPlayerDetailView(enabled: Boolean) = preferencesStore.setMediaPlayerDetailView(enabled)
     fun setAuroraBackdropEnabled(enabled: Boolean) = preferencesStore.setAuroraBackdropEnabled(enabled)
+    fun setAuroraColorCycleEnabled(enabled: Boolean) = preferencesStore.setAuroraColorCycleEnabled(enabled)
     fun setConfettiAndSparksEnabled(enabled: Boolean) = preferencesStore.setConfettiAndSparksEnabled(enabled)
     fun setGlowProgressRingsEnabled(enabled: Boolean) = preferencesStore.setGlowProgressRingsEnabled(enabled)
     fun setShimmerLoadingEnabled(enabled: Boolean) = preferencesStore.setShimmerLoadingEnabled(enabled)

@@ -216,10 +216,59 @@ class TaskPulse134UiTest {
             "Expected wide Play pill (${playBounds.right - playBounds.left}) wider than Next button (${nextBounds.right - nextBounds.left})",
             (playBounds.right - playBounds.left) > (nextBounds.right - nextBounds.left)
         )
-        composeRule.onNodeWithText("Play", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Resume", useUnmergedTree = true).assertIsDisplayed()
         playPill.performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Pause", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h780dp-port")
+    fun workItemMediaPlayerCard_showsFocusLabelWhenIdleTodo() {
+        val item = WorkItem(
+            id = "w_idle",
+            projectId = "p1",
+            title = "Draft release notes",
+            status = WorkStatus.TODO.name,
+            pomodoroWorkMinutes = 25L,
+            pomodoroWorkPeriods = 2L
+        )
+        val snap = PomodoroSnapshot(
+            currentPhase = PomodoroPhase.WORK,
+            currentPeriodIndex = 1L,
+            totalWorkPeriods = 2L,
+            totalBreakCount = 1L,
+            phaseDurationSeconds = 1500L,
+            phaseElapsedSeconds = 0L,
+            phaseRemainingSeconds = 1500L,
+            overtimeSeconds = 0L,
+            phaseFraction = 0f,
+            overallFraction = 0f,
+            slots = emptyList(),
+            activeSlotIndex = 0,
+            nextSlot = null,
+            previousSlot = null
+        )
+        composeRule.setContent {
+            TaskPulseTheme {
+                WorkItemMediaPlayerCard(
+                    item = item,
+                    project = null,
+                    walletCandidates = listOf(item),
+                    nowMillis = 1_800_000_000_000L,
+                    snap = snap,
+                    isDone = false,
+                    isRunning = false,
+                    readOnly = false,
+                    onStartOrPause = {},
+                    onRewindPhase = null,
+                    onAdvancePhase = {},
+                    onOpenProject = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Focus", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

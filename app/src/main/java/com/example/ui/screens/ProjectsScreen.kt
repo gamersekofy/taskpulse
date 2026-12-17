@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -294,7 +295,11 @@ fun ProjectsScreen(
                         updateViewingArchived(false)
                     }
                 } catch (_: CancellationException) {
-                    twoPaneBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                    try {
+                        twoPaneBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                    } finally {
+                        twoPaneBackProgress.snapTo(0f)
+                    }
                 }
             }
             val tp = twoPaneBackProgress.value
@@ -311,6 +316,7 @@ fun ProjectsScreen(
             ) {
                 Surface(
                     color = paneBg,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier
                         .weight(0.95f)
                         .fillMaxHeight()
@@ -341,6 +347,7 @@ fun ProjectsScreen(
 
                 Surface(
                     color = paneBg,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier
                         .weight(1.25f)
                         .fillMaxHeight()
@@ -381,6 +388,21 @@ fun ProjectsScreen(
             }
         } else {
             val showingDetail = activeDetailOpen
+            val detailSlide = remember { Animatable(if (showingDetail) 1f else 0f) }
+
+            LaunchedEffect(showingDetail) {
+                onFabExpandedChange(true)
+                singlePaneBackProgress.snapTo(0f)
+                if (showingDetail) {
+                    detailSlide.animateTo(1f, tween(250))
+                } else {
+                    try {
+                        detailSlide.animateTo(0f, tween(220))
+                    } finally {
+                        detailSlide.snapTo(0f)
+                    }
+                }
+            }
 
             PredictiveBackHandler(enabled = showingDetail || activeViewingArchived || onNavigateBackFromJump != null) { progressFlow ->
                 try {
@@ -388,61 +410,191 @@ fun ProjectsScreen(
                         singlePaneBackEdge = event.swipeEdge
                         singlePaneBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
                     }
-                    singlePaneBackProgress.snapTo(0f)
+                    val p = singlePaneBackProgress.value.coerceIn(0f, 1f)
                     if (onNavigateBackFromJump != null) {
+                        singlePaneBackProgress.snapTo(0f)
                         onNavigateBackFromJump()
                     } else if (showingDetail) {
+                        detailSlide.snapTo((1f - p).coerceIn(0f, 1f))
+                        singlePaneBackProgress.snapTo(0f)
                         updateSelectedProject(activeSelectedId, false)
                     } else if (activeViewingArchived) {
+                        singlePaneBackProgress.snapTo(0f)
                         updateViewingArchived(false)
+                    } else {
+                        singlePaneBackProgress.snapTo(0f)
                     }
                 } catch (_: CancellationException) {
-                    singlePaneBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
-                }
-            }
-
-            LaunchedEffect(showingDetail) {
-                onFabExpandedChange(true)
-                singlePaneBackProgress.snapTo(0f)
-            }
-
-            AnimatedContent(
-                targetState = showingDetail,
-                transitionSpec = {
-                    if (targetState) {
-                        (slideInHorizontally(animationSpec = tween(250)) { it })
-                            .togetherWith(slideOutHorizontally(animationSpec = tween(250)) { -it / 4 })
-                            .apply { targetContentZIndex = 1f }
-                    } else {
-                        (slideInHorizontally(animationSpec = tween(250)) { -it / 4 })
-                            .togetherWith(slideOutHorizontally(animationSpec = tween(250)) { it })
-                            .apply { targetContentZIndex = 0f }
+                    try {
+                        singlePaneBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                    } finally {
+                        singlePaneBackProgress.snapTo(0f)
                     }
-                },
-                label = "projects_single_pane_transition",
-                modifier = Modifier.fillMaxSize()
-            ) { showDetail ->
-                val sp = if (showDetail || activeViewingArchived) singlePaneBackProgress.value else 0f
-                val activeBg = if (effects.auroraBackdrop && !transition.isRunning && sp <= 0.001f) {
-                    Color.Transparent
-                } else {
-                    MaterialTheme.colorScheme.background
                 }
-                Surface(
-                    color = activeBg,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            if (sp > 0.001f) {
-                                val s = 1f - 0.06f * sp
+            }
+
+            val sp = singlePaneBackProgress.value.coerceIn(0f, 1f)
+            val slide = detailSlide.value.coerceIn(0f, 1f)
+            val detailBackP = if (showingDetail && onNavigateBackFromJump == null) sp else 0f
+            val archivedBackP = if (!showingDetail && activeViewingArchived && onNavigateBackFromJump == null) sp else 0f
+            val jumpBackP = if (onNavigateBackFromJump != null) sp else 0f
+            val isDetailAnimating = slide > 0.001f && slide < 0.999f
+            val showDetailLayer = showingDetail || slide > 0.001f
+            val showListUnderneath = !showingDetail || isDetailAnimating || detailBackP > 0.001f
+            val edgeDir = if (singlePaneBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (jumpBackP > 0.001f) {
+                            val s = 1f - 0.06f * jumpBackP
+                            scaleX = s
+                            scaleY = s
+                            translationX = edgeDir * size.width * 0.08f * jumpBackP
+                            alpha = 1f
+                            shape = RoundedCornerShape((28f * jumpBackP).dp)
+                            clip = true
+                        }
+                    }
+            ) {
+                if (!showingDetail && activeViewingArchived && archivedBackP > 0.001f) {
+                    Surface(
+                        color = paneBg,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val s = 0.94f + 0.06f * archivedBackP
                                 scaleX = s
                                 scaleY = s
-                                val dir = if (singlePaneBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-                                translationX = dir * size.width * 0.08f * sp
+                                translationX = -size.width * 0.04f * (1f - archivedBackP)
                             }
-                        }
-                ) {
-                    if (showDetail) {
+                    ) {
+                        ProjectsListPane(
+                            inboxStats = inboxStats,
+                            projectsWithStats = data.projectsWithStats,
+                            archivedProjectsWithStats = data.archivedProjectsWithStats,
+                            viewingArchived = false,
+                            listState = activeProjectsListState,
+                            selectedProjectId = selectedStats?.project?.id,
+                            highlightSelection = false,
+                            nowMillis = nowMillis,
+                            onOpenArchivedList = { updateViewingArchived(true) },
+                            onExitArchivedList = { updateViewingArchived(false) },
+                            onSelectProject = { projectId -> updateSelectedProject(projectId, true) },
+                            onEditProject = onEditProject,
+                            onArchiveProject = onArchiveProject,
+                            onUnarchiveProject = onUnarchiveProject,
+                            onDeleteProject = onDeleteProject,
+                            onAddWorkItemForProject = onAddWorkItemForProject,
+                            onCreateProject = onCreateProject,
+                            onFabExpandedChange = onFabExpandedChange
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.24f * (1f - archivedBackP)))
+                    )
+                }
+
+                if (showListUnderneath) {
+                    val revealP = (1f - slide + detailBackP).coerceIn(0f, 1f)
+                    val listIsForeground = !showDetailLayer && archivedBackP > 0.001f
+                    val listBg = if (effects.auroraBackdrop && !listIsForeground && jumpBackP <= 0.001f) {
+                        Color.Transparent
+                    } else {
+                        MaterialTheme.colorScheme.background
+                    }
+                    val listCorner = if (listIsForeground) (28f * archivedBackP).dp else 0.dp
+                    Surface(
+                        color = listBg,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        shape = RoundedCornerShape(listCorner),
+                        shadowElevation = if (listIsForeground) 12.dp else 0.dp,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (showDetailLayer) {
+                                    val s = 0.94f + 0.06f * revealP
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = -size.width * 0.04f * (1f - revealP)
+                                } else if (listIsForeground) {
+                                    val s = 1f - 0.07f * archivedBackP
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = edgeDir * size.width * 0.14f * archivedBackP
+                                    alpha = 1f
+                                    shape = RoundedCornerShape(listCorner)
+                                    clip = true
+                                }
+                            }
+                    ) {
+                        ProjectsListPane(
+                            inboxStats = inboxStats,
+                            projectsWithStats = data.projectsWithStats,
+                            archivedProjectsWithStats = data.archivedProjectsWithStats,
+                            viewingArchived = activeViewingArchived,
+                            listState = currentProjectsListState,
+                            selectedProjectId = selectedStats?.project?.id,
+                            highlightSelection = false,
+                            nowMillis = nowMillis,
+                            onOpenArchivedList = { updateViewingArchived(true) },
+                            onExitArchivedList = { updateViewingArchived(false) },
+                            onSelectProject = { projectId ->
+                                updateSelectedProject(projectId, true)
+                            },
+                            onEditProject = onEditProject,
+                            onArchiveProject = onArchiveProject,
+                            onUnarchiveProject = onUnarchiveProject,
+                            onDeleteProject = onDeleteProject,
+                            onAddWorkItemForProject = onAddWorkItemForProject,
+                            onCreateProject = onCreateProject,
+                            onFabExpandedChange = onFabExpandedChange
+                        )
+                    }
+                    if (showDetailLayer) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.28f * (1f - revealP)))
+                        )
+                    }
+                }
+
+                if (showDetailLayer) {
+                    val isDraggingBack = detailBackP > 0.001f
+                    val detailBg = if (effects.auroraBackdrop && !isDetailAnimating && !isDraggingBack && jumpBackP <= 0.001f) {
+                        Color.Transparent
+                    } else {
+                        MaterialTheme.colorScheme.background
+                    }
+                    val detailCorner = if (isDraggingBack) (28f * detailBackP).dp else 0.dp
+                    Surface(
+                        color = detailBg,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        shape = RoundedCornerShape(detailCorner),
+                        shadowElevation = if (isDraggingBack || isDetailAnimating) 12.dp else 0.dp,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val baseTx = size.width * (1f - slide)
+                                val dragTx = if (isDraggingBack) {
+                                    edgeDir * size.width * 0.14f * detailBackP
+                                } else {
+                                    0f
+                                }
+                                val s = if (isDraggingBack) 1f - 0.07f * detailBackP else 1f
+                                scaleX = s
+                                scaleY = s
+                                translationX = baseTx + dragTx
+                                alpha = 1f
+                                shape = RoundedCornerShape(detailCorner)
+                                clip = isDraggingBack
+                            }
+                    ) {
                         ProjectDetailPane(
                             stats = selectedStats,
                             nowMillis = nowMillis,
@@ -479,29 +631,6 @@ fun ProjectsScreen(
                             onPostponeItem = onPostponeItem,
                             onDuplicateItem = onDuplicateItem,
                             onDeleteItem = onDeleteItem,
-                            onCreateProject = onCreateProject,
-                            onFabExpandedChange = onFabExpandedChange
-                        )
-                    } else {
-                        ProjectsListPane(
-                            inboxStats = inboxStats,
-                            projectsWithStats = data.projectsWithStats,
-                            archivedProjectsWithStats = data.archivedProjectsWithStats,
-                            viewingArchived = activeViewingArchived,
-                            listState = currentProjectsListState,
-                            selectedProjectId = selectedStats?.project?.id,
-                            highlightSelection = false,
-                            nowMillis = nowMillis,
-                            onOpenArchivedList = { updateViewingArchived(true) },
-                            onExitArchivedList = { updateViewingArchived(false) },
-                            onSelectProject = { projectId ->
-                                updateSelectedProject(projectId, true)
-                            },
-                            onEditProject = onEditProject,
-                            onArchiveProject = onArchiveProject,
-                            onUnarchiveProject = onUnarchiveProject,
-                            onDeleteProject = onDeleteProject,
-                            onAddWorkItemForProject = onAddWorkItemForProject,
                             onCreateProject = onCreateProject,
                             onFabExpandedChange = onFabExpandedChange
                         )
