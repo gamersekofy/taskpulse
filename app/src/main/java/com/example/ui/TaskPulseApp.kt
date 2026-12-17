@@ -77,7 +77,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -165,6 +164,7 @@ import com.example.liveupdates.WorkSessionForegroundService
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.settings.AppPreferencesStore
 import com.example.settings.UserPreferences
+import com.example.ui.components.CollapsingTitleTopBar
 import com.example.ui.components.FocusTaskWalletOverlay
 import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.LocalCollapsingTopBarScrollBehavior
@@ -789,27 +789,13 @@ private fun AuthenticatedTaskPulse(
                 }
 
                 if (useCollapsingHeader) {
-                    val collapsedFraction = topBarScrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
-                    MediumTopAppBar(
-                        windowInsets = topBarWindowInsets,
-                        expandedHeight = 124.dp,
+                    CollapsingTitleTopBar(
+                        title = stringResource(currentDestination.labelRes),
                         scrollBehavior = topBarScrollBehavior,
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            scrolledContainerColor = MaterialTheme.colorScheme.background
-                        ),
-                        title = {
-                            Text(
-                                text = stringResource(currentDestination.labelRes),
-                                fontFamily = FrauncesDisplayFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = lerp(40.sp, 24.sp, collapsedFraction),
-                                lineHeight = lerp(46.sp, 30.sp, collapsedFraction),
-                                letterSpacing = lerp((-0.8).sp, (-0.2).sp, collapsedFraction),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
+                        expandedHeight = 124.dp,
+                        windowInsets = topBarWindowInsets,
+                        containerColor = MaterialTheme.colorScheme.background,
+                        titleColor = MaterialTheme.colorScheme.onBackground,
                         actions = { barActions() }
                     )
                 } else {
@@ -1438,6 +1424,29 @@ private fun AuthenticatedTaskPulse(
         )
     }
 
+    val walletMinuteBucket = nowMillis / 60_000L
+    val walletBucketNowMillis = walletMinuteBucket * 60_000L
+    val cachedWalletCandidates = remember(
+        successData?.workItems,
+        walletMinuteBucket,
+        userPrefs.hideOverdueInFocusSwitcher,
+        showFocusWallet,
+        inspectingWorkItemId != null && userPrefs.mediaPlayerDetailView
+    ) {
+        val data = successData
+        if (data == null || (!showFocusWallet && (inspectingWorkItemId == null || !userPrefs.mediaPlayerDetailView))) {
+            emptyList()
+        } else {
+            val itemsById = data.workItems.associateBy { it.id }
+            ProjectStatsCalculator.selectFocusCandidates(
+                workItems = data.workItems.map { it.toShared() },
+                nowMillis = walletBucketNowMillis,
+                maxCount = 6,
+                includeOverdue = !userPrefs.hideOverdueInFocusSwitcher
+            ).mapNotNull { itemsById[it.id] }
+        }
+    }
+
     val inspectedItem = inspectingWorkItemId?.let { id ->
         successData?.allWorkItemsForSync?.firstOrNull { it.id == id }
     }
@@ -1478,7 +1487,9 @@ private fun AuthenticatedTaskPulse(
                 )
                 currentDestination = PulseDestination.PROJECTS
             },
-            readOnly = inspectedProject?.archived == true
+            readOnly = inspectedProject?.archived == true,
+            mediaPlayerDetailView = userPrefs.mediaPlayerDetailView,
+            walletCandidates = cachedWalletCandidates
         )
     }
 
@@ -1531,15 +1542,7 @@ private fun AuthenticatedTaskPulse(
         exit = fadeOut(tween(150))
     ) {
         val walletData = successData ?: return@AnimatedVisibility
-        val walletCandidates = remember(walletData.workItems, nowMillis, userPrefs.hideOverdueInFocusSwitcher) {
-            val itemsById = walletData.workItems.associateBy { it.id }
-            ProjectStatsCalculator.selectFocusCandidates(
-                workItems = walletData.workItems.map { it.toShared() },
-                nowMillis = nowMillis,
-                maxCount = 6,
-                includeOverdue = !userPrefs.hideOverdueInFocusSwitcher
-            ).mapNotNull { itemsById[it.id] }
-        }
+        val walletCandidates = cachedWalletCandidates
         val selectedOpen = selectedFocusItemId?.let { id ->
             walletData.workItems.firstOrNull { it.id == id && it.statusEnum != WorkStatus.DONE }
         }
@@ -1551,7 +1554,7 @@ private fun AuthenticatedTaskPulse(
             candidates = walletCandidates,
             selectedId = walletHeroId,
             data = walletData,
-            nowMillis = nowMillis,
+            nowMillis = walletBucketNowMillis,
             onSelectCandidate = { candidate ->
                 viewModel.selectFocusCandidate(candidate.id)
                 showFocusWallet = false
@@ -1589,6 +1592,7 @@ private fun AuthenticatedTaskPulse(
             onSetSpacingDensity = { densityMode -> scope.launch { prefsStore.setSpacingDensity(densityMode) } },
             onSetGroupedListCards = { enabled -> scope.launch { prefsStore.setGroupedListCards(enabled) } },
             onSetFloatingNavBarBlur = { enabled -> scope.launch { prefsStore.setFloatingNavBarBlur(enabled) } },
+            onSetMediaPlayerDetailView = { enabled -> scope.launch { prefsStore.setMediaPlayerDetailView(enabled) } },
             onSetFontSizePreset = { preset -> scope.launch { prefsStore.setFontSizePreset(preset) } },
             onSetUseQuickCaptureFab = { enabled -> scope.launch { prefsStore.setUseQuickCaptureFab(enabled) } },
             onRequestNotificationPermission = requestNotificationPermission,

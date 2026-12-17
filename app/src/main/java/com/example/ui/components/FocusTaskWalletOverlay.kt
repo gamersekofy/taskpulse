@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -222,25 +224,34 @@ fun FocusTaskWalletOverlay(
     val isCurrent = previewed.id == selectedId
     val previewedProject = data.projectFor(previewed.projectId)
 
+    val minuteBucket = nowMillis / 60_000L
+    val bucketedNowMillis = minuteBucket * 60_000L
+    val portraitScrollState = rememberScrollState()
+    val landscapeListScrollState = rememberScrollState()
+    val landscapeDetailScrollState = rememberScrollState()
+
     // Rendered directly inside the main activity's edge-to-edge root window (instead of a
     // separate Dialog window) so the background flows seamlessly behind both status and
     // navigation bars in light and dark themes with matching system-bar icon contrast.
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .pointerInput(Unit) {
-                // Consume unconsumed background taps (Main pass runs bottom-up after children)
-                // without `clickable`, which would merge descendant semantics for TalkBack.
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        event.changes.forEach { it.consume() }
+    // The touch-blocker sits on a sibling backdrop Box (NOT an ancestor of the scrollable Column)
+    // so pass-through taps to the screen beneath are blocked without ever consuming pointer
+    // events belonging to verticalScroll or TalkBack descendant semantics.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.forEach { it.consume() }
+                        }
                     }
                 }
-            }
-    ) {
-            Column(
+                .testTag("focus_wallet_backdrop")
+        )
+        Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
@@ -294,26 +305,28 @@ fun FocusTaskWalletOverlay(
                                 modifier = Modifier
                                     .weight(1.05f)
                                     .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(landscapeListScrollState)
                                     .padding(top = 8.dp, bottom = 28.dp)
                                     .navigationBarsPadding()
                                     .testTag("focus_candidate_switcher_list"),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 candidates.forEachIndexed { index, candidate ->
-                                    WalletTaskCard(
-                                        candidate = candidate,
-                                        project = data.projectFor(candidate.projectId),
-                                        style = WalletCardStyles[walletCardStyleIndex(index)],
-                                        isExpanded = candidate.id == previewed.id,
-                                        isCurrentSelected = candidate.id == selectedId,
-                                        nowMillis = nowMillis,
-                                        onClick = {
-                                            val isFocused = candidate.id == previewed.id
-                                            haptics.navTap(isReselect = isFocused)
-                                            previewedId = candidate.id
-                                        }
-                                    )
+                                    key(candidate.id) {
+                                        WalletTaskCard(
+                                            candidate = candidate,
+                                            project = data.projectFor(candidate.projectId),
+                                            style = WalletCardStyles[walletCardStyleIndex(index)],
+                                            isExpanded = candidate.id == previewed.id,
+                                            isCurrentSelected = candidate.id == selectedId,
+                                            nowMillis = bucketedNowMillis,
+                                            onClick = {
+                                                val isFocused = candidate.id == previewed.id
+                                                haptics.navTap(isReselect = isFocused)
+                                                previewedId = candidate.id
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
@@ -328,13 +341,13 @@ fun FocusTaskWalletOverlay(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f, fill = false)
-                                        .verticalScroll(rememberScrollState())
+                                        .verticalScroll(landscapeDetailScrollState)
                                 ) {
                                     WalletTaskDetailPanel(
                                         item = previewed,
                                         project = previewedProject,
                                         isCurrent = isCurrent,
-                                        nowMillis = nowMillis
+                                        nowMillis = bucketedNowMillis
                                     )
                                 }
                                 WalletConfirmButton(
@@ -352,9 +365,10 @@ fun FocusTaskWalletOverlay(
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(portraitScrollState)
                                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp)
-                                    .navigationBarsPadding(),
+                                    .navigationBarsPadding()
+                                    .testTag("focus_wallet_scroll_container"),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 Column(
@@ -364,19 +378,21 @@ fun FocusTaskWalletOverlay(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     candidates.forEachIndexed { index, candidate ->
-                                        WalletTaskCard(
-                                            candidate = candidate,
-                                            project = data.projectFor(candidate.projectId),
-                                            style = WalletCardStyles[walletCardStyleIndex(index)],
-                                            isExpanded = candidate.id == previewed.id,
-                                            isCurrentSelected = candidate.id == selectedId,
-                                            nowMillis = nowMillis,
-                                            onClick = {
-                                                val isFocused = candidate.id == previewed.id
-                                                haptics.navTap(isReselect = isFocused)
-                                                previewedId = candidate.id
-                                            }
-                                        )
+                                        key(candidate.id) {
+                                            WalletTaskCard(
+                                                candidate = candidate,
+                                                project = data.projectFor(candidate.projectId),
+                                                style = WalletCardStyles[walletCardStyleIndex(index)],
+                                                isExpanded = candidate.id == previewed.id,
+                                                isCurrentSelected = candidate.id == selectedId,
+                                                nowMillis = bucketedNowMillis,
+                                                onClick = {
+                                                    val isFocused = candidate.id == previewed.id
+                                                    haptics.navTap(isReselect = isFocused)
+                                                    previewedId = candidate.id
+                                                }
+                                            )
+                                        }
                                     }
                                 }
 
@@ -384,7 +400,7 @@ fun FocusTaskWalletOverlay(
                                     item = previewed,
                                     project = previewedProject,
                                     isCurrent = isCurrent,
-                                    nowMillis = nowMillis
+                                    nowMillis = bucketedNowMillis
                                 )
                             }
 
@@ -419,23 +435,25 @@ private fun WalletTaskCard(
     val cardHeight by animateDpAsState(
         targetValue = if (isExpanded) 200.dp else 58.dp,
         animationSpec = spring(
-            dampingRatio = 0.82f,
-            stiffness = Spring.StiffnessMediumLow
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+            visibilityThreshold = 0.5.dp
         ),
         label = "wallet_card_height"
     )
     val shape = RoundedCornerShape(28.dp)
     val projectIcon = project?.icon?.vector ?: Icons.Rounded.Inbox
+    val minuteBucket = nowMillis / 60_000L
     val expiryTag = remember(
         candidate.deadlineMillis,
         candidate.scheduledStartMillis,
         candidate.effectiveWorkPeriods,
         candidate.effectiveWorkMinutes,
-        nowMillis
+        minuteBucket
     ) {
         formatWalletExpiryTag(candidate, nowMillis)
     }
-    val isOverdue = remember(candidate.deadlineMillis, candidate.scheduledStartMillis, nowMillis) {
+    val isOverdue = remember(candidate.deadlineMillis, candidate.scheduledStartMillis, minuteBucket) {
         SharedWorkspaceFilter.isWorkItemOverdue(candidate.toShared(), nowMillis)
     }
 
@@ -610,9 +628,10 @@ private fun WalletTaskDetailPanel(
     nowMillis: Long
 ) {
     val darkTheme = LocalIsDarkTheme.current
-    val snapshot = remember(item, nowMillis) { item.computePomodoroSnapshot(nowMillis) }
-    val remainingMinutes = remember(item, nowMillis) { item.remainingPomodoroMinutes(nowMillis) }
-    val isOverdue = remember(item.deadlineMillis, item.scheduledStartMillis, nowMillis) {
+    val minuteBucket = nowMillis / 60_000L
+    val snapshot = remember(item, minuteBucket) { item.computePomodoroSnapshot(nowMillis) }
+    val remainingMinutes = remember(item, minuteBucket) { item.remainingPomodoroMinutes(nowMillis) }
+    val isOverdue = remember(item.deadlineMillis, item.scheduledStartMillis, minuteBucket) {
         SharedWorkspaceFilter.isWorkItemOverdue(item.toShared(), nowMillis)
     }
     val projectName = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME

@@ -2293,6 +2293,9 @@ private fun PomodoroCountStepper(
     }
 }
 
+internal fun formatDetailScheduleLabel(startMillis: Long, formattedWindow: String): String =
+    if (startMillis > 0L) "Scheduled: $formattedWindow" else formattedWindow
+
 @OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalMaterial3ExpressiveApi::class,
@@ -2313,7 +2316,9 @@ fun WorkItemDetailSheet(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onOpenProject: (() -> Unit)? = null,
-    readOnly: Boolean = false
+    readOnly: Boolean = false,
+    mediaPlayerDetailView: Boolean = false,
+    walletCandidates: List<WorkItem> = emptyList()
 ) {
     val haptics = rememberExpressiveHaptics()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2349,160 +2354,253 @@ fun WorkItemDetailSheet(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (project != null) {
-                    ProjectAccentBadge(
-                        project = project,
-                        onClick = onOpenProject?.let { open ->
-                            {
-                                haptics.select()
-                                open()
-                            }
-                        },
-                        modifier = Modifier.testTag("detail_project_badge")
-                    )
-                } else {
-                    InboxAccentBadge(
-                        onClick = onOpenProject?.let { open ->
-                            {
-                                haptics.select()
-                                open()
-                            }
-                        },
-                        modifier = Modifier.testTag("detail_project_badge")
-                    )
-                }
-                if (readOnly) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    ) {
-                        Text(
-                            text = "Archived • Read-only",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.headlineMedium
+            val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
+            val scheduleLabel = formatDetailScheduleLabel(
+                startMillis = item.scheduledStartMillis,
+                formattedWindow = TimeFormatting.formatScheduleWindow(
+                    startMillis = item.scheduledStartMillis,
+                    durationMinutes = item.totalPomodoroMinutes,
+                    nowMillis = nowMillis,
+                    scheduleHasTime = item.scheduleHasTime,
+                    is24Hour = is24Hour
+                )
             )
 
-            if (item.notes.isNotBlank()) {
-                Text(
-                    text = item.notes,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (mediaPlayerDetailView) {
+                WorkItemMediaPlayerCard(
+                    item = item,
+                    project = project,
+                    walletCandidates = walletCandidates,
+                    nowMillis = nowMillis,
+                    snap = snap,
+                    isDone = isDone,
+                    isRunning = isRunning,
+                    readOnly = readOnly,
+                    onStartOrPause = onStartOrPause,
+                    onRewindPhase = onRewindPhase,
+                    onAdvancePhase = onAdvancePhase,
+                    onOpenProject = onOpenProject
                 )
-            }
 
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                if (item.notes.isNotBlank()) {
+                    Text(
+                        text = item.notes,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    val darkTheme = LocalIsDarkTheme.current
-                    val mintTone = if (darkTheme) DarkMintTertiary else MintTertiary
-                    val workAccent = project?.accent?.vibrantColor(darkTheme) ?: MaterialTheme.colorScheme.primary
-                    val labelText = when {
-                        isDone -> "Complete"
-                        snap.overtimeSeconds > 0L -> "Overtime"
-                        isBreak -> "Break ${snap.currentPeriodIndex}"
-                        else -> "Work ${snap.currentPeriodIndex} of ${snap.totalWorkPeriods} • Remaining"
-                    }
-                    Text(
-                        text = labelText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isBreak) mintTone else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = when {
-                            isDone -> "Completed"
-                            snap.overtimeSeconds > 0L -> "+${TimeFormatting.formatDurationClock(snap.overtimeSeconds)}"
-                            else -> TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
-                        },
-                        style = CountdownCondensedLargeStyle
-                    )
-                    PomodoroTimelineStrip(
-                        slots = snap.slots,
-                        workAccent = workAccent
-                    )
-                    LinearWavyProgressIndicator(
-                        progress = { snap.phaseFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp),
-                        color = if (isBreak) mintTone else workAccent,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        amplitude = { p -> if (isRunning && p > 0f && p < 1f) 1f else 0f }
-                    )
-                    val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
-                    Text(
-                        text = "Scheduled: ${
-                            TimeFormatting.formatScheduleWindow(
-                                startMillis = item.scheduledStartMillis,
-                                durationMinutes = item.totalPomodoroMinutes,
-                                nowMillis = nowMillis,
-                                scheduleHasTime = item.scheduleHasTime,
-                                is24Hour = is24Hour
-                            )
-                        }",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    DeadlineBadge(item.deadlineMillis, nowMillis, isDone)
-                    if (item.isRecurring) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = scheduleLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("detail_schedule_label")
+                        )
+                        DeadlineBadge(item.deadlineMillis, nowMillis, isDone)
+                        if (item.isRecurring) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Repeat,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = item.recurrenceSummary(),
-                                        style = MaterialTheme.typography.labelSmall
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Repeat,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = item.recurrenceSummary(),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                                item.recurrenceBoundBadge()?.let { boundLabel ->
+                                    MetaPill(
+                                        icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.Repeat,
+                                        text = boundLabel,
+                                        containerColor = if (item.recurrenceSeriesFinished) {
+                                            MaterialTheme.colorScheme.tertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                        },
+                                        contentColor = if (item.recurrenceSeriesFinished) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        },
+                                        modifier = Modifier.testTag("detail_recurrence_bound_badge")
                                     )
                                 }
                             }
-                            item.recurrenceBoundBadge()?.let { boundLabel ->
-                                MetaPill(
-                                    icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.Repeat,
-                                    text = boundLabel,
-                                    containerColor = if (item.recurrenceSeriesFinished) {
-                                        MaterialTheme.colorScheme.tertiaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                                    },
-                                    contentColor = if (item.recurrenceSeriesFinished) {
-                                        MaterialTheme.colorScheme.onTertiaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
-                                    modifier = Modifier.testTag("detail_recurrence_bound_badge")
-                                )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (project != null) {
+                        ProjectAccentBadge(
+                            project = project,
+                            onClick = onOpenProject?.let { open ->
+                                {
+                                    haptics.select()
+                                    open()
+                                }
+                            },
+                            modifier = Modifier.testTag("detail_project_badge")
+                        )
+                    } else {
+                        InboxAccentBadge(
+                            onClick = onOpenProject?.let { open ->
+                                {
+                                    haptics.select()
+                                    open()
+                                }
+                            },
+                            modifier = Modifier.testTag("detail_project_badge")
+                        )
+                    }
+                    if (readOnly) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ) {
+                            Text(
+                                text = "Archived • Read-only",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.headlineMedium
+                )
+
+                if (item.notes.isNotBlank()) {
+                    Text(
+                        text = item.notes,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val darkTheme = LocalIsDarkTheme.current
+                        val mintTone = if (darkTheme) DarkMintTertiary else MintTertiary
+                        val workAccent = project?.accent?.vibrantColor(darkTheme) ?: MaterialTheme.colorScheme.primary
+                        val labelText = when {
+                            isDone -> "Complete"
+                            snap.overtimeSeconds > 0L -> "Overtime"
+                            isBreak -> "Break ${snap.currentPeriodIndex}"
+                            else -> "Work ${snap.currentPeriodIndex} of ${snap.totalWorkPeriods} • Remaining"
+                        }
+                        Text(
+                            text = labelText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isBreak) mintTone else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = when {
+                                isDone -> "Completed"
+                                snap.overtimeSeconds > 0L -> "+${TimeFormatting.formatDurationClock(snap.overtimeSeconds)}"
+                                else -> TimeFormatting.formatDurationClock(snap.phaseRemainingSeconds)
+                            },
+                            style = CountdownCondensedLargeStyle
+                        )
+                        PomodoroTimelineStrip(
+                            slots = snap.slots,
+                            workAccent = workAccent
+                        )
+                        LinearWavyProgressIndicator(
+                            progress = { snap.phaseFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp),
+                            color = if (isBreak) mintTone else workAccent,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            amplitude = { p -> if (isRunning && p > 0f && p < 1f) 1f else 0f }
+                        )
+                        Text(
+                            text = scheduleLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.testTag("detail_schedule_label")
+                        )
+                        DeadlineBadge(item.deadlineMillis, nowMillis, isDone)
+                        if (item.isRecurring) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Repeat,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = item.recurrenceSummary(),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                                item.recurrenceBoundBadge()?.let { boundLabel ->
+                                    MetaPill(
+                                        icon = if (item.recurrenceSeriesFinished) Icons.Rounded.CheckCircle else Icons.Rounded.Repeat,
+                                        text = boundLabel,
+                                        containerColor = if (item.recurrenceSeriesFinished) {
+                                            MaterialTheme.colorScheme.tertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                        },
+                                        contentColor = if (item.recurrenceSeriesFinished) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        },
+                                        modifier = Modifier.testTag("detail_recurrence_bound_badge")
+                                    )
+                                }
                             }
                         }
                     }
@@ -2556,60 +2654,62 @@ fun WorkItemDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                 if (!isDone) {
-                    val startInteraction = remember { MutableInteractionSource() }
-                    Button(
-                        onClick = {
-                            haptics.confirm()
-                            onStartOrPause()
-                        },
-                        shapes = ButtonDefaults.shapes(),
-                        interactionSource = startInteraction,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .bouncyPressScale(startInteraction)
-                    ) {
-                        Icon(
-                            imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isRunning) "Pause" else "Start Work")
-                    }
-
-                    if (snap.previousSlot != null && onRewindPhase != null) {
-                        val prevSlot = snap.previousSlot
-                        FilledTonalButton(
+                    if (!mediaPlayerDetailView) {
+                        val startInteraction = remember { MutableInteractionSource() }
+                        Button(
                             onClick = {
-                                haptics.select()
-                                onRewindPhase()
+                                haptics.confirm()
+                                onStartOrPause()
                             },
                             shapes = ButtonDefaults.shapes(),
+                            interactionSource = startInteraction,
                             modifier = Modifier
                                 .height(48.dp)
-                                .testTag("detail_previous_period_button")
+                                .bouncyPressScale(startInteraction)
                         ) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Prev: ${prevSlot.label}",
-                                maxLines = 1,
-                                softWrap = false
+                            Icon(
+                                imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null
                             )
-                        }
-                    }
-
-                    if (snap.nextSlot != null) {
-                        FilledTonalButton(
-                            onClick = {
-                                haptics.select()
-                                onAdvancePhase()
-                            },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isBreak) "Skip Break" else "Next Period")
+                            Text(if (isRunning) "Pause" else "Start Work")
+                        }
+
+                        if (snap.previousSlot != null && onRewindPhase != null) {
+                            val prevSlot = snap.previousSlot
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.select()
+                                    onRewindPhase()
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("detail_previous_period_button")
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Prev: ${prevSlot.label}",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        if (snap.nextSlot != null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.select()
+                                    onAdvancePhase()
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isBreak) "Skip Break" else "Next Period")
+                            }
                         }
                     }
 

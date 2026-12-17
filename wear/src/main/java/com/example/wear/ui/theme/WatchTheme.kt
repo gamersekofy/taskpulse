@@ -1,5 +1,6 @@
 package com.example.wear.ui.theme
 
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -23,6 +24,10 @@ import androidx.wear.compose.material3.dynamicColorScheme
 import com.example.wear.R
 import com.example.wear.data.WatchFontSizePreset
 import com.example.wear.data.WatchThemeColorPreset
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
 val WatchAntonioFamily = FontFamily(
     Font(R.font.antonio, FontWeight.Medium),
@@ -64,9 +69,61 @@ val WatchHeroSerifStyle = TextStyle(
     lineHeight = 23.sp
 )
 
+val WatchFrauncesDisplayFamily = FontFamily(
+    Font(R.font.fraunces, FontWeight.Bold)
+)
+
+val WatchBungeeInlineFamily = FontFamily(
+    Font(R.font.bungee_inline, FontWeight.Normal)
+)
+
+val WatchPacificoScriptFamily = FontFamily(
+    Font(R.font.pacifico, FontWeight.Normal)
+)
+
+val WatchInstrumentSerifFamily = FontFamily(
+    Font(R.font.instrument_serif, FontWeight.Normal)
+)
+
+val WatchJetBrainsMonoFamily = FontFamily(
+    Font(R.font.jetbrains_mono, FontWeight.Medium),
+    Font(R.font.jetbrains_mono, FontWeight.Bold)
+)
+
 val WatchUrgentCriticalColor = Color(0xFFFF6B5B)
 val WatchUrgentSoonColor = Color(0xFFFBBF24)
 val WatchBreakMintColor = Color(0xFF6EE7B7)
+
+// Wallet Task Switcher — mirrors the mobile 4-card vibrant pastel & deep-ink palette
+val WatchWalletLimeBg = Color(0xFFE9F8A4)
+val WatchWalletLimeInk = Color(0xFF1D2804)
+val WatchWalletPeriwinkleBg = Color(0xFF9C9BF0)
+val WatchWalletPeriwinkleInk = Color(0xFF110F4B)
+val WatchWalletSkyBg = Color(0xFFC9DBFA)
+val WatchWalletSkyInk = Color(0xFF152445)
+val WatchWalletPeachBg = Color(0xFFF9C6A8)
+val WatchWalletPeachInk = Color(0xFF3C1707)
+
+fun watchScallopedCookieShape(lobes: Int = 9, depthFraction: Float = 0.065f): GenericShape =
+    GenericShape { size, _ ->
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val maxR = min(cx, cy)
+        val steps = (lobes * 16).coerceAtLeast(96)
+        for (i in 0..steps) {
+            val theta = (2.0 * PI * i / steps) - (PI / 2.0)
+            val r = maxR * (1f - depthFraction + depthFraction * cos(lobes * theta).toFloat())
+            val x = cx + r * cos(theta).toFloat()
+            val y = cy + r * sin(theta).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+    }
+
+val WatchExpressiveSunburstShape = watchScallopedCookieShape(lobes = 12, depthFraction = 0.10f)
+val WatchExpressiveCloverShape = watchScallopedCookieShape(lobes = 4, depthFraction = 0.09f)
+val WatchExpressivePentagonShape = watchScallopedCookieShape(lobes = 5, depthFraction = 0.045f)
+val WatchExpressiveCookieShape = watchScallopedCookieShape(lobes = 9, depthFraction = 0.06f)
 
 val LocalWatchFontScale = staticCompositionLocalOf { WatchFontSizePreset.MEDIUM.scale }
 val LocalWatchStepperVisibilityReporter = staticCompositionLocalOf<(Boolean) -> Unit> { {} }

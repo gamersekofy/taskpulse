@@ -6,6 +6,7 @@ import androidx.wear.protolayout.ModifiersBuilders
 import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.protolayout.material3.ButtonDefaults
 import androidx.wear.protolayout.material3.MaterialScope
+import androidx.wear.protolayout.material3.PrimaryLayoutMargins
 import androidx.wear.protolayout.material3.Typography
 import androidx.wear.protolayout.material3.icon
 import androidx.wear.protolayout.material3.primaryLayout
@@ -45,7 +46,7 @@ class QuickCaptureTileService : Material3TileService() {
             id = "tile_new_work_item"
         )
 
-        val heroHeight = if (isLarge) 124f else 102f
+        val heroHeight = if (isLarge) 120f else 100f
         val plusSize = if (isLarge) 40f else 32f
 
         val layout = primaryLayout(
@@ -119,7 +120,8 @@ class QuickCaptureTileService : Material3TileService() {
                         )
                     }
                 )
-            }
+            },
+            margins = PrimaryLayoutMargins.MIN_PRIMARY_LAYOUT_MARGIN
         )
 
         return TileBuilders.Tile.Builder()
@@ -130,6 +132,6 @@ class QuickCaptureTileService : Material3TileService() {
     }
 
     private companion object {
-        const val RESOURCES_VERSION = "quick_capture_v4"
+        const val RESOURCES_VERSION = "quick_capture_v5"
     }
 }

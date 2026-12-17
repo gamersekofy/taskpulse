@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -109,8 +110,12 @@ import com.example.wear.ui.components.WatchOverdueChip
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchPullToRefreshContainer
+import com.example.wear.ui.components.WatchWalletCardStyles
+import com.example.wear.ui.components.WatchWalletTaskCard
 import com.example.wear.ui.components.WatchWorkItemCard
+import com.example.wear.ui.components.formatWatchWalletExpiryTag
 import com.example.wear.ui.components.rememberSurfaceTransformation
+import com.example.wear.ui.components.watchWalletCardStyleIndex
 import com.example.wear.ui.theme.WatchBreakMintColor
 import com.example.wear.ui.theme.WatchUrgentCriticalColor
 import com.example.wear.ui.theme.rememberWatchHaptics
@@ -956,9 +961,8 @@ fun WatchFocusSwitcherScreen(
                     }
                 }
             } else {
-                items(candidates, key = { "fs_cand_${it.id}" }) { item ->
+                itemsIndexed(candidates, key = { _, it -> "fs_cand_${it.id}" }) { index, item ->
                     val project = data.projectFor(item.projectId)
-                    val accent = item.accentColor(project)
                     val selected = item.id == selectedCandidateId
                     val isPaused = item.statusEnum() == WatchWorkStatus.PAUSED
                     val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(item, now)
@@ -966,84 +970,36 @@ fun WatchFocusSwitcherScreen(
                         (item.deadlineMillis > 0L && SharedTimeFormatting.isSameDay(item.deadlineMillis, now)) ||
                             (item.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(item.scheduledStartMillis, now))
                         )
-                    Card(
+                    val style = WatchWalletCardStyles[watchWalletCardStyleIndex(index)]
+                    val expiryTag = remember(
+                        item.id,
+                        item.deadlineMillis,
+                        item.scheduledStartMillis,
+                        item.effectiveWorkPeriods,
+                        item.effectiveWorkMinutes,
+                        now / 60_000L
+                    ) {
+                        formatWatchWalletExpiryTag(item, now)
+                    }
+                    WatchWalletTaskCard(
+                        item = item,
+                        project = project,
+                        style = style,
+                        selected = selected,
+                        isPaused = isPaused,
+                        isOverdue = isOverdue,
+                        isToday = isToday,
+                        expiryTag = expiryTag,
+                        transformation = rememberSurfaceTransformation(transformationSpec),
                         onClick = {
                             haptics.confirm()
                             onSelectCandidate(item)
                         },
-                        transformation = rememberSurfaceTransformation(transformationSpec),
-                        border = if (selected) BorderStroke(1.5.dp, accent.accent) else null,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         modifier = Modifier
                             .transformedHeight(this, transformationSpec)
                             .fillMaxWidth()
                             .testTag("watch_focus_candidate_${item.id}")
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(accent.accent)
-                                )
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Selected",
-                                        tint = accent.accent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = buildString {
-                                        append(project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME)
-                                        append(" • ")
-                                        append("${item.effectiveWorkPeriods}×${item.effectiveWorkMinutes}m")
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                when {
-                                    isPaused -> Text(
-                                        text = "Paused",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = accent.accent
-                                    )
-                                    isOverdue -> WatchOverdueChip()
-                                    isToday -> Text(
-                                        text = "Due Today",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = WatchBreakMintColor
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    )
                 }
             }
         }

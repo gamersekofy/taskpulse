@@ -7,6 +7,7 @@ import androidx.wear.protolayout.ModifiersBuilders
 import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.protolayout.material3.ButtonDefaults
 import androidx.wear.protolayout.material3.MaterialScope
+import androidx.wear.protolayout.material3.PrimaryLayoutMargins
 import androidx.wear.protolayout.material3.Typography
 import androidx.wear.protolayout.material3.icon
 import androidx.wear.protolayout.material3.primaryLayout
@@ -72,7 +73,8 @@ class TodayAgendaTileService : Material3TileService() {
                         )
                     }
                 )
-            }
+            },
+            margins = PrimaryLayoutMargins.MIN_PRIMARY_LAYOUT_MARGIN
         )
 
         return TileBuilders.Tile.Builder()
@@ -88,8 +90,8 @@ class TodayAgendaTileService : Material3TileService() {
         isLarge: Boolean
     ): LayoutElementBuilders.LayoutElement {
         val hasTasks = summary.totalTodayCount > 0
-        val cardHeight = if (isLarge) 124f else 102f
-        val arcSize = if (isLarge) 78f else 64f
+        val cardHeight = if (isLarge) 120f else 100f
+        val arcSize = if (isLarge) 80f else 66f
         val arcThickness = if (isLarge) 8f else 7f
         val centerCircleSize = if (isLarge) 36f else 28f
         val checkIconSize = if (isLarge) 18f else 15f
@@ -235,7 +237,7 @@ class TodayAgendaTileService : Material3TileService() {
             .addContent(arcBox.build())
             .addContent(
                 LayoutElementBuilders.Spacer.Builder()
-                    .setWidth(DimensionBuilders.dp(if (isLarge) 12f else 10f))
+                    .setWidth(DimensionBuilders.dp(if (isLarge) 14f else 11f))
                     .build()
             )
             .addContent(statsCol.build())
@@ -272,7 +274,7 @@ class TodayAgendaTileService : Material3TileService() {
     }
 
     private companion object {
-        const val RESOURCES_VERSION = "today_v4"
+        const val RESOURCES_VERSION = "today_v5"
         const val ARC_SWEEP_DEGREES = 270f
     }
 }

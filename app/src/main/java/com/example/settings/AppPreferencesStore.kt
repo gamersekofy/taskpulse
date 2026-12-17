@@ -83,6 +83,7 @@ data class UserPreferences(
     val spacingDensity: UiDensityMode = UiDensityMode.RELAXED,
     val groupedListCards: Boolean = true,
     val floatingNavBarBlur: Boolean = false,
+    val mediaPlayerDetailView: Boolean = false,
     val fontSizePreset: AppFontSizePreset = AppFontSizePreset.MEDIUM,
     val useQuickCaptureFab: Boolean = false,
     val workloadSuggestionsEnabled: Boolean = true,
@@ -107,6 +108,7 @@ class AppPreferencesStore(private val context: Context) {
         val SPACING_DENSITY = stringPreferencesKey("spacing_density")
         val GROUPED_LIST_CARDS = booleanPreferencesKey("grouped_list_cards")
         val FLOATING_NAV_BAR_BLUR = booleanPreferencesKey("floating_nav_bar_blur")
+        val MEDIA_PLAYER_DETAIL_VIEW = booleanPreferencesKey("media_player_detail_view")
         val FONT_SIZE_PRESET = stringPreferencesKey("font_size_preset")
         val USE_QUICK_CAPTURE_FAB = booleanPreferencesKey("use_quick_capture_fab")
         val WORKLOAD_SUGGESTIONS_ENABLED = booleanPreferencesKey("workload_suggestions_enabled")
@@ -218,6 +220,10 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.FLOATING_NAV_BAR_BLUR] = enabled }
     }
 
+    suspend fun setMediaPlayerDetailView(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.MEDIA_PLAYER_DETAIL_VIEW] = enabled }
+    }
+
     suspend fun setFontSizePreset(preset: AppFontSizePreset) {
         context.taskPulseDataStore.edit { it[Keys.FONT_SIZE_PRESET] = preset.name }
     }
@@ -261,6 +267,7 @@ class AppPreferencesStore(private val context: Context) {
                 spacingDensity = UiDensityMode.safeValueOf(prefs[Keys.SPACING_DENSITY]),
                 groupedListCards = prefs[Keys.GROUPED_LIST_CARDS] ?: true,
                 floatingNavBarBlur = prefs[Keys.FLOATING_NAV_BAR_BLUR] ?: false,
+                mediaPlayerDetailView = prefs[Keys.MEDIA_PLAYER_DETAIL_VIEW] ?: false,
                 fontSizePreset = AppFontSizePreset.safeValueOf(prefs[Keys.FONT_SIZE_PRESET]),
                 useQuickCaptureFab = prefs[Keys.USE_QUICK_CAPTURE_FAB] ?: false,
                 workloadSuggestionsEnabled = prefs[Keys.WORKLOAD_SUGGESTIONS_ENABLED] ?: true,

@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -191,6 +192,7 @@ fun SettingsScreen(
     onSetSpacingDensity: (UiDensityMode) -> Unit = {},
     onSetGroupedListCards: (Boolean) -> Unit = {},
     onSetFloatingNavBarBlur: (Boolean) -> Unit = {},
+    onSetMediaPlayerDetailView: (Boolean) -> Unit = {},
     onSetFontSizePreset: (AppFontSizePreset) -> Unit = {},
     onSetUseQuickCaptureFab: (Boolean) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
@@ -422,6 +424,10 @@ fun SettingsScreen(
                                     haptics.select()
                                     onSetFloatingNavBarBlur(it)
                                 },
+                                onSetMediaPlayerDetailView = {
+                                    haptics.select()
+                                    onSetMediaPlayerDetailView(it)
+                                },
                                 onSetFontSizePreset = {
                                     haptics.select()
                                     onSetFontSizePreset(it)
@@ -529,6 +535,10 @@ fun SettingsScreen(
                                 onSetFloatingNavBarBlur = {
                                     haptics.select()
                                     onSetFloatingNavBarBlur(it)
+                                },
+                                onSetMediaPlayerDetailView = {
+                                    haptics.select()
+                                    onSetMediaPlayerDetailView(it)
                                 },
                                 onSetFontSizePreset = {
                                     haptics.select()
@@ -765,6 +775,7 @@ private fun SettingsCategoryDetailView(
     onSetSpacingDensity: (UiDensityMode) -> Unit,
     onSetGroupedListCards: (Boolean) -> Unit,
     onSetFloatingNavBarBlur: (Boolean) -> Unit,
+    onSetMediaPlayerDetailView: (Boolean) -> Unit,
     onSetFontSizePreset: (AppFontSizePreset) -> Unit,
     onSetUseQuickCaptureFab: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -879,8 +890,19 @@ private fun SettingsCategoryDetailView(
                             checked = supportsBlur && preferences.floatingNavBarBlur,
                             onCheckedChange = onSetFloatingNavBarBlur,
                             enabled = supportsBlur,
-                            position = SegmentPosition.BOTTOM,
+                            position = SegmentPosition.MIDDLE,
                             switchTag = "settings_floating_nav_blur_switch"
+                        )
+                        SettingsToggleRow(
+                            title = "Media-player task view",
+                            subtitle = "Experimental wallet-tinted player with controls in task details",
+                            icon = Icons.Rounded.PlayCircle,
+                            iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            checked = preferences.mediaPlayerDetailView,
+                            onCheckedChange = onSetMediaPlayerDetailView,
+                            position = SegmentPosition.BOTTOM,
+                            switchTag = "settings_media_player_detail_switch"
                         )
                     }
                 }

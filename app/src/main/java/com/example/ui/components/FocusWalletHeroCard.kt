@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -56,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -64,10 +66,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.data.PomodoroPhase
+import com.example.data.PomodoroSlot
 import com.example.data.Project
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
@@ -86,10 +90,13 @@ import com.example.ui.theme.SplitPillStartShape
 import com.example.ui.theme.scaledBy
 import com.example.ui.TimeFormatting
 
-private val WalletBreakTintLight = Color(0xFFC2F2DE)
-private val WalletBreakTintDark = Color(0xFFB5EBD5)
-private val WalletBreakAccentInk = Color(0xFF0A6847)
-private val WalletOvertimeInk = Color(0xFF9E1B1B)
+internal val WalletBreakTintLight = Color(0xFFC2F2DE)
+internal val WalletBreakTintDark = Color(0xFFB5EBD5)
+internal val WalletBreakAccentInk = Color(0xFF0A6847)
+internal val WalletOvertimeInk = Color(0xFF9E1B1B)
+
+internal const val FOCUS_PEEK_TUCK_OVERLAP_DP = 28f
+private val FocusPeekTuckOverlap = FOCUS_PEEK_TUCK_OVERLAP_DP.dp
 
 /**
  * Unified Focus Pomodoro hero styled in the exact wallet-card visual grammar across idle,
@@ -211,7 +218,7 @@ fun FocusWalletHeroCard(
                         fontSize = (baseStyle.expandedFontSizeSp * if (isActiveOrPaused) 0.92f else 1.0f).sp,
                         lineHeight = (baseStyle.expandedFontSizeSp * 0.98f).sp,
                         letterSpacing = baseStyle.expandedLetterSpacingSp.sp,
-                        color = cardInk.copy(alpha = if (isActiveOrPaused) 0.11f else 0.19f)
+                        color = cardInk.copy(alpha = if (isActiveOrPaused) 0.065f else 0.095f)
                     ),
                     maxLines = 1,
                     softWrap = false,
@@ -219,7 +226,7 @@ fun FocusWalletHeroCard(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(start = 14.dp, bottom = if (isActiveOrPaused) 66.dp else 46.dp)
+                        .padding(start = 14.dp, bottom = if (isActiveOrPaused) 96.dp else 68.dp)
                         .offset(y = baseStyle.titleOffsetYDp.dp)
                         .clearAndSetSemantics {}
                 )
@@ -408,22 +415,15 @@ fun FocusWalletHeroCard(
                             )
                         }
 
-                        PomodoroTimelineStrip(
+                        WalletPomodoroBarsTray(
                             slots = snap.slots,
-                            workAccent = cardInk,
-                            breakActiveColor = WalletBreakAccentInk,
-                            breakUpcomingColor = WalletBreakAccentInk.copy(alpha = 0.22f),
-                            upcomingWorkColor = cardInk.copy(alpha = 0.16f)
-                        )
-
-                        LinearWavyProgressIndicator(
-                            progress = { phaseProgress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(14.dp),
-                            color = accentInk,
-                            trackColor = cardInk.copy(alpha = 0.18f),
-                            amplitude = { p -> if (isRunning && p > 0f && p < 1f) 1f else 0f }
+                            cardBg = cardBg,
+                            cardInk = cardInk,
+                            accentInk = accentInk,
+                            showPhaseProgress = true,
+                            phaseProgress = phaseProgress,
+                            isRunning = isRunning,
+                            modifier = Modifier.testTag("hero_pomodoro_bars_tray")
                         )
 
                         // Bouncy non-wrapping controls: proportional weights + horizontal padding
@@ -597,12 +597,16 @@ fun FocusWalletHeroCard(
                             )
                         }
 
-                        PomodoroTimelineStrip(
+                        WalletPomodoroBarsTray(
                             slots = snap.slots,
-                            workAccent = cardInk.copy(alpha = 0.42f),
-                            breakActiveColor = WalletBreakAccentInk.copy(alpha = 0.42f),
-                            breakUpcomingColor = WalletBreakAccentInk.copy(alpha = 0.22f),
-                            upcomingWorkColor = cardInk.copy(alpha = 0.18f)
+                            cardBg = cardBg,
+                            cardInk = cardInk,
+                            accentInk = cardInk,
+                            showPhaseProgress = false,
+                            phaseProgress = 0f,
+                            isRunning = false,
+                            isIdle = true,
+                            modifier = Modifier.testTag("hero_pomodoro_bars_tray")
                         )
 
                         Row(
@@ -669,11 +673,16 @@ fun FocusWalletHeroCard(
             val backStyle = backCandidate?.let { walletCardStyleFor(focusCandidates, it) }
             val stackInteraction = remember { MutableInteractionSource() }
 
+            val frontVisibleHeight = if (backStyle != null) 42.dp else 48.dp
+            val backVisibleHeight = 12.dp
+            val frontTotalHeight = FocusPeekTuckOverlap + frontVisibleHeight
+            val backTotalHeight = FocusPeekTuckOverlap + backVisibleHeight
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .zIndex(1f)
-                    .heightIn(min = 48.dp)
+                    .tuckUpward(FocusPeekTuckOverlap)
                     .semantics(mergeDescendants = true) {
                         contentDescription = "Switch task, ${focusCandidates.size} in queue"
                     }
@@ -691,31 +700,46 @@ fun FocusWalletHeroCard(
             ) {
                 if (backStyle != null) {
                     Surface(
-                        shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+                        shape = RoundedCornerShape(
+                            topStart = 20.dp,
+                            topEnd = 20.dp,
+                            bottomStart = 24.dp,
+                            bottomEnd = 24.dp
+                        ),
                         color = backStyle.background,
                         border = BorderStroke(1.dp, backStyle.ink.copy(alpha = 0.10f)),
                         modifier = Modifier
                             .fillMaxWidth(0.84f)
-                            .padding(top = 24.dp)
-                            .height(26.dp)
+                            .padding(top = frontVisibleHeight)
+                            .height(backTotalHeight)
                             .zIndex(1f)
                     ) {}
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp),
+                    shape = RoundedCornerShape(
+                        topStart = 22.dp,
+                        topEnd = 22.dp,
+                        bottomStart = 26.dp,
+                        bottomEnd = 26.dp
+                    ),
                     color = frontStyle.background,
                     border = BorderStroke(1.dp, frontStyle.ink.copy(alpha = 0.12f)),
                     shadowElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth(0.93f)
-                        .height(40.dp)
+                        .height(frontTotalHeight)
                         .zIndex(2f)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .fillMaxHeight()
+                            .padding(
+                                top = FocusPeekTuckOverlap,
+                                start = 14.dp,
+                                end = 14.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -852,3 +876,71 @@ fun FocusWalletEmptyCard(
         }
     }
 }
+
+/**
+ * Translucent tonal pill tray holding the segmented Pomodoro overview strip and (optionally) the
+ * wavy active-session progress bar so both stay crisp over decorative card-art watermarks across
+ * all four wallet colors and the mint break tint.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun WalletPomodoroBarsTray(
+    slots: List<PomodoroSlot>,
+    cardBg: Color,
+    cardInk: Color,
+    accentInk: Color,
+    showPhaseProgress: Boolean,
+    phaseProgress: Float,
+    isRunning: Boolean,
+    isIdle: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val trayColor = lerp(cardBg, cardInk, 0.09f).copy(alpha = 0.88f)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = trayColor,
+        border = BorderStroke(1.dp, cardInk.copy(alpha = 0.14f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            PomodoroTimelineStrip(
+                slots = slots,
+                workAccent = if (isIdle) cardInk.copy(alpha = 0.72f) else cardInk,
+                breakActiveColor = if (isIdle) WalletBreakAccentInk.copy(alpha = 0.72f) else WalletBreakAccentInk,
+                breakUpcomingColor = WalletBreakAccentInk.copy(alpha = 0.36f),
+                upcomingWorkColor = cardInk.copy(alpha = 0.24f)
+            )
+            if (showPhaseProgress) {
+                LinearWavyProgressIndicator(
+                    progress = { phaseProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(12.dp),
+                    color = accentInk,
+                    trackColor = cardInk.copy(alpha = 0.24f),
+                    amplitude = { p -> if (isRunning && p > 0f && p < 1f) 1f else 0f }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Lays out the composable shifted upward by [overlap] while shrinking its reported height by the
+ * same amount, so a peeking card tucks cleanly behind the rounded bottom corners of the card above
+ * without leaving dead empty space below the stack.
+ */
+private fun Modifier.tuckUpward(overlap: Dp): Modifier = this.layout { measurable, constraints ->
+    val overlapPx = overlap.roundToPx()
+    val placeable = measurable.measure(constraints)
+    val reportedHeight = (placeable.height - overlapPx).coerceAtLeast(0)
+    layout(placeable.width, reportedHeight) {
+        placeable.placeRelative(0, -overlapPx)
+    }
+}
+
