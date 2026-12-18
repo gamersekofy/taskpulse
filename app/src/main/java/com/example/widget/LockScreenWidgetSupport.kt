@@ -456,13 +456,22 @@ internal fun FocusLockWidgetContent(
                         }
                     }
                     Spacer(modifier = GlanceModifier.height(4.dp))
-                    WidgetOutlinedProgressBar(
-                        progress = fraction,
-                        accentColor = palette.accentTint,
-                        outlineColor = palette.accentTint,
-                        trackColor = palette.progressTrack,
-                        innerHeight = 3.dp
-                    )
+                    if (config.isMonotone) {
+                        WidgetOutlinedProgressBar(
+                            progress = fraction,
+                            accentColor = palette.accentTint,
+                            outlineColor = palette.accentTint,
+                            trackColor = palette.progressTrack,
+                            innerHeight = 3.dp
+                        )
+                    } else {
+                        ExpressiveProgressBar(
+                            progress = fraction,
+                            fillColor = palette.accentTint,
+                            trackColor = palette.progressTrack,
+                            height = 4.dp
+                        )
+                    }
                 }
             }
         }
@@ -584,13 +593,22 @@ internal fun TodayLockWidgetContent(
                     )
                 }
                 Spacer(modifier = GlanceModifier.height(4.dp))
-                WidgetOutlinedProgressBar(
-                    progress = ratio,
-                    accentColor = palette.accentTint,
-                    outlineColor = palette.accentTint,
-                    trackColor = palette.progressTrack,
-                    innerHeight = 3.dp
-                )
+                if (config.isMonotone) {
+                    WidgetOutlinedProgressBar(
+                        progress = ratio,
+                        accentColor = palette.accentTint,
+                        outlineColor = palette.accentTint,
+                        trackColor = palette.progressTrack,
+                        innerHeight = 3.dp
+                    )
+                } else {
+                    ExpressiveProgressBar(
+                        progress = ratio,
+                        fillColor = palette.accentTint,
+                        trackColor = palette.progressTrack,
+                        height = 4.dp
+                    )
+                }
             }
         }
     }

@@ -121,6 +121,7 @@ fun TodayScreen(
     onDeleteItem: (WorkItem) -> Unit,
     onCreateWorkItem: () -> Unit,
     onOpenQuickCapture: () -> Unit = {},
+    useQuickCaptureForAdd: Boolean = true,
     workloadSuggestionsEnabled: Boolean = true,
     aiCoreSuggestionsEnabled: Boolean = true,
     cachedWorkloadInsight: AiWorkloadInsight? = null,
@@ -132,6 +133,7 @@ fun TodayScreen(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
+    val primaryAddAction = if (useQuickCaptureForAdd) onOpenQuickCapture else onCreateWorkItem
     val agenda = remember(data.workItems, nowMillis) {
         val sharedAgenda = SharedWorkspaceFilter.buildTodayAgenda(
             activeWorkItems = data.workItems.map { it.toShared() },
@@ -284,7 +286,7 @@ fun TodayScreen(
                         TodayDateHeaderRow(
                             dateLabel = todayDateLabel,
                             count = todayItems.size,
-                            onAddClick = onCreateWorkItem,
+                            onAddClick = primaryAddAction,
                             modifier = Modifier
                                 .animateItem()
                                 .padding(bottom = if (connectedCards) 6.dp else 0.dp)
@@ -296,8 +298,8 @@ fun TodayScreen(
                             EmptyStateCard(
                                 title = "All clear today",
                                 subtitle = "Add a task to plan for $todayDateLabel.",
-                                actionLabel = "Add task",
-                                onAction = onCreateWorkItem,
+                                actionLabel = if (useQuickCaptureForAdd) "Quick add" else "Add task",
+                                onAction = primaryAddAction,
                                 modifier = Modifier.animateItem()
                             )
                         }
@@ -416,7 +418,7 @@ fun TodayScreen(
                     TodayDateHeaderRow(
                         dateLabel = todayDateLabel,
                         count = todayItems.size,
-                        onAddClick = onCreateWorkItem,
+                        onAddClick = primaryAddAction,
                         modifier = Modifier
                             .animateItem()
                             .padding(bottom = if (connectedCards) 6.dp else 0.dp)
@@ -428,8 +430,8 @@ fun TodayScreen(
                         EmptyStateCard(
                             title = "All clear today",
                             subtitle = "Add a task to plan for $todayDateLabel.",
-                            actionLabel = "Quick add",
-                            onAction = onOpenQuickCapture,
+                            actionLabel = if (useQuickCaptureForAdd) "Quick add" else "Add task",
+                            onAction = primaryAddAction,
                             modifier = Modifier.animateItem()
                         )
                     }

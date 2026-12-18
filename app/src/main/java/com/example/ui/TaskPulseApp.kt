@@ -580,8 +580,9 @@ private fun AuthenticatedTaskPulse(
 
     val searchBackProgress = remember { Animatable(0f) }
     var searchBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val canExitSearch = isSearchActive && !showSettings && !showFocusWallet && !showQuickCaptureSheet && !showWorkItemEditor && !showProjectEditor && inspectingWorkItemId == null
     PredictiveBackHandler(
-        enabled = isSearchActive && !showSettings && !showFocusWallet && !showQuickCaptureSheet && !showWorkItemEditor && !showProjectEditor && inspectingWorkItemId == null
+        enabled = canExitSearch
     ) { progressFlow ->
         try {
             progressFlow.collect { event ->
@@ -1148,6 +1149,7 @@ private fun AuthenticatedTaskPulse(
                                         quickCaptureDefaultProjectId = null
                                         showQuickCaptureSheet = true
                                     },
+                                    useQuickCaptureForAdd = userPrefs.useQuickCaptureFab,
                                     workloadSuggestionsEnabled = userPrefs.workloadSuggestionsEnabled,
                                     aiCoreSuggestionsEnabled = userPrefs.aiCoreSuggestionsEnabled,
                                     cachedWorkloadInsight = workloadInsightState.insight,
@@ -1295,7 +1297,12 @@ private fun AuthenticatedTaskPulse(
                                             onClearAll = viewModel::clearAllSearch,
                                             isRefreshing = isRefreshing,
                                             onRefresh = onRefreshWorkspace,
-                                            onFabExpandedChange = { isFabExpanded = it }
+                                            onFabExpandedChange = { isFabExpanded = it },
+                                            escapeEnabled = canExitSearch && pendingDeleteWorkItem == null && spotlightPick == null,
+                                            onExitSearch = {
+                                                haptics.select()
+                                                currentDestination = lastPrimaryDestination
+                                            }
                                         )
                                     }
                                 }

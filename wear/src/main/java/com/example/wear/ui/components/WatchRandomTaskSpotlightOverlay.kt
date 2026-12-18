@@ -140,6 +140,12 @@ private const val WATCH_PRISMATIC_SPOTLIGHT_AGSL = """
     }
 """
 
+internal const val WATCH_SPOTLIGHT_HOLD_TOTAL_MS = 3450L
+internal const val WATCH_SPOTLIGHT_REDUCED_TOTAL_MS = 520L
+internal const val WATCH_SPOTLIGHT_EXIT_CARD_MS = 600
+internal const val WATCH_SPOTLIGHT_EXIT_STAGE_MS = 760
+internal const val WATCH_SPOTLIGHT_EXIT_REDUCED_MS = 240
+
 @Composable
 internal fun WatchRandomTaskSpotlightOverlay(
     item: SharedWorkItem,
@@ -182,7 +188,7 @@ internal fun WatchRandomTaskSpotlightOverlay(
             }
         }
         haptics.select()
-        val totalMs = if (reducedMotion) 420L else 1950L
+        val totalMs = if (reducedMotion) WATCH_SPOTLIGHT_REDUCED_TOTAL_MS else WATCH_SPOTLIGHT_HOLD_TOTAL_MS
         launch { stageAlpha.animateTo(1f, tween(if (reducedMotion) 120 else 280)) }
         delay(if (reducedMotion) 40L else 210L)
         launch { cardAlpha.animateTo(1f, tween(if (reducedMotion) 120 else 200)) }
@@ -206,11 +212,17 @@ internal fun WatchRandomTaskSpotlightOverlay(
                 )
             }
         }
-        val remaining = (totalMs - if (reducedMotion) 180L else 620L).coerceAtLeast(120L)
+        val remaining = (totalMs - if (reducedMotion) 180L else 620L).coerceAtLeast(160L)
         delay(remaining)
-        launch { stageAlpha.animateTo(0f, tween(220)) }
-        launch { cardAlpha.animateTo(0f, tween(200)) }
-        delay(230L)
+        val exitEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+        val cardExitMs = if (reducedMotion) WATCH_SPOTLIGHT_EXIT_REDUCED_MS else WATCH_SPOTLIGHT_EXIT_CARD_MS
+        val stageExitMs = if (reducedMotion) WATCH_SPOTLIGHT_EXIT_REDUCED_MS else WATCH_SPOTLIGHT_EXIT_STAGE_MS
+        if (!reducedMotion) {
+            launch { cardScale.animateTo(0.90f, tween(cardExitMs + 40, easing = exitEasing)) }
+        }
+        launch { cardAlpha.animateTo(0f, tween(cardExitMs, easing = exitEasing)) }
+        launch { stageAlpha.animateTo(0f, tween(stageExitMs, easing = exitEasing)) }
+        delay(stageExitMs.toLong() + 20L)
         completeOnce()
     }
 
@@ -272,22 +284,12 @@ internal fun WatchRandomTaskSpotlightOverlay(
                     scaleY = s
                     rotationX = tiltX
                     rotationY = tiltY
-                    cameraDistance = 9.5f * density
+                    cameraDistance = 10.5f * density
                     alpha = cardAlpha.value
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                }
+                .testTag("watch_random_spotlight_card"),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = "UP NEXT",
-                style = TextStyle(
-                    fontFamily = WatchJetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp,
-                    letterSpacing = 1.6.sp,
-                    color = Color.White.copy(alpha = 0.88f)
-                )
-            )
             Card(
                 onClick = { completeOnce() },
                 shape = cardShape,

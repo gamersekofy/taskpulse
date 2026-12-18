@@ -5,6 +5,7 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -163,12 +164,28 @@ fun rememberWatchReducedMotion(): Boolean {
     return reduced
 }
 
+internal object WatchAuroraClock {
+    const val WAVE_PERIOD_MS = 12_000L
+    const val HUE_CYCLE_PERIOD_MS = 22_000L
+    private const val TWO_PI = (2.0 * PI).toFloat()
+
+    fun wavePhaseRad(uptimeMillis: Long): Float {
+        val wrapped = ((uptimeMillis % WAVE_PERIOD_MS) + WAVE_PERIOD_MS) % WAVE_PERIOD_MS
+        return (wrapped.toFloat() / WAVE_PERIOD_MS.toFloat()) * TWO_PI
+    }
+
+    fun hueShiftRad(uptimeMillis: Long): Float {
+        val wrapped = ((uptimeMillis % HUE_CYCLE_PERIOD_MS) + HUE_CYCLE_PERIOD_MS) % HUE_CYCLE_PERIOD_MS
+        return (wrapped.toFloat() / HUE_CYCLE_PERIOD_MS.toFloat()) * TWO_PI
+    }
+}
+
 private fun tuneWatchAuroraTone(color: Color, hueShiftDeg: Float = 0f): Color {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(color.toArgb(), hsv)
     hsv[0] = ((hsv[0] + hueShiftDeg) % 360f + 360f) % 360f
-    hsv[1] = (hsv[1] * 1.32f + 0.16f).coerceIn(0.42f, 0.92f)
-    hsv[2] = (hsv[2] * 1.15f + 0.14f).coerceIn(0.66f, 0.98f)
+    hsv[1] = (hsv[1] * 1.24f + 0.14f).coerceIn(0.38f, 0.84f)
+    hsv[2] = (hsv[2] * 1.04f + 0.10f).coerceIn(0.56f, 0.86f)
     return Color(android.graphics.Color.HSVToColor(255, hsv))
 }
 
@@ -239,11 +256,11 @@ private const val WATCH_AURORA_AGSL = """
         float3 colC = clamp(rotateHue(uColorC.rgb, uHueShift), 0.0, 1.0);
 
         float3 col = uBase.rgb;
-        col = mix(col, colA, clamp((ribA * 0.72 + lobeA * 0.50) * uColorA.a, 0.0, 0.38));
-        col = mix(col, colB, clamp((ribB * 0.72 + lobeB * 0.48) * uColorB.a, 0.0, 0.34));
-        col = mix(col, colC, clamp(ribC * 0.68 * uColorC.a, 0.0, 0.28));
+        col = mix(col, colA, clamp((ribA * 0.72 + lobeA * 0.50) * uColorA.a, 0.0, 0.29));
+        col = mix(col, colB, clamp((ribB * 0.72 + lobeB * 0.48) * uColorB.a, 0.0, 0.25));
+        col = mix(col, colC, clamp(ribC * 0.68 * uColorC.a, 0.0, 0.21));
 
-        float crest = (pow(ribA, 2.2) + pow(ribB, 2.3) * 0.85) * 0.11;
+        float crest = (pow(ribA, 2.2) + pow(ribB, 2.3) * 0.85) * 0.072;
         col += mix(colA, colC, uv.x) * crest;
 
         // Smooth OLED circular vignette so the round watch bezel stays pure black.
@@ -274,38 +291,18 @@ fun WatchAuroraBackdrop(
             tuneWatchAuroraTone(scheme.secondary, hueShiftDeg = -28f)
         )
     }
-    val alphaA = 0.32f
-    val alphaB = 0.26f
-    val alphaC = 0.22f
+    val alphaA = 0.25f
+    val alphaB = 0.20f
+    val alphaC = 0.17f
 
-    val phase = if (reducedMotion) {
-        0.55f
-    } else {
-        val transition = rememberInfiniteTransition(label = "watch_aurora")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "watch_aurora_phase"
-        ).value
-    }
-
-    val hueShiftRad = if (colorCycle && !reducedMotion) {
-        val cycleTransition = rememberInfiniteTransition(label = "watch_aurora_cycle")
-        cycleTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 22_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "watch_aurora_hue"
-        ).value
-    } else {
-        0f
+    var uptimeMs by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
+    LaunchedEffect(reducedMotion, isAmbient, enabled) {
+        if (reducedMotion || isAmbient || !enabled) return@LaunchedEffect
+        while (true) {
+            withFrameNanos {
+                uptimeMs = SystemClock.uptimeMillis()
+            }
+        }
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -317,6 +314,9 @@ fun WatchAuroraBackdrop(
                     .fillMaxSize()
                     .drawBehind {
                         if (size.width > 0f && size.height > 0f) {
+                            val nowMs = uptimeMs
+                            val phase = if (reducedMotion) 0.55f else WatchAuroraClock.wavePhaseRad(nowMs)
+                            val hueShiftRad = if (colorCycle && !reducedMotion) WatchAuroraClock.hueShiftRad(nowMs) else 0f
                             shader.setFloatUniform("iResolution", size.width, size.height)
                             shader.setFloatUniform("iPhase", phase)
                             shader.setFloatUniform("uHueShift", hueShiftRad)
@@ -333,13 +333,19 @@ fun WatchAuroraBackdrop(
         }
     }
 
-    val hueDeg = (hueShiftRad * 180f / PI.toFloat())
-    val activeA = if (hueDeg != 0f) tuneWatchAuroraTone(colorA, hueDeg) else colorA
-    val activeB = if (hueDeg != 0f) tuneWatchAuroraTone(colorB, hueDeg) else colorB
     Spacer(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
+                val nowMs = uptimeMs
+                val phase = if (reducedMotion) 0.55f else WatchAuroraClock.wavePhaseRad(nowMs)
+                val hueDeg = if (colorCycle && !reducedMotion) {
+                    WatchAuroraClock.hueShiftRad(nowMs) * 180f / PI.toFloat()
+                } else {
+                    0f
+                }
+                val activeA = if (hueDeg != 0f) tuneWatchAuroraTone(colorA, hueDeg) else colorA
+                val activeB = if (hueDeg != 0f) tuneWatchAuroraTone(colorB, hueDeg) else colorB
                 val minDim = min(size.width, size.height).coerceAtLeast(1f)
                 val c = cos(phase)
                 val s = sin(phase)
@@ -743,7 +749,15 @@ private const val W_SHAPE_CIRCLE = 2
 private const val W_SHAPE_DIAMOND = 3
 private const val W_SHAPE_STREAK = 4
 private const val W_SHAPE_EMBER = 5
-private const val W_STREAMER_POINTS = 14
+private const val W_STREAMER_POINTS = 16
+
+internal const val WATCH_CONFETTI_COUNT = 72
+internal const val WATCH_CONFETTI_STREAMER_COUNT = 11
+internal const val WATCH_CONFETTI_MAX_SPAWN_Y = 0.08f
+internal const val WATCH_SPARK_PARTICLE_COUNT = 96
+internal const val WATCH_SPARK_STREAK_COUNT = 62
+internal const val WATCH_SPARK_FLASH_DURATION_SEC = 0.62f
+internal const val WATCH_SPARK_DELAY_MS = 160L
 
 private class WatchLiveParticle {
     var kind = W_SHAPE_RECT
@@ -814,17 +828,124 @@ private val WatchSparkChampagne = Color(0xFFFFE5A3)
 private val WatchSparkGold = Color(0xFFFFB732)
 private val WatchSparkAmber = Color(0xFFFF7A1A)
 private val WatchSparkCrimson = Color(0xFFD92B2B)
+private val WatchSparkEmberEnd = Color(0xFF6B1014)
 
-private fun watchSparkColor(t: Float): Color {
+private const val WATCH_SPARK_FLASH_AGSL_SOURCE = """
+    uniform float2 iResolution;
+    uniform float4 uOrigin;
+    uniform float uProgress;
+    uniform float uSeed;
+
+    float hash21(float2 p) {
+        p = fract(p * float2(127.1, 311.7));
+        p += dot(p, p + 34.53);
+        return fract(p.x * p.y);
+    }
+
+    float vnoise(float2 p) {
+        float2 i = floor(p);
+        float2 f = fract(p);
+        float2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+            mix(hash21(i), hash21(i + float2(1.0, 0.0)), u.x),
+            mix(hash21(i + float2(0.0, 1.0)), hash21(i + float2(1.0, 1.0)), u.x),
+            u.y
+        );
+    }
+
+    float fbm2(float2 p) {
+        return 0.62 * vnoise(p) + 0.38 * vnoise(p * 2.13 + float2(5.2, -3.7));
+    }
+
+    half4 main(float2 fragCoord) {
+        float2 res = max(iResolution, float2(1.0, 1.0));
+        float2 uv = fragCoord / res;
+        float2 center = 0.5 * (uOrigin.xy + uOrigin.zw);
+        float2 halfExt = max(0.5 * (uOrigin.zw - uOrigin.xy), float2(0.05, 0.03));
+        float2 rel = (uv - center) / halfExt;
+        float aspect = (halfExt.x * res.x) / max(halfExt.y * res.y, 1.0);
+        float2 p = float2(rel.x * aspect, rel.y);
+
+        float2 q = abs(p) - float2(max(aspect - 0.55, 0.1), 0.45);
+        float boxDist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.55;
+
+        float t = clamp(uProgress, 0.0, 1.0);
+        float inv = 1.0 - t;
+        float n = fbm2(p * 3.4 + float2(uSeed * 11.3, -t * 4.5));
+
+        float waveR = t * 2.25;
+        float ring = exp(-pow((boxDist - waveR + (n - 0.5) * 0.42) * 3.2, 2.0)) * inv * inv;
+        float core = exp(-max(boxDist + 0.15, 0.0) * 1.9) * pow(inv, 2.4) * (0.65 + 0.55 * n);
+
+        float3 hotCol = float3(1.0, 0.96, 0.84);
+        float3 goldCol = float3(1.0, 0.68, 0.16);
+        float3 emberCol = float3(0.92, 0.24, 0.12);
+
+        float3 rgb = mix(emberCol, goldCol, clamp(ring + core * 0.7, 0.0, 1.0));
+        rgb = mix(rgb, hotCol, clamp(core * 1.15, 0.0, 1.0));
+
+        float r = length(uv - 0.5) * 2.0;
+        float vig = 1.0 - smoothstep(0.74, 1.02, r);
+        float a = clamp((core * 0.52 + ring * 0.42) * 0.95 * vig, 0.0, 0.78);
+        return half4(rgb * a, a);
+    }
+"""
+
+internal fun watchSparkColor(t: Float): Color {
     val c = t.coerceIn(0f, 1f)
     val rgb = when {
-        c < 0.18f -> lerp(WatchSparkHot, WatchSparkChampagne, c / 0.18f)
-        c < 0.40f -> lerp(WatchSparkChampagne, WatchSparkGold, (c - 0.18f) / 0.22f)
-        c < 0.68f -> lerp(WatchSparkGold, WatchSparkAmber, (c - 0.40f) / 0.28f)
-        else -> lerp(WatchSparkAmber, WatchSparkCrimson, (c - 0.68f) / 0.32f)
+        c < 0.16f -> lerp(WatchSparkHot, WatchSparkChampagne, c / 0.16f)
+        c < 0.36f -> lerp(WatchSparkChampagne, WatchSparkGold, (c - 0.16f) / 0.20f)
+        c < 0.60f -> lerp(WatchSparkGold, WatchSparkAmber, (c - 0.36f) / 0.24f)
+        c < 0.84f -> lerp(WatchSparkAmber, WatchSparkCrimson, (c - 0.60f) / 0.24f)
+        else -> lerp(WatchSparkCrimson, WatchSparkEmberEnd, (c - 0.84f) / 0.16f)
     }
-    val alpha = if (c < 0.55f) 1f else ((1f - c) / 0.45f).let { it * it }
+    val alpha = if (c < 0.56f) 1f else ((1f - c) / 0.44f).let { it * it }
     return rgb.copy(alpha = alpha.coerceIn(0f, 1f))
+}
+
+internal data class WatchConfettiSpawn(
+    val x: Float,
+    val y: Float,
+    val vx: Float,
+    val vy: Float,
+    val delaySec: Float
+)
+
+internal fun sampleWatchConfettiSpawn(index: Int, depth: Float, rng: Random): WatchConfettiSpawn {
+    return when (index % 4) {
+        0, 1 -> { // Wide cascading top shower matching mobile
+            WatchConfettiSpawn(
+                x = 0.08f + rng.nextFloat() * 0.84f,
+                y = -0.09f + rng.nextFloat() * 0.10f,
+                vx = (rng.nextFloat() - 0.5f) * 0.40f,
+                vy = 0.14f + rng.nextFloat() * 0.26f,
+                delaySec = rng.nextFloat() * 0.70f
+            )
+        }
+        2 -> { // Upper-left top-arc burst fanning inward & downward
+            val ang = (22f + rng.nextFloat() * 58f) * PI / 180.0
+            val speed = (0.34f + rng.nextFloat() * 0.48f) * (0.82f + depth * 0.22f)
+            WatchConfettiSpawn(
+                x = 0.08f + rng.nextFloat() * 0.22f,
+                y = -0.05f + rng.nextFloat() * 0.10f,
+                vx = (cos(ang) * speed).toFloat(),
+                vy = (sin(ang) * speed).toFloat(),
+                delaySec = rng.nextFloat() * 0.28f
+            )
+        }
+        else -> { // Upper-right top-arc burst fanning inward & downward
+            val ang = (100f + rng.nextFloat() * 58f) * PI / 180.0
+            val speed = (0.34f + rng.nextFloat() * 0.48f) * (0.82f + depth * 0.22f)
+            WatchConfettiSpawn(
+                x = 0.70f + rng.nextFloat() * 0.22f,
+                y = -0.05f + rng.nextFloat() * 0.10f,
+                vx = (cos(ang) * speed).toFloat(),
+                vy = (sin(ang) * speed).toFloat(),
+                delaySec = rng.nextFloat() * 0.28f
+            )
+        }
+    }
 }
 
 @Composable
@@ -833,15 +954,24 @@ fun WatchParticleOverlay(
     enabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val pool = remember { Array(140) { WatchLiveParticle() } }
-    val streamers = remember { Array(16) { WatchLiveStreamer() } }
+    val pool = remember { Array(200) { WatchLiveParticle() } }
+    val streamers = remember { Array(20) { WatchLiveStreamer() } }
     var liveCount by remember { mutableIntStateOf(0) }
     var liveStreamers by remember { mutableIntStateOf(0) }
     var flashAge by remember { mutableFloatStateOf(-1f) }
+    var flashSeed by remember { mutableFloatStateOf(0f) }
     var generation by remember { mutableIntStateOf(0) }
     var frameTick by remember { mutableLongStateOf(0L) }
     val shapePath = remember { Path() }
     val ribbonPath = remember { Path() }
+    val flashShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(WATCH_SPARK_FLASH_AGSL_SOURCE) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val flashBrush = remember(flashShader) { flashShader?.let { ShaderBrush(it) } }
 
     LaunchedEffect(enabled) {
         if (!enabled) {
@@ -859,11 +989,11 @@ fun WatchParticleOverlay(
             val rng = Random(event.seed)
             when (event.kind) {
                 WatchParticleKind.CONFETTI -> {
-                    for (i in 0 until 66) {
+                    for (i in 0 until WATCH_CONFETTI_COUNT) {
                         val p = if (liveCount < pool.size) pool[liveCount++] else pool[i % pool.size]
                         val depth = 0.65f + rng.nextFloat() * 0.78f
-                        val foil = rng.nextFloat() < 0.22f
-                        val silver = foil && rng.nextFloat() < 0.36f
+                        val foil = rng.nextFloat() < 0.24f
+                        val silver = foil && rng.nextFloat() < 0.38f
                         val base = when {
                             silver -> WatchSilverFoil
                             foil -> WatchGoldFoil
@@ -878,45 +1008,23 @@ fun WatchParticleOverlay(
                             in 0.64f..0.84f -> W_SHAPE_CIRCLE
                             else -> W_SHAPE_DIAMOND
                         }
-                        when (i % 3) {
-                            0 -> { // Radial center/upper celebration pop across the round face
-                                val angle = rng.nextFloat() * 2.0 * PI
-                                val speed = (0.42f + rng.nextFloat() * 0.68f) * (0.85f + depth * 0.2f)
-                                p.x = 0.42f + rng.nextFloat() * 0.16f
-                                p.y = 0.34f + rng.nextFloat() * 0.18f
-                                p.vx = (cos(angle) * speed).toFloat()
-                                p.vy = (sin(angle) * speed).toFloat() - 0.12f
-                                p.age = -rng.nextFloat() * 0.16f
-                            }
-                            1 -> { // Left/right rim cannons
-                                val left = rng.nextBoolean()
-                                p.x = if (left) 0.04f else 0.96f
-                                p.y = 0.30f + rng.nextFloat() * 0.42f
-                                val ang = (if (left) -65f + rng.nextFloat() * 70f else -175f + rng.nextFloat() * 70f) * PI / 180.0
-                                val speed = (0.55f + rng.nextFloat() * 0.62f) * (0.85f + depth * 0.2f)
-                                p.vx = (cos(ang) * speed).toFloat()
-                                p.vy = (sin(ang) * speed).toFloat() - 0.10f
-                                p.age = -rng.nextFloat() * 0.24f
-                            }
-                            else -> { // Gentle top cascade
-                                p.x = 0.10f + rng.nextFloat() * 0.80f
-                                p.y = 0.02f + rng.nextFloat() * 0.10f
-                                p.vx = (rng.nextFloat() - 0.5f) * 0.42f
-                                p.vy = 0.16f + rng.nextFloat() * 0.28f
-                                p.age = -rng.nextFloat() * 0.55f
-                            }
-                        }
+                        val spawn = sampleWatchConfettiSpawn(i, depth, rng)
+                        p.x = spawn.x
+                        p.y = spawn.y
+                        p.vx = spawn.vx
+                        p.vy = spawn.vy
+                        p.age = -spawn.delaySec
                         p.wDp = (5.8f + rng.nextFloat() * 3.8f) * depth
                         p.hDp = (3.8f + rng.nextFloat() * 3.0f) * depth
                         p.tilt = rng.nextFloat() * 6.283f
-                        p.tiltSpeed = (5.5f + rng.nextFloat() * 8.0f) * if (rng.nextBoolean()) 1f else -1f
+                        p.tiltSpeed = (5.2f + rng.nextFloat() * 8.0f) * if (rng.nextBoolean()) 1f else -1f
                         p.spin = rng.nextFloat() * 360f
-                        p.spinSpeed = (85f + rng.nextFloat() * 200f) * if (rng.nextBoolean()) 1f else -1f
-                        p.drag = 1.05f + rng.nextFloat() * 0.60f
-                        p.gravity = (0.24f + rng.nextFloat() * 0.16f) * (0.8f + depth * 0.25f)
+                        p.spinSpeed = (80f + rng.nextFloat() * 200f) * if (rng.nextBoolean()) 1f else -1f
+                        p.drag = 1.00f + rng.nextFloat() * 0.62f
+                        p.gravity = (0.20f + rng.nextFloat() * 0.14f) * (0.78f + depth * 0.28f)
                         p.flutterPhase = rng.nextFloat() * 6.283f
-                        p.flutterAmp = 0.28f + rng.nextFloat() * 0.30f
-                        p.lifetime = 2.65f + rng.nextFloat() * 1.45f
+                        p.flutterAmp = 0.26f + rng.nextFloat() * 0.32f
+                        p.lifetime = 3.05f + rng.nextFloat() * 1.45f
                         p.front = base
                         p.back = when {
                             silver -> WatchSilverBack
@@ -925,21 +1033,40 @@ fun WatchParticleOverlay(
                         }
                     }
 
-                    for (k in 0 until 9) {
+                    for (k in 0 until WATCH_CONFETTI_STREAMER_COUNT) {
                         val s = streamers.firstOrNull { !it.active } ?: streamers[k % streamers.size]
                         s.active = true
-                        s.age = -rng.nextFloat() * 0.24f
-                        s.lifetime = 2.1f + rng.nextFloat() * 1.1f
-                        val ang = (k.toFloat() / 9f) * 2.0 * PI + (rng.nextFloat() - 0.5f) * 0.4f
-                        val spd = 0.62f + rng.nextFloat() * 0.48f
-                        s.x = 0.50f
-                        s.y = 0.44f
-                        s.vx = (cos(ang) * spd).toFloat()
-                        s.vy = (sin(ang) * spd).toFloat() - 0.08f
-                        s.curl = (1.6f + rng.nextFloat() * 2.2f) * if (rng.nextBoolean()) 1f else -1f
-                        s.drag = 0.85f + rng.nextFloat() * 0.35f
-                        s.gravity = 0.12f + rng.nextFloat() * 0.10f
-                        s.widthDp = 2.6f + rng.nextFloat() * 1.6f
+                        s.age = -rng.nextFloat() * 0.34f
+                        s.lifetime = 2.55f + rng.nextFloat() * 1.20f
+                        val lane = k % 3
+                        when (lane) {
+                            0 -> { // Top-left cascade
+                                s.x = 0.14f + rng.nextFloat() * 0.20f
+                                s.y = -0.05f + rng.nextFloat() * 0.06f
+                                val ang = (36f + rng.nextFloat() * 38f) * PI / 180.0
+                                val spd = 0.48f + rng.nextFloat() * 0.36f
+                                s.vx = (cos(ang) * spd).toFloat()
+                                s.vy = (sin(ang) * spd).toFloat()
+                            }
+                            1 -> { // Top-right cascade
+                                s.x = 0.66f + rng.nextFloat() * 0.20f
+                                s.y = -0.05f + rng.nextFloat() * 0.06f
+                                val ang = (106f + rng.nextFloat() * 38f) * PI / 180.0
+                                val spd = 0.48f + rng.nextFloat() * 0.36f
+                                s.vx = (cos(ang) * spd).toFloat()
+                                s.vy = (sin(ang) * spd).toFloat()
+                            }
+                            else -> { // Top-center cascade
+                                s.x = 0.28f + rng.nextFloat() * 0.44f
+                                s.y = -0.06f + rng.nextFloat() * 0.05f
+                                s.vx = (rng.nextFloat() - 0.5f) * 0.56f
+                                s.vy = 0.40f + rng.nextFloat() * 0.32f
+                            }
+                        }
+                        s.curl = (1.3f + rng.nextFloat() * 1.8f) * if (rng.nextBoolean()) 1f else -1f
+                        s.drag = 0.80f + rng.nextFloat() * 0.38f
+                        s.gravity = 0.14f + rng.nextFloat() * 0.11f
+                        s.widthDp = 2.8f + rng.nextFloat() * 1.7f
                         s.wavePhase = rng.nextFloat() * 6.283f
                         val c = WatchFestivePalette[rng.nextInt(WatchFestivePalette.size - 1)]
                         s.color = c
@@ -952,40 +1079,54 @@ fun WatchParticleOverlay(
 
                 WatchParticleKind.DELETE_SPARKS -> {
                     flashAge = 0f
-                    for (i in 0 until 64) {
+                    flashSeed = rng.nextFloat()
+                    val oLeft = 0.14f
+                    val oTop = 0.39f
+                    val oWidth = 0.72f
+                    val oHeight = 0.18f
+                    val oCx = oLeft + oWidth * 0.5f
+                    val oCy = oTop + oHeight * 0.5f
+                    for (i in 0 until WATCH_SPARK_PARTICLE_COUNT) {
                         val p = if (liveCount < pool.size) pool[liveCount++] else pool[i % pool.size]
-                        val angle = rng.nextFloat() * 2.0 * PI
-                        val isStreak = i < 42
+                        val isStreak = i < WATCH_SPARK_STREAK_COUNT
+                        val px = oLeft + rng.nextFloat() * oWidth
+                        val py = oTop + rng.nextFloat() * oHeight
+                        val dx = (px - oCx) / (oWidth * 0.5f)
+                        val dy = (py - oCy) / (oHeight * 0.5f)
+                        val radialAng = rng.nextFloat() * 2.0 * PI
                         p.isConfetti = false
                         p.kind = if (isStreak) W_SHAPE_STREAK else W_SHAPE_EMBER
-                        p.x = 0.32f + rng.nextFloat() * 0.36f
-                        p.y = 0.38f + rng.nextFloat() * 0.24f
+                        p.x = px
+                        p.y = py
                         if (isStreak) {
-                            val speed = 0.48f + rng.nextFloat() * 0.82f
-                            p.vx = (cos(angle) * speed).toFloat()
-                            p.vy = (sin(angle) * speed).toFloat() - 0.16f
-                            p.wDp = 1.4f + rng.nextFloat() * 1.5f
-                            p.hDp = 0.055f + rng.nextFloat() * 0.045f
-                            p.drag = 1.3f + rng.nextFloat() * 0.9f
-                            p.gravity = 0.32f + rng.nextFloat() * 0.24f
-                            p.flutterAmp = 0.08f
-                            p.age = -rng.nextFloat() * 0.08f
-                            p.lifetime = 0.95f + rng.nextFloat() * 0.72f
+                            val burst = 0.34f + rng.nextFloat() * 0.62f
+                            p.vx = dx * burst + (cos(radialAng) * 0.24).toFloat()
+                            p.vy = dy * (0.24f + rng.nextFloat() * 0.36f) +
+                                (sin(radialAng) * 0.22).toFloat() - (0.14f + rng.nextFloat() * 0.28f)
+                            p.wDp = 1.5f + rng.nextFloat() * 1.6f
+                            p.hDp = 0.055f + rng.nextFloat() * 0.050f
+                            p.drag = 1.35f + rng.nextFloat() * 0.90f
+                            p.gravity = 0.34f + rng.nextFloat() * 0.28f
+                            p.flutterAmp = 0.06f + rng.nextFloat() * 0.08f
+                            p.age = -rng.nextFloat() * 0.09f
+                            p.lifetime = 1.15f + rng.nextFloat() * 0.95f
+                            p.flickerFreq = 22f + rng.nextFloat() * 26f
                         } else {
-                            val rising = rng.nextFloat() < 0.75f
-                            p.vx = (cos(angle) * (0.14f + rng.nextFloat() * 0.26f)).toFloat()
-                            p.vy = if (rising) -(0.16f + rng.nextFloat() * 0.26f) else 0.08f + rng.nextFloat() * 0.16f
-                            p.wDp = 1.1f + rng.nextFloat() * 1.7f
+                            val rising = rng.nextFloat() < 0.72f
+                            p.vx = dx * (0.11f + rng.nextFloat() * 0.20f) + (rng.nextFloat() - 0.5f) * 0.24f
+                            p.vy = if (rising) -(0.14f + rng.nextFloat() * 0.26f) else 0.06f + rng.nextFloat() * 0.15f
+                            p.wDp = 1.15f + rng.nextFloat() * 1.85f
                             p.hDp = p.wDp
-                            p.drag = 0.95f + rng.nextFloat() * 0.6f
-                            p.gravity = if (rising) -(0.10f + rng.nextFloat() * 0.12f) else 0.12f
-                            p.flutterAmp = 0.28f + rng.nextFloat() * 0.26f
-                            p.age = -rng.nextFloat() * 0.14f
-                            p.lifetime = 1.35f + rng.nextFloat() * 0.85f
+                            p.drag = 0.92f + rng.nextFloat() * 0.65f
+                            p.gravity = if (rising) -(0.10f + rng.nextFloat() * 0.12f) else 0.10f + rng.nextFloat() * 0.10f
+                            p.flutterAmp = 0.28f + rng.nextFloat() * 0.32f
+                            p.age = -rng.nextFloat() * 0.18f
+                            p.lifetime = 1.65f + rng.nextFloat() * 1.00f
+                            p.flickerFreq = 16f + rng.nextFloat() * 20f
                         }
                         p.flutterPhase = rng.nextFloat() * 6.283f
-                        p.flickerFreq = 18f + rng.nextFloat() * 22f
                         p.flickerPhase = rng.nextFloat() * 6.283f
+                        p.depth = 0.75f + rng.nextFloat() * 0.60f
                     }
                 }
             }
@@ -1002,7 +1143,7 @@ fun WatchParticleOverlay(
                 prev = now
                 if (flashAge >= 0f) {
                     flashAge += dt
-                    if (flashAge >= 0.48f) flashAge = -1f
+                    if (flashAge >= WATCH_SPARK_FLASH_DURATION_SEC) flashAge = -1f
                 }
                 var i = 0
                 while (i < liveCount) {
@@ -1082,21 +1223,29 @@ fun WatchParticleOverlay(
         val h = size.height
         val d = density
 
-        if (flashAge >= 0f) {
-            val t = (flashAge / 0.48f).coerceIn(0f, 1f)
-            val a = (1f - t) * (1f - t) * 0.46f
-            val r = min(w, h) * (0.28f + t * 0.44f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to WatchSparkHot.copy(alpha = a),
-                    0.42f to WatchSparkAmber.copy(alpha = a * 0.56f),
-                    1f to Color.Transparent,
-                    center = Offset(w * 0.5f, h * 0.5f),
-                    radius = r.coerceAtLeast(16f)
-                ),
-                radius = r.coerceAtLeast(16f),
-                center = Offset(w * 0.5f, h * 0.5f)
-            )
+        if (flashAge >= 0f && w > 0f && h > 0f) {
+            val t = (flashAge / WATCH_SPARK_FLASH_DURATION_SEC).coerceIn(0f, 1f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && flashShader != null && flashBrush != null) {
+                flashShader.setFloatUniform("iResolution", w, h)
+                flashShader.setFloatUniform("uOrigin", 0.14f, 0.39f, 0.86f, 0.57f)
+                flashShader.setFloatUniform("uProgress", t)
+                flashShader.setFloatUniform("uSeed", flashSeed)
+                drawRect(brush = flashBrush)
+            } else {
+                val a = (1f - t) * (1f - t) * 0.46f
+                val r = min(w, h) * (0.30f + t * 0.46f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to WatchSparkChampagne.copy(alpha = a),
+                        0.45f to WatchSparkAmber.copy(alpha = a * 0.58f),
+                        1f to Color.Transparent,
+                        center = Offset(w * 0.5f, h * 0.48f),
+                        radius = r.coerceAtLeast(16f)
+                    ),
+                    radius = r.coerceAtLeast(16f),
+                    center = Offset(w * 0.5f, h * 0.48f)
+                )
+            }
         }
 
         for (s in streamers) {
@@ -1200,6 +1349,11 @@ fun WatchParticleOverlay(
                         }
                         else -> drawRect(color, Offset(-pw * 0.5f, -ph * 0.5f), Size(pw, ph))
                     }
+                    if (glint) {
+                        val arm = pw * 0.92f
+                        drawLine(Color.White.copy(alpha = alpha * 0.85f), Offset(-arm, 0f), Offset(arm, 0f), strokeWidth = 1.1f * d, cap = StrokeCap.Round)
+                        drawLine(Color.White.copy(alpha = alpha * 0.85f), Offset(0f, -arm), Offset(0f, arm), strokeWidth = 1.1f * d, cap = StrokeCap.Round)
+                    }
                 }
             } else {
                 val base = watchSparkColor(life)
@@ -1224,16 +1378,18 @@ fun WatchParticleOverlay(
                     val shY = py - uy * len * 0.14f
                     val tailX = px - ux * len
                     val tailY = py - uy * len
+                    val haloColor = lerp(WatchSparkGold, WatchSparkAmber, life)
                     shapePath.rewind()
                     shapePath.moveTo(tipX, tipY)
-                    shapePath.lineTo(shX + nx * hw * 2.9f, shY + ny * hw * 2.9f)
+                    shapePath.lineTo(shX + nx * hw * 3.1f, shY + ny * hw * 3.1f)
                     shapePath.lineTo(tailX, tailY)
-                    shapePath.lineTo(shX - nx * hw * 2.9f, shY - ny * hw * 2.9f)
+                    shapePath.lineTo(shX - nx * hw * 3.1f, shY - ny * hw * 3.1f)
                     shapePath.close()
                     drawPath(
                         path = shapePath,
                         brush = Brush.linearGradient(
-                            0f to WatchSparkAmber.copy(alpha = alpha * 0.52f),
+                            0f to haloColor.copy(alpha = alpha * 0.50f),
+                            0.45f to WatchSparkCrimson.copy(alpha = alpha * 0.24f),
                             1f to Color.Transparent,
                             start = Offset(tipX, tipY),
                             end = Offset(tailX, tailY)
@@ -1249,7 +1405,7 @@ fun WatchParticleOverlay(
                         path = shapePath,
                         brush = Brush.linearGradient(
                             0f to WatchSparkHot.copy(alpha = alpha),
-                            0.32f to base.copy(alpha = alpha),
+                            0.28f to base.copy(alpha = alpha),
                             1f to base.copy(alpha = 0f),
                             start = Offset(tipX, tipY),
                             end = Offset(tailX, tailY)

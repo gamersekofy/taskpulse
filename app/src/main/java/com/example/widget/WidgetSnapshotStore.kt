@@ -57,7 +57,8 @@ data class WidgetFocusItemSnapshot(
     val hasNextSlot: Boolean,
     val scheduleDayKey: String = "",
     val scheduleDayLabel: String = "",
-    val scheduleDayIsOverdue: Boolean = false
+    val scheduleDayIsOverdue: Boolean = false,
+    val priorityKey: String = WorkPriority.MEDIUM.name
 ) {
     val isRunning: Boolean
         get() = status == WorkStatus.IN_PROGRESS.name && sessionStartedAtMillis > 0L
@@ -73,6 +74,9 @@ data class WidgetFocusItemSnapshot(
 
     val projectColor: ProjectColor
         get() = ProjectColor.safeValueOf(projectColorKey)
+
+    val priority: WorkPriority
+        get() = WorkPriority.safeValueOf(priorityKey)
 
     fun livePhaseRemainingSeconds(nowMillis: Long): Long {
         val delta = if (isRunning) ((nowMillis - sessionStartedAtMillis) / 1000L).coerceAtLeast(0L) else 0L
@@ -326,7 +330,8 @@ object WidgetSnapshotCodec {
             deadlineMillis = item.deadlineMillis.coerceAtLeast(0L),
             overallFraction = item.liveProgressFraction(nowMillis),
             totalMinutes = item.totalPomodoroMinutes,
-            hasNextSlot = snap.nextSlot != null
+            hasNextSlot = snap.nextSlot != null,
+            priorityKey = item.priorityEnum.name
         )
     }
 
@@ -424,6 +429,7 @@ object WidgetSnapshotCodec {
         if (item.scheduleDayKey.isNotEmpty()) put("scheduleDayKey", item.scheduleDayKey)
         if (item.scheduleDayLabel.isNotEmpty()) put("scheduleDayLabel", item.scheduleDayLabel)
         if (item.scheduleDayIsOverdue) put("scheduleDayIsOverdue", true)
+        if (item.priorityKey != WorkPriority.MEDIUM.name) put("priorityKey", item.priorityKey)
     }
 
     private fun decodeItem(obj: JSONObject): WidgetFocusItemSnapshot = WidgetFocusItemSnapshot(
@@ -448,7 +454,8 @@ object WidgetSnapshotCodec {
         hasNextSlot = obj.optBoolean("hasNextSlot", false),
         scheduleDayKey = obj.optString("scheduleDayKey", ""),
         scheduleDayLabel = obj.optString("scheduleDayLabel", ""),
-        scheduleDayIsOverdue = obj.optBoolean("scheduleDayIsOverdue", false)
+        scheduleDayIsOverdue = obj.optBoolean("scheduleDayIsOverdue", false),
+        priorityKey = obj.optString("priorityKey", WorkPriority.MEDIUM.name)
     )
 }
 
@@ -520,7 +527,8 @@ object WidgetSnapshotStore {
             deadlineMillis = activeItem.deadlineMillis.coerceAtLeast(0L),
             overallFraction = activeItem.liveProgressFraction(now),
             totalMinutes = activeItem.totalPomodoroMinutes,
-            hasNextSlot = snap.nextSlot != null
+            hasNextSlot = snap.nextSlot != null,
+            priorityKey = activeItem.priorityEnum.name
         )
         val updatedToday = existing.todayAgendaItems.map { item ->
             if (item.id == updatedHero.id) updatedHero else item

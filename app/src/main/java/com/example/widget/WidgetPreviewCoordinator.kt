@@ -22,7 +22,7 @@ private val Context.widgetPreviewPrefs: DataStore<Preferences> by preferencesDat
 
 object WidgetPreviewCoordinator {
     private const val TAG = "WidgetPreviewCoord"
-    private const val PREVIEW_SCHEMA_VERSION = 4
+    internal const val PREVIEW_SCHEMA_VERSION = 5
     private const val PUBLISH_COOLDOWN_MS = 45L * 60L * 1000L
 
     private val KEY_SCHEMA_VERSION = intPreferencesKey("preview_schema_version")

@@ -74,6 +74,7 @@ class QuickCaptureGlanceWidget : GlanceAppWidget() {
 
 @Composable
 private fun QuickCaptureWidgetRoot() {
+    val palette = rememberExpressiveWidgetPalette()
     val context = LocalContext.current
     val size = LocalSize.current
     val isTall = size.height >= 96.dp
@@ -90,9 +91,9 @@ private fun QuickCaptureWidgetRoot() {
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(GlanceTheme.colors.widgetBackground)
+            .background(palette.canvas)
             .cornerRadius(R.dimen.widget_corner_radius)
-            .padding(horizontal = 12.dp, vertical = if (isTall) 12.dp else 8.dp),
+            .padding(horizontal = 12.dp, vertical = if (isTall) 12.dp else 7.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -100,13 +101,13 @@ private fun QuickCaptureWidgetRoot() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isTall) {
-                WidgetBrandRow(
+                ExpressiveWidgetHeader(
                     title = "Quick add",
-                    trailingChip = null,
-                    showRefresh = false,
-                    iconRes = R.drawable.ic_widget_sparkle
+                    iconRes = R.drawable.ic_widget_sparkle,
+                    palette = palette,
+                    showRefresh = false
                 )
-                Spacer(modifier = GlanceModifier.height(8.dp))
+                Spacer(modifier = GlanceModifier.height(10.dp))
             }
 
             Row(
@@ -116,25 +117,33 @@ private fun QuickCaptureWidgetRoot() {
                 Row(
                     modifier = GlanceModifier
                         .defaultWeight()
-                        .height(40.dp)
-                        .background(GlanceTheme.colors.secondaryContainer)
+                        .height(42.dp)
+                        .background(palette.pillRowSurface)
                         .cornerRadius(100.dp)
                         .clickable(actionStartActivity(quickCaptureIntent))
-                        .padding(horizontal = 12.dp),
+                        .padding(start = 8.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        provider = ImageProvider(R.drawable.ic_widget_sparkle),
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
-                        modifier = GlanceModifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = GlanceModifier
+                            .size(28.dp)
+                            .background(palette.primaryContainer)
+                            .cornerRadius(100.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            provider = ImageProvider(R.drawable.ic_widget_sparkle),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(palette.onPrimaryContainer),
+                            modifier = GlanceModifier.size(16.dp)
+                        )
+                    }
                     Spacer(modifier = GlanceModifier.width(8.dp))
                     Text(
-                        text = "Add a task...",
+                        text = "Add a task…",
                         style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 12.sp,
+                            color = palette.onSurfaceVariant,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         ),
                         maxLines = 1
@@ -146,20 +155,23 @@ private fun QuickCaptureWidgetRoot() {
                     label = "New",
                     iconRes = R.drawable.ic_widget_add,
                     onClick = actionStartActivity(newWorkItemIntent),
-                    backgroundColor = GlanceTheme.colors.primaryContainer,
-                    contentColor = GlanceTheme.colors.onPrimaryContainer
+                    backgroundColor = palette.primary,
+                    contentColor = palette.onPrimary,
+                    height = 42.dp
                 )
             }
 
             if (isTall) {
-                Spacer(modifier = GlanceModifier.height(6.dp))
+                Spacer(modifier = GlanceModifier.height(8.dp))
                 Text(
-                    text = "Tap to add quickly, or New for details",
+                    text = "Tap to capture quickly, or New for details",
                     style = TextStyle(
-                        color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 11.sp
+                        color = palette.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     ),
-                    maxLines = 1
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(horizontal = 4.dp)
                 )
             }
         }

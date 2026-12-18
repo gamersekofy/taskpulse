@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -10,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,9 +86,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -277,7 +281,17 @@ fun ProjectsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
         val effects = LocalVisualEffectsConfig.current
-        val paneBg = if (effects.auroraBackdrop) Color.Transparent else MaterialTheme.colorScheme.background
+        val darkTheme = LocalIsDarkTheme.current
+        val colorScheme = MaterialTheme.colorScheme
+        val paneBg = if (effects.auroraBackdrop) Color.Transparent else colorScheme.background
+        val frostedBaseTint = remember(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, darkTheme) {
+            lerp(
+                colorScheme.surfaceContainerLow,
+                colorScheme.primaryContainer,
+                if (darkTheme) 0.18f else 0.14f
+            )
+        }
+        val frostedMaxAlpha = if (darkTheme) 0.80f else 0.86f
         val twoPaneBackProgress = remember { Animatable(0f) }
         val singlePaneBackProgress = remember { Animatable(0f) }
         var singlePaneBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -459,11 +473,17 @@ fun ProjectsScreen(
                     }
             ) {
                 if (!showingDetail && activeViewingArchived && archivedBackP > 0.001f) {
+                    val archivedPeekBlur = if (effects.auroraBackdrop && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        ((1f - archivedBackP) * 9f).coerceIn(0f, 9f).dp
+                    } else {
+                        0.dp
+                    }
                     Surface(
                         color = paneBg,
                         contentColor = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(if (archivedPeekBlur > 0.25.dp) Modifier.blur(archivedPeekBlur) else Modifier)
                             .graphicsLayer {
                                 val s = 0.94f + 0.06f * archivedBackP
                                 scaleX = s
@@ -495,26 +515,52 @@ fun ProjectsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.24f * (1f - archivedBackP)))
+                            .background(
+                                Color.Black.copy(
+                                    alpha = (if (effects.auroraBackdrop) 0.16f else 0.24f) * (1f - archivedBackP)
+                                )
+                            )
                     )
                 }
 
                 if (showListUnderneath) {
                     val revealP = (1f - slide + detailBackP).coerceIn(0f, 1f)
                     val listIsForeground = !showDetailLayer && archivedBackP > 0.001f
-                    val listBg = if (effects.auroraBackdrop && !listIsForeground && jumpBackP <= 0.001f) {
-                        Color.Transparent
+                    val listFrostT = if (listIsForeground) {
+                        (archivedBackP / 0.14f).coerceIn(0f, 1f)
+                    } else if (!showDetailLayer && jumpBackP > 0.001f) {
+                        (jumpBackP / 0.14f).coerceIn(0f, 1f)
                     } else {
-                        MaterialTheme.colorScheme.background
+                        0f
+                    }
+                    val listBg = when {
+                        !effects.auroraBackdrop -> colorScheme.background
+                        listFrostT > 0.001f -> frostedBaseTint.copy(alpha = frostedMaxAlpha * listFrostT)
+                        else -> Color.Transparent
+                    }
+                    val listBorder = if (effects.auroraBackdrop && listIsForeground && listFrostT > 0.05f) {
+                        BorderStroke(
+                            1.dp,
+                            colorScheme.onSurface.copy(alpha = (if (darkTheme) 0.16f else 0.10f) * listFrostT)
+                        )
+                    } else {
+                        null
+                    }
+                    val listPeekBlur = if (showDetailLayer && effects.auroraBackdrop && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        ((1f - revealP) * 10f).coerceIn(0f, 10f).dp
+                    } else {
+                        0.dp
                     }
                     val listCorner = if (listIsForeground) (28f * archivedBackP).dp else 0.dp
                     Surface(
                         color = listBg,
                         contentColor = MaterialTheme.colorScheme.onBackground,
                         shape = RoundedCornerShape(listCorner),
+                        border = listBorder,
                         shadowElevation = if (listIsForeground) 12.dp else 0.dp,
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(if (listPeekBlur > 0.25.dp) Modifier.blur(listPeekBlur) else Modifier)
                             .graphicsLayer {
                                 if (showDetailLayer) {
                                     val s = 0.94f + 0.06f * revealP
@@ -559,24 +605,43 @@ fun ProjectsScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.28f * (1f - revealP)))
+                                .background(
+                                    Color.Black.copy(
+                                        alpha = (if (effects.auroraBackdrop) 0.16f else 0.28f) * (1f - revealP)
+                                    )
+                                )
                         )
                     }
                 }
 
                 if (showDetailLayer) {
                     val isDraggingBack = detailBackP > 0.001f
-                    val detailBg = if (effects.auroraBackdrop && !isDetailAnimating && !isDraggingBack && jumpBackP <= 0.001f) {
-                        Color.Transparent
+                    val detailFrostT = when {
+                        isDetailAnimating -> 1f
+                        isDraggingBack -> (detailBackP / 0.14f).coerceIn(0f, 1f)
+                        jumpBackP > 0.001f -> (jumpBackP / 0.14f).coerceIn(0f, 1f)
+                        else -> 0f
+                    }
+                    val detailBg = when {
+                        !effects.auroraBackdrop -> colorScheme.background
+                        detailFrostT > 0.001f -> frostedBaseTint.copy(alpha = frostedMaxAlpha * detailFrostT)
+                        else -> Color.Transparent
+                    }
+                    val detailBorder = if (effects.auroraBackdrop && (isDraggingBack || isDetailAnimating) && detailFrostT > 0.05f) {
+                        BorderStroke(
+                            1.dp,
+                            colorScheme.onSurface.copy(alpha = (if (darkTheme) 0.16f else 0.10f) * detailFrostT)
+                        )
                     } else {
-                        MaterialTheme.colorScheme.background
+                        null
                     }
                     val detailCorner = if (isDraggingBack) (28f * detailBackP).dp else 0.dp
                     Surface(
                         color = detailBg,
                         contentColor = MaterialTheme.colorScheme.onBackground,
                         shape = RoundedCornerShape(detailCorner),
-                        shadowElevation = if (isDraggingBack || isDetailAnimating) 12.dp else 0.dp,
+                        border = detailBorder,
+                        shadowElevation = if (isDraggingBack || isDetailAnimating) 14.dp else 0.dp,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -592,7 +657,7 @@ fun ProjectsScreen(
                                 translationX = baseTx + dragTx
                                 alpha = 1f
                                 shape = RoundedCornerShape(detailCorner)
-                                clip = isDraggingBack
+                                clip = isDraggingBack || isDetailAnimating
                             }
                     ) {
                         ProjectDetailPane(

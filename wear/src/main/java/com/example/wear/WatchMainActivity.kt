@@ -74,7 +74,9 @@ import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchViewModel
 import com.example.wear.ui.components.LocalWatchEdgeBlurEnabled
 import com.example.wear.ui.components.LocalWatchVisualEffectsConfig
+import com.example.wear.ui.components.WATCH_SPARK_DELAY_MS
 import com.example.wear.ui.components.WatchDateTimePicker
+import com.example.wear.ui.components.WatchParticleKind
 import com.example.wear.ui.components.WatchParticleOverlay
 import com.example.wear.ui.components.WatchRandomTaskSpotlightOverlay
 import com.example.wear.ui.components.WatchTopEdgeBlurHost
@@ -102,6 +104,7 @@ import com.example.wear.ui.theme.LocalWatchStepperVisibilityReporter
 import com.example.wear.ui.theme.TaskPulseWearTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -412,7 +415,14 @@ private fun WatchAppRoot(
     LaunchedEffect(watchViewModel, visualEffects.confettiAndSparks, reducedMotion, isAmbient) {
         watchViewModel.particleEvents.collect { kind ->
             if (visualEffects.confettiAndSparks && !reducedMotion && !isAmbient) {
-                particleController.emit(kind)
+                if (kind == WatchParticleKind.DELETE_SPARKS) {
+                    launch {
+                        delay(WATCH_SPARK_DELAY_MS)
+                        particleController.emit(kind)
+                    }
+                } else {
+                    particleController.emit(kind)
+                }
             }
         }
     }

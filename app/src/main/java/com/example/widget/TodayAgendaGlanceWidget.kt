@@ -1,6 +1,7 @@
 package com.example.widget
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -12,7 +13,6 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
-import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -20,6 +20,7 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.PreviewSizeMode
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity as actionStartActivityIntent
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
@@ -42,6 +43,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.PomodoroPhase
 import com.example.data.ProjectColor
+import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.TimeFormatting
@@ -88,7 +90,8 @@ class TodayAgendaGlanceWidget : GlanceAppWidget() {
                 deadlineMillis = now + 21_600_000L,
                 overallFraction = 0.25f,
                 totalMinutes = 55L,
-                hasNextSlot = true
+                hasNextSlot = true,
+                priorityKey = WorkPriority.HIGH.name
             ),
             WidgetFocusItemSnapshot(
                 id = "today_preview_2",
@@ -109,7 +112,8 @@ class TodayAgendaGlanceWidget : GlanceAppWidget() {
                 deadlineMillis = 0L,
                 overallFraction = 0f,
                 totalMinutes = 25L,
-                hasNextSlot = false
+                hasNextSlot = false,
+                priorityKey = WorkPriority.MEDIUM.name
             )
         )
         val previewState = TaskPulseWidgetState(
@@ -160,18 +164,25 @@ private fun TodayAgendaWidgetRoot(
         return
     }
 
+    val palette = rememberExpressiveWidgetPalette()
     val size = LocalSize.current
     val isCompact = size.width < 220.dp || size.height < 145.dp
+    val showSeparateHeader = size.height >= 195.dp
     val context = LocalContext.current
     val is24Hour = TimeFormatting.is24Hour(context)
     val nowMillis = System.currentTimeMillis()
 
+    val quickCaptureIntent = Intent(context, MainActivity::class.java).apply {
+        action = MainActivity.ACTION_QUICK_CAPTURE
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(GlanceTheme.colors.widgetBackground)
+            .background(palette.canvas)
             .cornerRadius(R.dimen.widget_corner_radius)
-            .padding(14.dp)
+            .padding(horizontal = if (isCompact) 12.dp else 14.dp, vertical = 12.dp)
     ) {
         if (!state.isSignedIn) {
             SignedOutWidgetContent(
@@ -181,77 +192,94 @@ private fun TodayAgendaWidgetRoot(
             return@Box
         }
 
-        val ratio = if (state.todayTotalCount > 0) {
+        val hasTasks = state.todayTotalCount > 0
+        val ratio = if (hasTasks) {
             (state.todayDoneCount.toFloat() / state.todayTotalCount.toFloat()).coerceIn(0f, 1f)
         } else {
             0f
         }
         val pct = (ratio * 100f).roundToInt()
 
-        Column(modifier = GlanceModifier.fillMaxSize()) {
-            WidgetBrandRow(
-                title = "Today",
-                trailingChip = if (state.todayTotalCount > 0) {
-                    "$pct% • ${state.todayDoneCount}/${state.todayTotalCount}"
-                } else {
-                    "No tasks today"
-                },
-                showRefresh = !isPreview
+        if (isCompact) {
+            TodayCompactHeroContent(
+                doneCount = state.todayDoneCount,
+                totalCount = state.todayTotalCount,
+                plannedMinutes = state.todayPlannedMinutes,
+                ratio = ratio,
+                pct = pct,
+                hasTasks = hasTasks,
+                palette = palette
             )
+            return@Box
+        }
 
-            Spacer(modifier = GlanceModifier.height(8.dp))
-            WidgetOutlinedProgressBar(
-                progress = ratio,
-                accentColor = GlanceTheme.colors.tertiary,
-                outlineColor = GlanceTheme.colors.tertiary,
-                trackColor = GlanceTheme.colors.surface
-            )
-
-            Spacer(modifier = GlanceModifier.height(6.dp))
-            Text(
-                text = if (state.todayPlannedMinutes > 0L) {
-                    "${TimeFormatting.formatMinutesCompact(state.todayPlannedMinutes)} planned remaining today"
-                } else if (state.todayTotalCount > 0) {
-                    "All of today's scheduled work complete!"
-                } else {
-                    "Schedule work for today or add a quick task"
-                },
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                maxLines = 1
-            )
-
-            val visibleTodayItems = if (state.hideOverdueInToday) {
-                state.todayAgendaItems.filterNot {
-                    SharedWorkspaceFilter.isWorkItemOverdue(
-                        status = it.status,
-                        scheduledStartMillis = it.scheduledStartMillis,
-                        deadlineMillis = it.deadlineMillis,
-                        nowMillis = nowMillis
-                    )
-                }
-            } else {
-                state.todayAgendaItems
+        val visibleTodayItems = if (state.hideOverdueInToday) {
+            state.todayAgendaItems.filterNot {
+                SharedWorkspaceFilter.isWorkItemOverdue(
+                    status = it.status,
+                    scheduledStartMillis = it.scheduledStartMillis,
+                    deadlineMillis = it.deadlineMillis,
+                    nowMillis = nowMillis
+                )
             }
+        } else {
+            state.todayAgendaItems
+        }
+
+        Column(modifier = GlanceModifier.fillMaxSize()) {
+            if (showSeparateHeader) {
+                ExpressiveWidgetHeader(
+                    title = "Today",
+                    iconRes = R.drawable.ic_widget_check,
+                    palette = palette,
+                    badgeText = if (hasTasks) "$pct%" else "Clear",
+                    showRefresh = !isPreview,
+                    refreshContentDescription = "Refresh today's agenda",
+                    trailingAction = {
+                        ExpressiveQuickAddButton(
+                            palette = palette,
+                            onClick = if (!isPreview) actionStartActivityIntent(quickCaptureIntent) else null,
+                            size = 30.dp,
+                            cornerRadius = 10.dp
+                        )
+                    }
+                )
+                Spacer(modifier = GlanceModifier.height(8.dp))
+            }
+
+            TodayHeroProgressCard(
+                doneCount = state.todayDoneCount,
+                totalCount = state.todayTotalCount,
+                plannedMinutes = state.todayPlannedMinutes,
+                ratio = ratio,
+                pct = pct,
+                hasTasks = hasTasks,
+                inlineControls = !showSeparateHeader,
+                showInteractiveControls = !isPreview,
+                quickCaptureIntent = quickCaptureIntent,
+                palette = palette
+            )
+
             Spacer(modifier = GlanceModifier.height(8.dp))
             if (visibleTodayItems.isEmpty()) {
                 Box(
                     modifier = GlanceModifier
                         .fillMaxWidth()
                         .defaultWeight()
-                        .background(GlanceTheme.colors.secondaryContainer)
-                        .cornerRadius(16.dp)
+                        .background(palette.emptyCardSurface)
+                        .cornerRadius(22.dp)
                         .clickable(actionStartActivity<MainActivity>())
-                        .padding(12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Text(
-                        text = "Open TaskPulse to plan Today's agenda",
+                        text = if (hasTasks) {
+                            "All of today's visible tasks are done!"
+                        } else {
+                            "Open TaskPulse to plan Today's agenda"
+                        },
                         style = TextStyle(
-                            color = GlanceTheme.colors.onSecondaryContainer,
+                            color = palette.onSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         ),
@@ -271,7 +299,8 @@ private fun TodayAgendaWidgetRoot(
                         TodayAgendaRow(
                             item = item,
                             nowMillis = nowMillis,
-                            is24Hour = is24Hour
+                            is24Hour = is24Hour,
+                            palette = palette
                         )
                     }
                 }
@@ -281,10 +310,211 @@ private fun TodayAgendaWidgetRoot(
 }
 
 @Composable
+private fun TodayCompactHeroContent(
+    doneCount: Int,
+    totalCount: Int,
+    plannedMinutes: Long,
+    ratio: Float,
+    pct: Int,
+    hasTasks: Boolean,
+    palette: ExpressiveWidgetPalette
+) {
+    val cardBg = if (hasTasks) palette.primaryContainer else palette.emptyCardSurface
+    val primaryText = if (hasTasks) palette.onPrimaryContainer else palette.onSurface
+    val secondaryText = if (hasTasks) palette.onPrimaryContainer else palette.onSurfaceVariant
+
+    Row(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(cardBg)
+            .cornerRadius(26.dp)
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ExpressiveArcGauge(
+            progress = ratio,
+            hasTasks = hasTasks,
+            palette = palette,
+            size = 54.dp,
+            stroke = 6.dp
+        )
+        Spacer(modifier = GlanceModifier.width(10.dp))
+        Column(modifier = GlanceModifier.defaultWeight()) {
+            Text(
+                text = "Today",
+                style = TextStyle(
+                    color = secondaryText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1
+            )
+            if (hasTasks) {
+                Text(
+                    text = "$doneCount/$totalCount",
+                    style = TextStyle(
+                        color = primaryText,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1
+                )
+                Text(
+                    text = if (plannedMinutes > 0L) {
+                        "$pct% • ${TimeFormatting.formatMinutesCompact(plannedMinutes)}"
+                    } else {
+                        "$pct% done"
+                    },
+                    style = TextStyle(
+                        color = secondaryText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    maxLines = 1
+                )
+            } else {
+                Text(
+                    text = "All clear",
+                    style = TextStyle(
+                        color = primaryText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1
+                )
+                Text(
+                    text = "Tap to plan",
+                    style = TextStyle(
+                        color = secondaryText,
+                        fontSize = 11.sp
+                    ),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayHeroProgressCard(
+    doneCount: Int,
+    totalCount: Int,
+    plannedMinutes: Long,
+    ratio: Float,
+    pct: Int,
+    hasTasks: Boolean,
+    inlineControls: Boolean,
+    showInteractiveControls: Boolean,
+    quickCaptureIntent: Intent,
+    palette: ExpressiveWidgetPalette
+) {
+    val cardBg = if (hasTasks) palette.primaryContainer else palette.emptyCardSurface
+    val primaryText = if (hasTasks) palette.onPrimaryContainer else palette.onSurface
+    val secondaryText = if (hasTasks) palette.onPrimaryContainer else palette.onSurfaceVariant
+    val arcSize = if (inlineControls) 52.dp else 62.dp
+
+    Row(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .background(cardBg)
+            .cornerRadius(24.dp)
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(horizontal = 14.dp, vertical = if (inlineControls) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ExpressiveArcGauge(
+            progress = ratio,
+            hasTasks = hasTasks,
+            palette = palette,
+            size = arcSize,
+            stroke = if (inlineControls) 5.5.dp else 6.5.dp
+        )
+        Spacer(modifier = GlanceModifier.width(12.dp))
+        Column(modifier = GlanceModifier.defaultWeight()) {
+            if (hasTasks) {
+                val headline = if (inlineControls) {
+                    "Today • $doneCount/$totalCount"
+                } else {
+                    "$doneCount/$totalCount • $pct%"
+                }
+                Text(
+                    text = headline,
+                    style = TextStyle(
+                        color = primaryText,
+                        fontSize = if (inlineControls) 16.sp else 19.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1
+                )
+                val noun = if (totalCount == 1) "task" else "tasks"
+                val detail = when {
+                    plannedMinutes > 0L && inlineControls ->
+                        "$pct% • ${TimeFormatting.formatMinutesCompact(plannedMinutes)} left"
+                    plannedMinutes > 0L ->
+                        "${TimeFormatting.formatMinutesCompact(plannedMinutes)} planned left"
+                    else -> "All $totalCount $noun complete!"
+                }
+                Text(
+                    text = detail,
+                    style = TextStyle(
+                        color = secondaryText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    maxLines = 1
+                )
+            } else {
+                Text(
+                    text = if (inlineControls) "Today • All clear" else "All clear today",
+                    style = TextStyle(
+                        color = primaryText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1
+                )
+                Text(
+                    text = "Schedule work or tap + to add",
+                    style = TextStyle(
+                        color = secondaryText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    maxLines = 1
+                )
+            }
+        }
+        if (inlineControls) {
+            if (showInteractiveControls) {
+                Spacer(modifier = GlanceModifier.width(6.dp))
+                ExpressiveIconCircle(
+                    iconRes = R.drawable.ic_widget_refresh,
+                    contentDescription = "Refresh today's agenda",
+                    onClick = actionRunCallback<RefreshWidgetAction>(),
+                    backgroundColor = palette.iconButtonSurface,
+                    iconColor = primaryText,
+                    visualSize = 28.dp,
+                    iconSize = 15.dp
+                )
+            }
+            Spacer(modifier = GlanceModifier.width(5.dp))
+            ExpressiveQuickAddButton(
+                palette = palette,
+                onClick = if (showInteractiveControls) actionStartActivityIntent(quickCaptureIntent) else null,
+                size = 30.dp,
+                cornerRadius = 10.dp
+            )
+        }
+    }
+}
+
+@Composable
 private fun TodayAgendaRow(
     item: WidgetFocusItemSnapshot,
     nowMillis: Long,
-    is24Hour: Boolean
+    is24Hour: Boolean,
+    palette: ExpressiveWidgetPalette
 ) {
     val isOverdue = !item.isDone && SharedWorkspaceFilter.isWorkItemOverdue(
         status = item.status,
@@ -315,70 +545,12 @@ private fun TodayAgendaRow(
         else -> "${item.projectName} • ${TimeFormatting.formatMinutesCompact(item.totalMinutes)}"
     }
 
-    Column(modifier = GlanceModifier.fillMaxWidth()) {
-        Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .background(
-                    when {
-                        item.isDone -> GlanceTheme.colors.surfaceVariant
-                        isOverdue -> GlanceTheme.colors.errorContainer
-                        else -> GlanceTheme.colors.secondaryContainer
-                    }
-                )
-                .cornerRadius(14.dp)
-                .clickable(actionStartActivity<MainActivity>())
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = GlanceModifier.defaultWeight()) {
-                Text(
-                    text = item.title,
-                    style = TextStyle(
-                        color = when {
-                            item.isDone -> GlanceTheme.colors.onSurfaceVariant
-                            isOverdue -> GlanceTheme.colors.onErrorContainer
-                            else -> GlanceTheme.colors.onSecondaryContainer
-                        },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    maxLines = 1
-                )
-                Text(
-                    text = subline,
-                    style = TextStyle(
-                        color = if (isOverdue) GlanceTheme.colors.error else GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 11.sp
-                    ),
-                    maxLines = 1
-                )
-            }
-            if (!item.isDone) {
-                Spacer(modifier = GlanceModifier.width(6.dp))
-                WidgetCircleIconButton(
-                    iconRes = if (item.isRunning) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-                    contentDescription = if (item.isRunning) "Pause ${item.title}" else "Start ${item.title}",
-                    onClick = actionRunCallback<StartOrPauseWidgetAction>(
-                        actionParametersOf(KEY_WIDGET_ITEM_ID to item.id)
-                    ),
-                    backgroundColor = GlanceTheme.colors.primaryContainer,
-                    iconColor = GlanceTheme.colors.onPrimaryContainer,
-                    visualSize = 30.dp
-                )
-                Spacer(modifier = GlanceModifier.width(4.dp))
-                WidgetCircleIconButton(
-                    iconRes = R.drawable.ic_widget_check,
-                    contentDescription = "Complete ${item.title}",
-                    onClick = actionRunCallback<CompleteItemWidgetAction>(
-                        actionParametersOf(KEY_WIDGET_ITEM_ID to item.id)
-                    ),
-                    backgroundColor = GlanceTheme.colors.tertiaryContainer,
-                    iconColor = GlanceTheme.colors.onTertiaryContainer,
-                    visualSize = 30.dp
-                )
-            }
-        }
-        Spacer(modifier = GlanceModifier.height(6.dp))
-    }
+    ExpressiveTaskPillRow(
+        item = item,
+        subline = subline,
+        isOverdue = isOverdue,
+        showCompleteRing = true,
+        showPlayButton = true,
+        palette = palette
+    )
 }

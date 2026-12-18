@@ -9,15 +9,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
-import androidx.glance.Image
-import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
-import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -25,7 +21,6 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.PreviewSizeMode
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity as actionStartActivityIntent
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
@@ -43,8 +38,6 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
-import androidx.glance.semantics.contentDescription
-import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -52,6 +45,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.PomodoroPhase
 import com.example.data.ProjectColor
+import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.TimeFormatting
@@ -125,7 +119,8 @@ class TaskListGlanceWidget : GlanceAppWidget() {
                 deadlineMillis = now + 21_600_000L,
                 overallFraction = 0f,
                 totalMinutes = 55L,
-                hasNextSlot = true
+                hasNextSlot = true,
+                priorityKey = WorkPriority.HIGH.name
             ),
             WidgetFocusItemSnapshot(
                 id = "tasklist_preview_2",
@@ -146,7 +141,8 @@ class TaskListGlanceWidget : GlanceAppWidget() {
                 deadlineMillis = now + 86_400_000L,
                 overallFraction = 0f,
                 totalMinutes = 55L,
-                hasNextSlot = true
+                hasNextSlot = true,
+                priorityKey = WorkPriority.MEDIUM.name
             )
         )
         val previewState = TaskPulseWidgetState(
@@ -201,6 +197,7 @@ private fun TaskListWidgetRoot(
         return
     }
 
+    val palette = rememberExpressiveWidgetPalette()
     val size = LocalSize.current
     val isCompact = size.width < 220.dp
     val context = LocalContext.current
@@ -228,9 +225,9 @@ private fun TaskListWidgetRoot(
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(GlanceTheme.colors.widgetBackground)
+            .background(palette.canvas)
             .cornerRadius(R.dimen.widget_corner_radius)
-            .padding(14.dp)
+            .padding(horizontal = if (isCompact) 12.dp else 14.dp, vertical = 12.dp)
     ) {
         if (!state.isSignedIn) {
             SignedOutWidgetContent(
@@ -240,211 +237,136 @@ private fun TaskListWidgetRoot(
             return@Box
         }
 
+        val configIntent = if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            Intent(context, TaskListWidgetConfigActivity::class.java).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        } else null
+        val quickCaptureIntent = Intent(context, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_QUICK_CAPTURE
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+        val filterIconRes = when (filter) {
+            TaskListWidgetFilter.INBOX -> R.drawable.ic_widget_bolt
+            TaskListWidgetFilter.TODAY -> R.drawable.ic_widget_check
+            TaskListWidgetFilter.SCHEDULE -> R.drawable.ic_widget_calendar
+        }
+        val countBadge = when {
+            isCompact && visibleItems.isNotEmpty() -> "${visibleItems.size}"
+            isCompact -> null
+            visibleItems.isNotEmpty() -> "${visibleItems.size} open"
+            else -> "Clear"
+        }
+
         Column(modifier = GlanceModifier.fillMaxSize()) {
-            TaskListHeaderRow(
-                filter = filter,
-                count = visibleItems.size,
-                appWidgetId = appWidgetId,
-                isCompact = isCompact,
-                showControls = !isPreview
+            ExpressiveWidgetHeader(
+                title = filter.title,
+                iconRes = filterIconRes,
+                palette = palette,
+                badgeText = countBadge,
+                showRefresh = !isPreview && !isCompact,
+                refreshContentDescription = "Refresh task list",
+                leadingAction = if (!isPreview && configIntent != null) {
+                    {
+                        ExpressiveIconCircle(
+                            iconRes = R.drawable.ic_widget_tune,
+                            contentDescription = "Choose widget view",
+                            onClick = actionStartActivityIntent(configIntent),
+                            backgroundColor = palette.iconButtonSurface,
+                            iconColor = palette.onSurfaceVariant,
+                            visualSize = 28.dp,
+                            iconSize = 15.dp
+                        )
+                    }
+                } else null,
+                trailingAction = {
+                    ExpressiveQuickAddButton(
+                        palette = palette,
+                        onClick = if (!isPreview) actionStartActivityIntent(quickCaptureIntent) else null,
+                        size = 32.dp,
+                        cornerRadius = 11.dp
+                    )
+                }
             )
 
-            Spacer(modifier = GlanceModifier.height(8.dp))
+            Spacer(modifier = GlanceModifier.height(10.dp))
             if (visibleItems.isEmpty()) {
                 Box(
                     modifier = GlanceModifier
                         .fillMaxWidth()
                         .defaultWeight()
-                        .background(GlanceTheme.colors.secondaryContainer)
-                        .cornerRadius(16.dp)
+                        .background(palette.emptyCardSurface)
+                        .cornerRadius(22.dp)
                         .clickable(actionStartActivity<MainActivity>())
-                        .padding(12.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Text(
                         text = filter.emptyHint,
                         style = TextStyle(
-                            color = GlanceTheme.colors.onSecondaryContainer,
+                            color = palette.onSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         ),
                         maxLines = 2
                     )
                 }
-            } else {
-                if (filter == TaskListWidgetFilter.SCHEDULE) {
-                    val scheduleRows = buildTaskListScheduleRows(visibleItems, nowMillis)
-                    LazyColumn(
-                        modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .defaultWeight()
-                    ) {
-                        items(
-                            items = scheduleRows,
-                            itemId = { row -> row.stableId }
-                        ) { row ->
-                            when (row) {
-                                is TaskListScheduleRow.DayHeader -> {
-                                    TaskListScheduleDayHeader(
-                                        label = row.label,
-                                        isOverdue = row.isOverdue,
-                                        isFirst = row.isFirst
-                                    )
-                                }
-                                is TaskListScheduleRow.TaskItem -> {
-                                    TaskListWidgetRow(
-                                        item = row.item,
-                                        filter = filter,
-                                        isCompact = isCompact,
-                                        nowMillis = nowMillis,
-                                        is24Hour = is24Hour
-                                    )
-                                }
+            } else if (filter == TaskListWidgetFilter.SCHEDULE) {
+                val scheduleRows = buildTaskListScheduleRows(visibleItems, nowMillis)
+                LazyColumn(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .defaultWeight()
+                ) {
+                    items(
+                        items = scheduleRows,
+                        itemId = { row -> row.stableId }
+                    ) { row ->
+                        when (row) {
+                            is TaskListScheduleRow.DayHeader -> {
+                                TaskListScheduleDayHeader(
+                                    label = row.label,
+                                    isOverdue = row.isOverdue,
+                                    isFirst = row.isFirst,
+                                    palette = palette
+                                )
+                            }
+                            is TaskListScheduleRow.TaskItem -> {
+                                TaskListWidgetRow(
+                                    item = row.item,
+                                    filter = filter,
+                                    isCompact = isCompact,
+                                    nowMillis = nowMillis,
+                                    is24Hour = is24Hour,
+                                    palette = palette
+                                )
                             }
                         }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .defaultWeight()
-                    ) {
-                        items(
-                            items = visibleItems,
-                            itemId = { item -> item.id.hashCode().toLong() }
-                        ) { item ->
-                            TaskListWidgetRow(
-                                item = item,
-                                filter = filter,
-                                isCompact = isCompact,
-                                nowMillis = nowMillis,
-                                is24Hour = is24Hour
-                            )
-                        }
+                }
+            } else {
+                LazyColumn(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .defaultWeight()
+                ) {
+                    items(
+                        items = visibleItems,
+                        itemId = { item -> item.id.hashCode().toLong() }
+                    ) { item ->
+                        TaskListWidgetRow(
+                            item = item,
+                            filter = filter,
+                            isCompact = isCompact,
+                            nowMillis = nowMillis,
+                            is24Hour = is24Hour,
+                            palette = palette
+                        )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TaskListHeaderRow(
-    filter: TaskListWidgetFilter,
-    count: Int,
-    appWidgetId: Int,
-    isCompact: Boolean,
-    showControls: Boolean
-) {
-    val context = LocalContext.current
-    val configIntent = if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-        Intent(context, TaskListWidgetConfigActivity::class.java).apply {
-            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-    } else null
-    val quickCaptureIntent = Intent(context, MainActivity::class.java).apply {
-        action = MainActivity.ACTION_QUICK_CAPTURE
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-    }
-
-    Row(
-        modifier = GlanceModifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            modifier = GlanceModifier
-                .defaultWeight()
-                .clickable(actionStartActivity<MainActivity>()),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = GlanceModifier
-                    .size(24.dp)
-                    .background(GlanceTheme.colors.primaryContainer)
-                    .cornerRadius(100.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    provider = ImageProvider(
-                        when (filter) {
-                            TaskListWidgetFilter.INBOX -> R.drawable.ic_widget_bolt
-                            TaskListWidgetFilter.TODAY -> R.drawable.ic_widget_check
-                            TaskListWidgetFilter.SCHEDULE -> R.drawable.ic_widget_calendar
-                        }
-                    ),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimaryContainer),
-                    modifier = GlanceModifier.size(15.dp)
-                )
-            }
-            Spacer(modifier = GlanceModifier.width(6.dp))
-            Text(
-                text = filter.title,
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurface,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1
-            )
-            if (!isCompact) {
-                Spacer(modifier = GlanceModifier.width(8.dp))
-                Text(
-                    text = if (count > 0) "$count open" else "Clear",
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    maxLines = 1
-                )
-            }
-        }
-
-        if (showControls && configIntent != null) {
-            WidgetCircleIconButton(
-                iconRes = R.drawable.ic_widget_tune,
-                contentDescription = "Choose widget view",
-                onClick = actionStartActivityIntent(configIntent),
-                backgroundColor = GlanceTheme.colors.surfaceVariant,
-                iconColor = GlanceTheme.colors.onSurfaceVariant,
-                visualSize = 28.dp
-            )
-            Spacer(modifier = GlanceModifier.width(4.dp))
-        }
-        if (showControls && !isCompact) {
-            WidgetCircleIconButton(
-                iconRes = R.drawable.ic_widget_refresh,
-                contentDescription = "Refresh task list",
-                onClick = actionRunCallback<RefreshWidgetAction>(),
-                backgroundColor = GlanceTheme.colors.surfaceVariant,
-                iconColor = GlanceTheme.colors.onSurfaceVariant,
-                visualSize = 28.dp
-            )
-            Spacer(modifier = GlanceModifier.width(4.dp))
-        }
-        Box(
-            modifier = GlanceModifier
-                .size(34.dp)
-                .background(GlanceTheme.colors.primary)
-                .cornerRadius(12.dp)
-                .semantics { this.contentDescription = "Quick add task" }
-                .then(
-                    if (showControls) {
-                        GlanceModifier.clickable(actionStartActivityIntent(quickCaptureIntent))
-                    } else {
-                        GlanceModifier
-                    }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                provider = ImageProvider(R.drawable.ic_widget_add),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimary),
-                modifier = GlanceModifier.size(18.dp)
-            )
         }
     }
 }
@@ -504,23 +426,39 @@ internal fun buildTaskListScheduleRows(
 private fun TaskListScheduleDayHeader(
     label: String,
     isOverdue: Boolean,
-    isFirst: Boolean
+    isFirst: Boolean,
+    palette: ExpressiveWidgetPalette
 ) {
     Column(modifier = GlanceModifier.fillMaxWidth()) {
         if (!isFirst) {
             Spacer(modifier = GlanceModifier.height(6.dp))
         }
-        Text(
-            text = label,
-            style = TextStyle(
-                color = if (isOverdue) GlanceTheme.colors.error else GlanceTheme.colors.primary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            ),
-            maxLines = 1,
-            modifier = GlanceModifier.padding(horizontal = 4.dp, vertical = 2.dp)
-        )
-        Spacer(modifier = GlanceModifier.height(2.dp))
+        Row(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isOverdue) {
+                Box(
+                    modifier = GlanceModifier
+                        .size(6.dp)
+                        .background(palette.error)
+                        .cornerRadius(100.dp)
+                ) {}
+                Spacer(modifier = GlanceModifier.width(5.dp))
+            }
+            Text(
+                text = label,
+                style = TextStyle(
+                    color = if (isOverdue) palette.error else palette.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1
+            )
+        }
+        Spacer(modifier = GlanceModifier.height(3.dp))
     }
 }
 
@@ -530,7 +468,8 @@ private fun TaskListWidgetRow(
     filter: TaskListWidgetFilter,
     isCompact: Boolean,
     nowMillis: Long,
-    is24Hour: Boolean
+    is24Hour: Boolean,
+    palette: ExpressiveWidgetPalette
 ) {
     val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(
         status = item.status,
@@ -566,92 +505,13 @@ private fun TaskListWidgetRow(
         else -> "${item.projectName} • $timeDetail"
     }
 
-    val rowBg = if (isOverdue && filter != TaskListWidgetFilter.INBOX) {
-        GlanceTheme.colors.errorContainer
-    } else {
-        GlanceTheme.colors.secondaryContainer
-    }
-    val titleColor = if (isOverdue && filter != TaskListWidgetFilter.INBOX) {
-        GlanceTheme.colors.onErrorContainer
-    } else {
-        GlanceTheme.colors.onSecondaryContainer
-    }
-    val subColor = if (isOverdue && filter != TaskListWidgetFilter.INBOX) {
-        GlanceTheme.colors.error
-    } else {
-        GlanceTheme.colors.onSurfaceVariant
-    }
-
-    Column(modifier = GlanceModifier.fillMaxWidth()) {
-        Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .background(rowBg)
-                .cornerRadius(14.dp)
-                .clickable(actionStartActivity<MainActivity>())
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = GlanceModifier
-                    .size(28.dp)
-                    .background(GlanceTheme.colors.surface)
-                    .cornerRadius(14.dp)
-                    .semantics {
-                        this.contentDescription = "Complete ${item.title}"
-                    }
-                    .clickable(
-                        actionRunCallback<CompleteItemWidgetAction>(
-                            actionParametersOf(KEY_WIDGET_ITEM_ID to item.id)
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    provider = ImageProvider(R.drawable.ic_widget_check),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
-                    modifier = GlanceModifier.size(15.dp)
-                )
-            }
-
-            Spacer(modifier = GlanceModifier.width(8.dp))
-
-            Column(modifier = GlanceModifier.defaultWeight()) {
-                Text(
-                    text = item.title,
-                    style = TextStyle(
-                        color = titleColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    maxLines = 1
-                )
-                Text(
-                    text = subline,
-                    style = TextStyle(
-                        color = subColor,
-                        fontSize = 11.sp,
-                        fontWeight = if (isOverdue) FontWeight.Bold else FontWeight.Medium
-                    ),
-                    maxLines = 1
-                )
-            }
-
-            if (!isCompact) {
-                Spacer(modifier = GlanceModifier.width(6.dp))
-                WidgetCircleIconButton(
-                    iconRes = if (item.isRunning) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-                    contentDescription = if (item.isRunning) "Pause ${item.title}" else "Focus ${item.title}",
-                    onClick = actionRunCallback<StartOrPauseWidgetAction>(
-                        actionParametersOf(KEY_WIDGET_ITEM_ID to item.id)
-                    ),
-                    backgroundColor = GlanceTheme.colors.primaryContainer,
-                    iconColor = GlanceTheme.colors.onPrimaryContainer,
-                    visualSize = 28.dp
-                )
-            }
-        }
-        Spacer(modifier = GlanceModifier.height(6.dp))
-    }
+    ExpressiveTaskPillRow(
+        item = item,
+        subline = subline,
+        isOverdue = isOverdue,
+        showCompleteRing = true,
+        showPlayButton = !isCompact,
+        palette = palette,
+        tintOverdueSurface = filter != TaskListWidgetFilter.INBOX
+    )
 }

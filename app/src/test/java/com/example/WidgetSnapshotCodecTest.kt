@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 // Robolectric: `WidgetSnapshotCodec.decode` logs decode failures via android.util.Log,
 // which is a throwing stub in pure-JVM Android unit tests.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class WidgetSnapshotCodecTest {
 
     private fun sentinelItem(id: String): WidgetFocusItemSnapshot = WidgetFocusItemSnapshot(

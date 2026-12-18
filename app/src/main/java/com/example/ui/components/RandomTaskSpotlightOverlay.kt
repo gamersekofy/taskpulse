@@ -154,6 +154,13 @@ private const val PRISMATIC_SPOTLIGHT_AGSL = """
     }
 """
 
+internal const val SPOTLIGHT_HOLD_TOTAL_MS = 3450L
+internal const val SPOTLIGHT_REDUCED_TOTAL_MS = 520L
+internal const val SPOTLIGHT_EXIT_CARD_MS = 600
+internal const val SPOTLIGHT_EXIT_STAGE_MS = 760
+internal const val SPOTLIGHT_EXIT_REDUCED_MS = 240
+internal const val SPOTLIGHT_MAX_CARD_WIDTH_DP = 420
+
 @Composable
 fun RandomTaskSpotlightOverlay(
     item: WorkItem,
@@ -198,7 +205,7 @@ fun RandomTaskSpotlightOverlay(
             }
         }
         haptics.select()
-        val totalMs = if (reducedMotion) 420L else 1950L
+        val totalMs = if (reducedMotion) SPOTLIGHT_REDUCED_TOTAL_MS else SPOTLIGHT_HOLD_TOTAL_MS
         launch { stageAlpha.animateTo(1f, tween(if (reducedMotion) 120 else 300)) }
         delay(if (reducedMotion) 40L else 220L)
         launch { cardAlpha.animateTo(1f, tween(if (reducedMotion) 120 else 210)) }
@@ -222,11 +229,17 @@ fun RandomTaskSpotlightOverlay(
                 )
             }
         }
-        val remaining = (totalMs - if (reducedMotion) 180L else 640L).coerceAtLeast(120L)
+        val remaining = (totalMs - if (reducedMotion) 180L else 640L).coerceAtLeast(160L)
         delay(remaining)
-        launch { stageAlpha.animateTo(0f, tween(220)) }
-        launch { cardAlpha.animateTo(0f, tween(200)) }
-        delay(230L)
+        val exitEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+        val cardExitMs = if (reducedMotion) SPOTLIGHT_EXIT_REDUCED_MS else SPOTLIGHT_EXIT_CARD_MS
+        val stageExitMs = if (reducedMotion) SPOTLIGHT_EXIT_REDUCED_MS else SPOTLIGHT_EXIT_STAGE_MS
+        if (!reducedMotion) {
+            launch { cardScale.animateTo(0.90f, tween(cardExitMs + 40, easing = exitEasing)) }
+        }
+        launch { cardAlpha.animateTo(0f, tween(cardExitMs, easing = exitEasing)) }
+        launch { stageAlpha.animateTo(0f, tween(stageExitMs, easing = exitEasing)) }
+        delay(stageExitMs.toLong() + 20L)
         completeOnce()
     }
 
@@ -280,31 +293,23 @@ fun RandomTaskSpotlightOverlay(
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .widthIn(max = 420.dp)
+                .padding(horizontal = 28.dp)
+                .widthIn(max = SPOTLIGHT_MAX_CARD_WIDTH_DP.dp)
+                .fillMaxWidth()
                 .graphicsLayer {
                     val s = cardScale.value
                     scaleX = s
                     scaleY = s
                     rotationX = tiltX
                     rotationY = tiltY
-                    cameraDistance = 12f * density
+                    cameraDistance = 16f * density
                     alpha = cardAlpha.value
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                }
+                .testTag("random_task_spotlight_card"),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = "Up next",
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp
-                ),
-                color = Color.White.copy(alpha = 0.92f)
-            )
 
             Surface(
                 shape = cardShape,

@@ -49,6 +49,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +74,7 @@ import com.example.shared.SharedTaskSearchFilter
 import com.example.ui.DashboardData
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PulsePullToRefreshBox
+import com.example.ui.components.RegisterWindowEscapeHandler
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.theme.CardGroupPosition
@@ -98,9 +107,34 @@ fun SearchScreen(
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
+    escapeEnabled: Boolean = true,
+    onExitSearch: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var isSearchFocused by remember { mutableStateOf(false) }
+
+    val handleEscape: () -> Unit = {
+        if (isSearchFocused) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        } else {
+            onExitSearch?.invoke()
+        }
+    }
+    RegisterWindowEscapeHandler(
+        enabled = escapeEnabled,
+        hasFocusedTextInput = { isSearchFocused },
+        onClearTextFocus = {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        },
+        onDismiss = {
+            onExitSearch?.invoke()
+        }
+    )
     val gridState = rememberLazyStaggeredGridState()
     val isAtTop by remember {
         derivedStateOf {
@@ -268,6 +302,19 @@ fun SearchScreen(
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { isSearchFocused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            if (escapeEnabled &&
+                                event.key == Key.Escape &&
+                                event.type == KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.repeatCount == 0
+                            ) {
+                                handleEscape()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         .testTag("search_query_input")
                 )
 
