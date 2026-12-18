@@ -1697,6 +1697,7 @@ fun WatchAppearanceScreen(
     glowProgressRingsEnabled: Boolean = true,
     shimmerLoadingEnabled: Boolean = true,
     cardTilt3dEnabled: Boolean = false,
+    spotlightBeamStyle: com.example.wear.data.WatchSpotlightBeamStyle = com.example.wear.data.WatchSpotlightBeamStyle.BLINDING,
     onSelectThemeColorPreset: (WatchThemeColorPreset) -> Unit,
     onSelectFontSizePreset: (WatchFontSizePreset) -> Unit,
     onSetEdgeBlurEnabled: (Boolean) -> Unit = {},
@@ -1706,7 +1707,8 @@ fun WatchAppearanceScreen(
     onSetConfettiAndSparksEnabled: (Boolean) -> Unit = {},
     onSetGlowProgressRingsEnabled: (Boolean) -> Unit = {},
     onSetShimmerLoadingEnabled: (Boolean) -> Unit = {},
-    onSetCardTilt3dEnabled: (Boolean) -> Unit = {}
+    onSetCardTilt3dEnabled: (Boolean) -> Unit = {},
+    onSetSpotlightBeamStyle: (com.example.wear.data.WatchSpotlightBeamStyle) -> Unit = {}
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -1958,6 +1960,36 @@ fun WatchAppearanceScreen(
                         .testTag("watch_settings_confetti_sparks"),
                     label = { Text("Confetti & sparks", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text("Milestones & deletes", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+
+            item(key = "app_spotlight_beam_style") {
+                val isSoft = spotlightBeamStyle == com.example.wear.data.WatchSpotlightBeamStyle.SOFT
+                SwitchButton(
+                    checked = isSoft,
+                    onCheckedChange = { useSoft ->
+                        haptics.select()
+                        onSetSpotlightBeamStyle(
+                            if (useSoft) {
+                                com.example.wear.data.WatchSpotlightBeamStyle.SOFT
+                            } else {
+                                com.example.wear.data.WatchSpotlightBeamStyle.BLINDING
+                            }
+                        )
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_spotlight_beam_style"),
+                    label = { Text("Calm spotlight", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = if (isSoft) "Soft • Calm & pastel" else "Blinding • Bright & crisp",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 )
             }
 

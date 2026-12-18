@@ -2,13 +2,16 @@ package com.example.ui.screens
 
 import android.nfc.Tag
 import android.text.format.DateUtils
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -77,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +94,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -118,6 +123,7 @@ import com.example.nfc.resolveNfcRippleOrigin
 import com.example.settings.NfcRippleOrigin
 import com.example.ui.components.RegisterWindowEscapeHandler
 import com.example.ui.components.rememberExpressiveHaptics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -185,18 +191,48 @@ fun NfcTagManagerScreen(
     var editingTag by remember { mutableStateOf<NfcTagRecord?>(null) }
     var pendingDeleteTag by remember { mutableStateOf<NfcTagRecord?>(null) }
 
-    BackHandler(enabled = !showWriteDialog && pendingDeleteTag == null) {
-        onClose()
+    val backProgress = remember { Animatable(0f) }
+    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    PredictiveBackHandler(enabled = !showWriteDialog && pendingDeleteTag == null) { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                backSwipeEdge = event.swipeEdge
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            haptics.select()
+            backProgress.snapTo(0f)
+            onClose()
+        } catch (_: CancellationException) {
+            try {
+                backProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+                )
+            } finally {
+                backProgress.snapTo(0f)
+            }
+        }
     }
     RegisterWindowEscapeHandler(
         enabled = !showWriteDialog && pendingDeleteTag == null,
         onDismiss = onClose
     )
 
+    val backP = backProgress.value
+    val edgeDir = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                val scale = 1f - 0.08f * backP
+                scaleX = scale
+                scaleY = scale
+                translationX = size.width * 0.07f * backP * edgeDir
+                shape = RoundedCornerShape((28f * backP).dp)
+                clip = backP > 0.001f
+            }
             .testTag("nfc_tag_manager_screen")
     ) {
         Scaffold(

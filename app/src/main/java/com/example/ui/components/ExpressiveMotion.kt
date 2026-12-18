@@ -21,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import com.example.shared.SharedHapticEnvelopePoint
+import com.example.shared.SharedHapticEnvelopes
 
 val LocalHapticsEnabled = compositionLocalOf { true }
 
@@ -214,15 +216,9 @@ class ExpressiveHaptics(
         confirm()
     }
 
-    internal data class EnvelopePoint(
-        val intensity: Float,
-        val sharpness: Float,
-        val durationMs: Long
-    )
-
     private fun playEnvelope(
         initialSharpness: Float,
-        points: List<EnvelopePoint>,
+        points: List<SharedHapticEnvelopePoint>,
         fallbackComposition: (Vibrator) -> VibrationEffect?,
         legacyFallback: () -> Unit
     ) {
@@ -371,9 +367,9 @@ class ExpressiveHaptics(
         legacyFallback = { select() }
     )
 
-    /** Warm celebratory flourish for task or milestone completion. */
+    /** Falling-confetti celebration (~1.6s): pop + sparkle burst + tapering flutter ticks. */
     fun celebration() = playEnvelope(
-        initialSharpness = 0.40f,
+        initialSharpness = 0.44f,
         points = CelebrationEnvelope,
         fallbackComposition = { v ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -383,12 +379,21 @@ class ExpressiveHaptics(
                     VibrationEffect.Composition.PRIMITIVE_TICK
                 )
             ) {
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.65f)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.95f, 30)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.72f, 58)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.48f, 64)
-                    .compose()
+                val hasLowTick = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+                val builder = VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.56f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.96f, 40)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.74f, 105)
+                SharedHapticEnvelopes.CelebrationFlutterTaps.forEachIndexed { idx, (scale, delayMs) ->
+                    val primitive = if (hasLowTick && idx >= 3) {
+                        VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                    } else {
+                        VibrationEffect.Composition.PRIMITIVE_TICK
+                    }
+                    builder.addPrimitive(primitive, scale.coerceIn(0f, 1f), delayMs)
+                }
+                builder.compose()
             } else null
         },
         legacyFallback = { confirm() }
@@ -416,52 +421,14 @@ class ExpressiveHaptics(
     )
 
     companion object {
-        internal val SpotlightSwellEnvelope = listOf(
-            EnvelopePoint(0.28f, 0.35f, 110L),
-            EnvelopePoint(0.62f, 0.68f, 120L),
-            EnvelopePoint(0.0f, 0.45f, 55L)
-        )
-        internal val SpotlightRevealEnvelope = listOf(
-            EnvelopePoint(0.95f, 0.90f, 24L),
-            EnvelopePoint(0.38f, 0.42f, 65L),
-            EnvelopePoint(0.0f, 0.25f, 70L)
-        )
-        internal val NfcRippleEnvelope = listOf(
-            EnvelopePoint(0.42f, 0.28f, 95L),
-            EnvelopePoint(0.78f, 0.52f, 90L),
-            EnvelopePoint(1.0f, 0.92f, 26L),
-            EnvelopePoint(0.34f, 0.36f, 80L),
-            EnvelopePoint(0.0f, 0.20f, 95L)
-        )
-        internal val NfcWriteSuccessEnvelope = listOf(
-            EnvelopePoint(0.70f, 0.72f, 30L),
-            EnvelopePoint(0.10f, 0.30f, 55L),
-            EnvelopePoint(0.98f, 0.90f, 34L),
-            EnvelopePoint(0.0f, 0.35f, 65L)
-        )
-        internal val FocusStartEnvelope = listOf(
-            EnvelopePoint(0.84f, 0.78f, 32L),
-            EnvelopePoint(0.26f, 0.32f, 52L),
-            EnvelopePoint(0.0f, 0.20f, 45L)
-        )
-        internal val FocusPauseEnvelope = listOf(
-            EnvelopePoint(0.56f, 0.38f, 28L),
-            EnvelopePoint(0.0f, 0.16f, 75L)
-        )
-        internal val CelebrationEnvelope = listOf(
-            EnvelopePoint(0.55f, 0.52f, 80L),
-            EnvelopePoint(0.96f, 0.88f, 30L),
-            EnvelopePoint(0.28f, 0.40f, 48L),
-            EnvelopePoint(0.74f, 0.82f, 28L),
-            EnvelopePoint(0.0f, 0.30f, 85L)
-        )
-        internal val DeleteSparksEnvelope = listOf(
-            EnvelopePoint(0.92f, 0.95f, 18L),
-            EnvelopePoint(0.45f, 0.80f, 26L),
-            EnvelopePoint(0.68f, 0.92f, 16L),
-            EnvelopePoint(0.22f, 0.65f, 34L),
-            EnvelopePoint(0.0f, 0.30f, 50L)
-        )
+        internal val SpotlightSwellEnvelope = SharedHapticEnvelopes.SpotlightSwell
+        internal val SpotlightRevealEnvelope = SharedHapticEnvelopes.SpotlightReveal
+        internal val NfcRippleEnvelope = SharedHapticEnvelopes.NfcRipple
+        internal val NfcWriteSuccessEnvelope = SharedHapticEnvelopes.NfcWriteSuccess
+        internal val FocusStartEnvelope = SharedHapticEnvelopes.FocusStart
+        internal val FocusPauseEnvelope = SharedHapticEnvelopes.FocusPause
+        internal val CelebrationEnvelope = SharedHapticEnvelopes.Celebration
+        internal val DeleteSparksEnvelope = SharedHapticEnvelopes.DeleteSparks
     }
 }
 

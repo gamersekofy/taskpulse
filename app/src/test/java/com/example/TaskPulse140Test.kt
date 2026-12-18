@@ -15,7 +15,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
 import com.example.data.NfcTagActionType
+import com.example.data.Project
+import com.example.data.ProjectWithStats
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.liveupdates.shouldActivateFocusDnd
@@ -30,11 +34,16 @@ import com.example.settings.NfcRippleOrigin
 import com.example.settings.SpotlightBeamStyle
 import com.example.settings.UserPreferences
 import com.example.system.buildDynamicShortcutSpecs
+import com.example.ui.DashboardData
 import com.example.ui.components.ExpressiveHaptics
 import com.example.ui.components.HdrDisplayCapability
 import com.example.ui.components.HdrWindowController
+import com.example.ui.components.NFC_REFRACTION_MAX_DISPLACEMENT_RATIO
+import com.example.ui.components.NFC_RIPPLE_DURATION_MS
 import com.example.ui.components.computeSpotlightEntryPulse
+import com.example.ui.components.computeSpotlightGeometry
 import com.example.ui.components.spotlightBeamUniformsFor
+import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.sheets.shouldStartMouseChipDrag
 import com.example.ui.theme.TaskPulseTheme
@@ -433,5 +442,133 @@ class TaskPulse140Test {
             .assertIsDisplayed()
             .assertIsNotEnabled()
             .assertTextContains("Coil location isn't reported by this device", substring = true)
+    }
+
+    @Test
+    fun computeSpotlightGeometry_anchorsCornerAndWidensLandscapeBlindingBeam() {
+        val portraitBlinding = computeSpotlightGeometry(1080f, 2400f, SpotlightBeamStyle.BLINDING)
+        val squareBlinding = computeSpotlightGeometry(1000f, 1000f, SpotlightBeamStyle.BLINDING)
+        val landPhoneBlinding = computeSpotlightGeometry(2400f, 1080f, SpotlightBeamStyle.BLINDING)
+        val tabletBlinding = computeSpotlightGeometry(2560f, 1920f, SpotlightBeamStyle.BLINDING)
+
+        listOf(
+            Triple(1080f, 2400f, portraitBlinding),
+            Triple(1000f, 1000f, squareBlinding),
+            Triple(2400f, 1080f, landPhoneBlinding),
+            Triple(2560f, 1920f, tabletBlinding)
+        ).forEach { (w, h, geo) ->
+            val aspect = w / h
+            assertEquals(0.0f, geo.originUvX, 0.0001f)
+            assertEquals(0.01f, geo.originUvY, 0.0001f)
+            assertEquals(0.5f - aspect * 0.5f, geo.originAspectX, 0.0005f)
+            assertEquals(0.01f, geo.originAspectY, 0.0001f)
+        }
+
+        assertTrue(
+            "Landscape blinding beam should widen vs portrait (${landPhoneBlinding.effectiveBeamWidth} vs ${portraitBlinding.effectiveBeamWidth})",
+            landPhoneBlinding.effectiveBeamWidth > portraitBlinding.effectiveBeamWidth * 1.35f
+        )
+        assertTrue(
+            "Landscape falloffScale should normalize smaller than portrait (${landPhoneBlinding.falloffScale} vs ${portraitBlinding.falloffScale})",
+            landPhoneBlinding.falloffScale < portraitBlinding.falloffScale
+        )
+
+        val portraitSoft = computeSpotlightGeometry(1080f, 2400f, SpotlightBeamStyle.SOFT)
+        val landPhoneSoft = computeSpotlightGeometry(2400f, 1080f, SpotlightBeamStyle.SOFT)
+        assertTrue(landPhoneSoft.effectiveBeamWidth > portraitSoft.effectiveBeamWidth)
+        assertTrue(landPhoneSoft.falloffScale < portraitSoft.falloffScale)
+    }
+
+    @Test
+    fun nfcRippleConstants_areSlowedWithSubstantialRefraction() {
+        assertTrue("Expected NFC_RIPPLE_DURATION_MS >= 1700, got $NFC_RIPPLE_DURATION_MS", NFC_RIPPLE_DURATION_MS >= 1700)
+        assertTrue(
+            "Expected NFC_REFRACTION_MAX_DISPLACEMENT_RATIO > 0.04f, got $NFC_REFRACTION_MAX_DISPLACEMENT_RATIO",
+            NFC_REFRACTION_MAX_DISPLACEMENT_RATIO > 0.04f
+        )
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h800dp-port")
+    fun projectsScreen_rendersCompactActionIconToolbarOnSingleRowWithMinTouchTargets() {
+        val project = Project(
+            id = "p1",
+            userId = "u1",
+            name = "TaskPulse",
+            description = "Compact toolbar regression check"
+        )
+        val stats = ProjectWithStats(
+            project = project,
+            items = emptyList(),
+            doneCount = 0,
+            totalCount = 0,
+            totalProjectedMinutes = 0L,
+            totalElapsedSeconds = 0L,
+            completionFraction = 0f
+        )
+        val data = DashboardData(
+            projects = listOf(project),
+            workItems = emptyList(),
+            projectsWithStats = listOf(stats),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        composeRule.setContent {
+            TaskPulseTheme {
+                ProjectsScreen(
+                    data = data,
+                    nowMillis = 1_000_000L,
+                    selectedProjectId = "p1",
+                    onSelectProject = {},
+                    isProjectDetailOpen = true,
+                    onSetProjectDetailOpen = {},
+                    onCreateProject = {},
+                    onEditProject = {},
+                    onDeleteProject = { _, _ -> },
+                    onAddWorkItemForProject = {},
+                    onStartOrPauseItem = {},
+                    onAdvancePhase = {},
+                    onCompleteItem = {},
+                    onReopenItem = {},
+                    onInspectItem = {},
+                    onEditItem = {},
+                    onPostponeItem = {},
+                    onDuplicateItem = {},
+                    onDeleteItem = {},
+                    onPinProjectToHomeScreen = {},
+                    onWriteProjectNfcTag = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("project_detail_actions_row").assertIsDisplayed()
+        val tags = listOf(
+            "detail_edit_project_button",
+            "detail_archive_project_icon",
+            "detail_pin_project_button",
+            "detail_write_project_nfc_button",
+            "detail_delete_project_button"
+        )
+        val bounds = tags.map { tag ->
+            val node = composeRule.onNodeWithTag(tag).assertIsDisplayed()
+            Triple(tag, node.getUnclippedBoundsInRoot(), node.fetchSemanticsNode().touchBoundsInRoot)
+        }
+        val firstCenterY = bounds.first().second.let { (it.top + it.bottom) / 2f }
+        bounds.forEach { (tag, visualRect, touchRectPx) ->
+            val centerY = (visualRect.top + visualRect.bottom) / 2f
+            val touchWidthDp = with(composeRule.density) { touchRectPx.width.toDp() }
+            val touchHeightDp = with(composeRule.density) { touchRectPx.height.toDp() }
+            assertEquals("$tag should sit on the same horizontal row", firstCenterY.value, centerY.value, 2.0f)
+            assertTrue("$tag touch width should be >= 48.dp, got $touchWidthDp", touchWidthDp >= 47.9.dp)
+            assertTrue("$tag touch height should be >= 48.dp, got $touchHeightDp", touchHeightDp >= 47.9.dp)
+        }
+        for (i in 0 until bounds.lastIndex) {
+            assertTrue(
+                "${bounds[i].first} should not overlap ${bounds[i + 1].first}",
+                bounds[i].second.right <= bounds[i + 1].second.left
+            )
+        }
     }
 }

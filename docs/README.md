@@ -58,6 +58,7 @@ app can authenticate or reach Firestore.
 | [PHONE_APP.md](PHONE_APP.md) | `:app` navigation, adaptive phone/tablet layouts, M3 Expressive theme, DataStore prefs, Live Updates, and Glance widgets |
 | [WEAR_APP_AND_SYNC.md](WEAR_APP_AND_SYNC.md) | `:wear` Wear Compose M3 UI, ambient mode, foreground service, hybrid Cloud + DataLayer sync, and known sync quirks |
 | [FIREBASE_AND_BUILD.md](FIREBASE_AND_BUILD.md) | Firestore schema, `firestore.rules`, Google Sign-In, signing configs, Gradle setup, and test suites |
+| [TASKPULSE_14_RELEASE_GUIDE.md](TASKPULSE_14_RELEASE_GUIDE.md) | Phase 1 (`14.0`) implemented features & numbered testing checklist, plus approved Phase 2 (`14.1`) planned spec & draft checks |
 
 ## Developer & Agent Quickstart
 

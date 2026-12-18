@@ -128,6 +128,63 @@ fun spotlightBeamUniformsFor(style: SpotlightBeamStyle): SpotlightBeamUniforms =
 }
 
 /**
+ * Pure aspect-aware spotlight geometry shared between AGSL uniforms, HDR Gainmap sprites,
+ * and unit tests so both beam styles stay pinned to the exact top-left display corner
+ * with balanced width and intensity across portrait, landscape phones, and tablets.
+ */
+@Immutable
+internal data class SpotlightGeometry(
+    val originUvX: Float,
+    val originUvY: Float,
+    val originAspectX: Float,
+    val originAspectY: Float,
+    val effectiveBeamWidth: Float,
+    val landscapeFactor: Float,
+    val falloffScale: Float
+)
+
+internal fun computeSpotlightGeometry(
+    width: Float,
+    height: Float,
+    beamStyle: SpotlightBeamStyle
+): SpotlightGeometry {
+    val safeW = width.coerceAtLeast(1f)
+    val safeH = height.coerceAtLeast(1f)
+    val aspect = safeW / safeH
+    // Exact top-left corner anchor with a tiny inset so the luminous origin core stays visible.
+    val originUvX = 0.0f
+    val originUvY = 0.01f
+    val originAspectX = 0.5f - aspect * 0.5f
+    val originAspectY = originUvY
+    val landscapeFactor = smoothstepFloat(0.90f, 1.85f, aspect)
+    val baseWidth = spotlightBeamUniformsFor(beamStyle).beamWidth
+    val widthMultiplier = if (beamStyle == SpotlightBeamStyle.BLINDING) {
+        lerpFloat(1.0f, (aspect * 0.90f).coerceIn(1.0f, 1.82f), landscapeFactor)
+    } else {
+        lerpFloat(1.0f, (aspect * 0.72f).coerceIn(1.0f, 1.48f), landscapeFactor)
+    }
+    val distToCenter = hypot(0.5f - originAspectX, 0.52f - originAspectY).coerceAtLeast(0.50f)
+    // Normalize attenuation relative to portrait reference span (~0.58) so landscape stays vivid.
+    val falloffScale = (0.58f / distToCenter).coerceIn(0.45f, 1.15f)
+    return SpotlightGeometry(
+        originUvX = originUvX,
+        originUvY = originUvY,
+        originAspectX = originAspectX,
+        originAspectY = originAspectY,
+        effectiveBeamWidth = baseWidth * widthMultiplier,
+        landscapeFactor = landscapeFactor,
+        falloffScale = falloffScale
+    )
+}
+
+private fun smoothstepFloat(edge0: Float, edge1: Float, x: Float): Float {
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun lerpFloat(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+/**
  * Brief entry pulse peaking near 0.28s and settling smoothly so the compositor avoids clamping or
  * aggressively dimming the centered SDR task card during the hold phase.
  */
@@ -179,22 +236,34 @@ private const val DUAL_STYLE_SPOTLIGHT_AGSL = """
         float aspect = iResolution.x / max(iResolution.y, 1.0);
         float2 p = float2((uv.x - 0.5) * aspect + 0.5, uv.y);
 
-        float2 origin = float2(0.5 - aspect * 0.44, -0.10);
+        // Anchor origin flush to the true top-left display corner across portrait and landscape.
+        float2 origin = float2(0.5 - aspect * 0.50, 0.01);
+        float landscapeFactor = smoothstep(0.90, 1.85, aspect);
+        float widthScale = mix(
+            mix(1.0, clamp(aspect * 0.90, 1.0, 1.82), landscapeFactor),
+            mix(1.0, clamp(aspect * 0.72, 1.0, 1.48), landscapeFactor),
+            styleMix
+        );
+        float effWidth = beamWidth * widthScale;
+
         float sway = sin(iTime * mix(1.30, 0.72, styleMix)) * mix(0.042, 0.024, styleMix);
-        float2 toCenter = normalize(float2(0.5, 0.52) - origin);
+        float2 toCenter = float2(0.5, 0.52) - origin;
+        float distToCenter = max(length(toCenter), 0.50);
+        float falloffScale = clamp(0.58 / distToCenter, 0.45, 1.15);
         float baseAngle = atan(toCenter.y, toCenter.x) + sway;
 
-        float softEdge = mix(0.11, 0.24, styleMix);
-        float falloffRate = mix(0.98, 1.18, styleMix);
-        float sep = mix(0.125, 0.165, styleMix);
+        float softEdge = mix(0.11, 0.25, styleMix) * mix(1.0, 1.38, landscapeFactor);
+        float falloffRate = mix(0.94, 1.08, styleMix) * falloffScale;
+        float sep = mix(0.125, 0.165, styleMix) * mix(1.0, 1.24, landscapeFactor);
 
-        float sWarm = shaft(p, origin, baseAngle - sep, beamWidth * 1.02, softEdge, 0.4, falloffRate);
-        float sMid  = shaft(p, origin, baseAngle - 0.01, beamWidth * 1.16, softEdge * 1.08, 1.9, falloffRate);
-        float sCool = shaft(p, origin, baseAngle + sep, beamWidth * 1.06, softEdge, 3.3, falloffRate);
+        float sWarm = shaft(p, origin, baseAngle - sep, effWidth * 1.04, softEdge, 0.4, falloffRate);
+        float sMid  = shaft(p, origin, baseAngle - 0.01, effWidth * 1.18, softEdge * 1.08, 1.9, falloffRate);
+        float sCool = shaft(p, origin, baseAngle + sep, effWidth * 1.08, softEdge, 3.3, falloffRate);
 
-        // Tight central luminous streak controlled by coreSharpness.
-        float coreW = max(0.04, beamWidth * mix(0.46, 0.78, styleMix) / max(coreSharpness, 0.35));
-        float sCore = shaft(p, origin, baseAngle, coreW, mix(0.045, 0.19, styleMix), 0.0, mix(0.86, 1.28, styleMix));
+        // Tight central luminous streak scaled smoothly in landscape so blinding never looks thin.
+        float coreScale = mix(1.0, 1.48, landscapeFactor);
+        float coreW = max(0.048, effWidth * mix(0.50, 0.80, styleMix) * coreScale / max(coreSharpness, 0.35));
+        float sCore = shaft(p, origin, baseAngle, coreW, mix(0.055, 0.20, styleMix) * mix(1.0, 1.35, landscapeFactor), 0.0, mix(0.84, 1.18, styleMix) * falloffScale);
 
         // Blinding palette (vivid prismatic flare + blazing white core).
         float3 bGold = float3(0.98, 0.95, 0.42);
@@ -213,23 +282,25 @@ private const val DUAL_STYLE_SPOTLIGHT_AGSL = """
         float3 cCool = mix(mix(bCyan, bViolet, smoothstep(0.2, 1.0, uv.y)),
                            mix(sSky, sLavender, smoothstep(0.2, 1.0, uv.y)), styleMix);
 
-        float3 beamCol = cWarm * sWarm * mix(0.82, 0.56, styleMix)
-            + cMid * sMid * mix(0.76, 0.52, styleMix)
-            + cCool * sCool * mix(0.86, 0.58, styleMix);
+        float3 beamCol = cWarm * sWarm * mix(0.84, 0.62, styleMix)
+            + cMid * sMid * mix(0.78, 0.58, styleMix)
+            + cCool * sCool * mix(0.88, 0.64, styleMix);
 
-        float coreBoost = mix(0.95 + entryPulse * 0.55, 0.18 + entryPulse * 0.10, styleMix);
+        float coreBoost = mix(0.98 + entryPulse * 0.55, 0.24 + entryPulse * 0.12, styleMix);
         beamCol += float3(1.0, 0.99, 0.96) * sCore * coreBoost;
 
         // Soft radial halo directly behind the centered card.
         float2 dc = p - float2(0.5, 0.50);
-        float halo = exp(-(dc.x * dc.x * mix(3.8, 2.4, styleMix) + dc.y * dc.y * mix(5.4, 3.2, styleMix)));
+        float halo = exp(-(dc.x * dc.x * mix(3.4, 2.2, styleMix) + dc.y * dc.y * mix(5.2, 3.0, styleMix)));
         beamCol += mix(float3(1.0, 0.98, 0.94), cMid * 0.5 + cCool * 0.5, mix(0.22, 0.58, styleMix)) *
-            halo * mix(0.62, 0.34, styleMix);
+            halo * mix(0.62, 0.36, styleMix);
 
-        // Source flare at top-left corner.
+        // Luminous source flare anchored directly at the visible top-left corner origin.
         float srcDist = length(p - origin);
-        float flare = exp(-srcDist * srcDist * mix(26.0, 11.0, styleMix));
-        beamCol += float3(1.0, 0.99, 0.96) * flare * mix(1.05 + entryPulse * 0.45, 0.42, styleMix);
+        float flareTightness = mix(mix(24.0, 14.0, landscapeFactor), mix(9.5, 6.2, landscapeFactor), styleMix);
+        float flare = exp(-srcDist * srcDist * flareTightness);
+        float flareAmp = mix(1.10 + entryPulse * 0.45, mix(0.58, 0.78, landscapeFactor), styleMix);
+        beamCol += float3(1.0, 0.99, 0.96) * flare * flareAmp;
 
         // 20 drifting twinkling dust motes caught inside the cone.
         float motes = 0.0;
@@ -422,9 +493,9 @@ fun RandomTaskSpotlightOverlay(
 
             // Guaranteed Android 14+ HDR peak emission via Gainmap-backed additive sprites.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hdrController.isHdrActive) {
-                val aspect = size.width / size.height.coerceAtLeast(1f)
-                val ox = (0.5f - aspect * 0.44f - 0.5f) * size.height + size.width * 0.5f
-                val oy = -0.10f * size.height
+                val geo = computeSpotlightGeometry(size.width, size.height, beamStyle)
+                val ox = geo.originUvX * size.width
+                val oy = geo.originUvY * size.height
                 val sway = sin(elapsedSec * if (beamStyle == SpotlightBeamStyle.SOFT) 0.72f else 1.30f) *
                     if (beamStyle == SpotlightBeamStyle.SOFT) 0.024f else 0.042f
                 val baseAngleRad = atan2(size.height * 0.52f - oy, size.width * 0.5f - ox) + sway
@@ -432,41 +503,42 @@ fun RandomTaskSpotlightOverlay(
                 val native = drawContext.canvas.nativeCanvas
                 if (beamStyle == SpotlightBeamStyle.BLINDING) {
                     hdrStreakBitmap?.let { streak ->
-                        val streakAlpha = ((0.62f + entryPulse * 0.36f) * stage).coerceIn(0f, 1f)
+                        val streakAlpha = ((0.64f + entryPulse * 0.36f) * stage).coerceIn(0f, 1f)
                         additivePaint.alpha = (streakAlpha * 255f).toInt()
+                        val streakHalfH = diag * (0.16f + 0.08f * geo.landscapeFactor)
                         native.save()
                         native.translate(ox, oy)
                         native.rotate(Math.toDegrees(baseAngleRad.toDouble()).toFloat())
-                        val dst = android.graphics.RectF(0f, -diag * 0.16f, diag * 1.18f, diag * 0.16f)
+                        val dst = android.graphics.RectF(-diag * 0.04f, -streakHalfH, diag * 1.18f, streakHalfH)
                         native.drawBitmap(streak, null, dst, additivePaint)
                         native.restore()
                     }
                     hdrFlareBitmap?.let { flare ->
-                        val flareR = diag * 0.24f
+                        val flareR = diag * (0.24f + 0.04f * geo.landscapeFactor)
                         HdrGainmapSprites.drawCentered(
                             canvas = native,
                             bitmap = flare,
                             paint = additivePaint,
-                            cx = ox.coerceAtLeast(0f) + size.width * 0.02f,
-                            cy = size.height * 0.02f,
+                            cx = ox,
+                            cy = oy,
                             radiusX = flareR,
                             radiusY = flareR,
-                            alpha = (0.78f + entryPulse * 0.22f) * stage
+                            alpha = (0.82f + entryPulse * 0.18f) * stage
                         )
                     }
                 } else {
                     // Soft style: restrict subtle HDR exclusively to delicate corner specular rim & 5 drifting motes.
                     hdrFlareBitmap?.let { flare ->
-                        val rimR = diag * 0.15f
+                        val rimR = diag * (0.17f + 0.05f * geo.landscapeFactor)
                         HdrGainmapSprites.drawCentered(
                             canvas = native,
                             bitmap = flare,
                             paint = additivePaint,
-                            cx = size.width * 0.04f,
-                            cy = size.height * 0.03f,
+                            cx = ox,
+                            cy = oy,
                             radiusX = rimR,
                             radiusY = rimR,
-                            alpha = (0.28f + entryPulse * 0.10f) * stage
+                            alpha = (0.34f + 0.14f * geo.landscapeFactor + entryPulse * 0.10f) * stage
                         )
                         for (i in 0 until 5) {
                             val fi = i.toFloat()

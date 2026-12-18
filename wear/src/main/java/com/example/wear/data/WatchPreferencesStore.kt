@@ -30,6 +30,16 @@ enum class WatchThemeColorPreset(val label: String, val swatchHex: Long) {
     }
 }
 
+enum class WatchSpotlightBeamStyle(val label: String, val subtitle: String) {
+    BLINDING("Blinding", "Bright & crisp"),
+    SOFT("Soft", "Calm & pastel");
+
+    companion object {
+        fun safeValueOf(raw: String?): WatchSpotlightBeamStyle =
+            entries.firstOrNull { it.name == raw } ?: BLINDING
+    }
+}
+
 data class WatchUserPreferences(
     val fontSizePreset: WatchFontSizePreset = WatchFontSizePreset.MEDIUM,
     val themeColorPreset: WatchThemeColorPreset = WatchThemeColorPreset.DYNAMIC,
@@ -44,7 +54,8 @@ data class WatchUserPreferences(
     val confettiAndSparksEnabled: Boolean = true,
     val glowProgressRingsEnabled: Boolean = true,
     val shimmerLoadingEnabled: Boolean = true,
-    val cardTilt3dEnabled: Boolean = false
+    val cardTilt3dEnabled: Boolean = false,
+    val spotlightBeamStyle: WatchSpotlightBeamStyle = WatchSpotlightBeamStyle.BLINDING
 )
 
 class WatchPreferencesStore(context: Context) {
@@ -58,6 +69,7 @@ class WatchPreferencesStore(context: Context) {
     private fun readPreferences(): WatchUserPreferences {
         val rawFont = prefs.getString(KEY_FONT_SIZE_PRESET, WatchFontSizePreset.MEDIUM.name)
         val rawThemeColor = prefs.getString(KEY_THEME_COLOR_PRESET, WatchThemeColorPreset.DYNAMIC.name)
+        val rawBeamStyle = prefs.getString(KEY_SPOTLIGHT_BEAM_STYLE, WatchSpotlightBeamStyle.BLINDING.name)
         return WatchUserPreferences(
             fontSizePreset = WatchFontSizePreset.safeValueOf(rawFont),
             themeColorPreset = WatchThemeColorPreset.safeValueOf(rawThemeColor),
@@ -72,7 +84,8 @@ class WatchPreferencesStore(context: Context) {
             confettiAndSparksEnabled = prefs.getBoolean(KEY_CONFETTI_AND_SPARKS_ENABLED, true),
             glowProgressRingsEnabled = prefs.getBoolean(KEY_GLOW_PROGRESS_RINGS_ENABLED, true),
             shimmerLoadingEnabled = prefs.getBoolean(KEY_SHIMMER_LOADING_ENABLED, true),
-            cardTilt3dEnabled = prefs.getBoolean(KEY_CARD_TILT_3D_ENABLED, false)
+            cardTilt3dEnabled = prefs.getBoolean(KEY_CARD_TILT_3D_ENABLED, false),
+            spotlightBeamStyle = WatchSpotlightBeamStyle.safeValueOf(rawBeamStyle)
         )
     }
 
@@ -124,6 +137,11 @@ class WatchPreferencesStore(context: Context) {
     fun setCardTilt3dEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CARD_TILT_3D_ENABLED, enabled).apply()
         _preferences.value = _preferences.value.copy(cardTilt3dEnabled = enabled)
+    }
+
+    fun setSpotlightBeamStyle(style: WatchSpotlightBeamStyle) {
+        prefs.edit().putString(KEY_SPOTLIGHT_BEAM_STYLE, style.name).apply()
+        _preferences.value = _preferences.value.copy(spotlightBeamStyle = style)
     }
 
     fun setOverdueSettingsLocal(
@@ -181,6 +199,7 @@ class WatchPreferencesStore(context: Context) {
         private const val KEY_GLOW_PROGRESS_RINGS_ENABLED = "watch_glow_progress_rings_enabled"
         private const val KEY_SHIMMER_LOADING_ENABLED = "watch_shimmer_loading_enabled"
         private const val KEY_CARD_TILT_3D_ENABLED = "watch_card_tilt_3d_enabled"
+        private const val KEY_SPOTLIGHT_BEAM_STYLE = "watch_spotlight_beam_style"
 
         @Volatile
         private var instance: WatchPreferencesStore? = null

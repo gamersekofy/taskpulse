@@ -58,6 +58,7 @@ import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchProjectIcon
+import com.example.wear.data.WatchSpotlightBeamStyle
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.theme.WatchJetBrainsMonoFamily
 import com.example.wear.ui.theme.rememberWatchHaptics
@@ -67,10 +68,40 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+internal data class WatchSpotlightBeamUniforms(
+    val beamIntensity: Float,
+    val beamWidth: Float,
+    val falloffRate: Float,
+    val scrimStrength: Float,
+    val styleMix: Float
+)
+
+internal fun watchSpotlightBeamUniformsFor(style: WatchSpotlightBeamStyle): WatchSpotlightBeamUniforms =
+    when (style) {
+        WatchSpotlightBeamStyle.BLINDING -> WatchSpotlightBeamUniforms(
+            beamIntensity = 1.06f,
+            beamWidth = 0.34f,
+            falloffRate = 1.12f,
+            scrimStrength = 0.94f,
+            styleMix = 0.0f
+        )
+        WatchSpotlightBeamStyle.SOFT -> WatchSpotlightBeamUniforms(
+            beamIntensity = 0.72f,
+            beamWidth = 0.44f,
+            falloffRate = 1.02f,
+            scrimStrength = 0.78f,
+            styleMix = 1.0f
+        )
+    }
+
 private const val WATCH_PRISMATIC_SPOTLIGHT_AGSL = """
     uniform float2 iResolution;
     uniform float iTime;
     uniform float iReveal;
+    uniform float beamIntensity;
+    uniform float beamWidth;
+    uniform float falloffRate;
+    uniform float styleMix;
 
     float hash21(float2 p) {
         p = fract(p * float2(123.34, 456.21));
@@ -85,10 +116,11 @@ private const val WATCH_PRISMATIC_SPOTLIGHT_AGSL = """
         float along = dot(d, dir);
         float perp = abs(dot(d, float2(-dir.y, dir.x)));
         float spread = max(0.06, along * halfWidth);
-        float beam = smoothstep(spread + soft, spread * 0.25, perp);
+        float beam = smoothstep(spread + soft, spread * mix(0.24, 0.06, styleMix), perp);
         float forward = smoothstep(-0.02, 0.14, along);
-        float falloff = exp(-dist * 1.15);
-        float rayNoise = 0.78 + 0.22 * sin(atan(d.y, d.x) * 20.0 + phase + iTime * 2.1);
+        float falloff = exp(-dist * falloffRate);
+        float streakAmp = mix(0.20, 0.09, styleMix);
+        float rayNoise = (1.0 - streakAmp) + streakAmp * sin(atan(d.y, d.x) * 20.0 + phase + iTime * mix(2.1, 1.1, styleMix));
         return beam * forward * falloff * rayNoise;
     }
 
@@ -97,23 +129,41 @@ private const val WATCH_PRISMATIC_SPOTLIGHT_AGSL = """
         float aspect = iResolution.x / max(iResolution.y, 1.0);
         float2 p = float2((uv.x - 0.5) * aspect + 0.5, uv.y);
 
-        float2 origin = float2(0.14, -0.10);
-        float sway = sin(iTime * 1.45) * 0.055;
-        float baseAngle = 0.90 + sway;
+        float2 origin = float2(0.14, 0.02);
+        float sway = sin(iTime * mix(1.45, 0.72, styleMix)) * mix(0.055, 0.025, styleMix);
+        float baseAngle = 0.88 + sway;
+        float softEdge = mix(0.12, 0.24, styleMix);
 
-        float sGold = shaft(p, origin, baseAngle - 0.14, 0.34, 0.12, 0.3);
-        float sRose = shaft(p, origin, baseAngle,        0.38, 0.13, 1.7);
-        float sCyan = shaft(p, origin, baseAngle + 0.15, 0.34, 0.12, 3.1);
+        float sWarm = shaft(p, origin, baseAngle - mix(0.14, 0.18, styleMix), beamWidth, softEdge, 0.3);
+        float sMid  = shaft(p, origin, baseAngle, beamWidth * 1.12, softEdge * 1.06, 1.7);
+        float sCool = shaft(p, origin, baseAngle + mix(0.15, 0.18, styleMix), beamWidth * 1.02, softEdge, 3.1);
 
-        float3 colGold = float3(0.98, 0.92, 0.34);
-        float3 colRose = float3(1.00, 0.30, 0.68);
-        float3 colCyan = float3(0.28, 0.86, 1.00);
+        // Blinding palette (vivid prismatic cone).
+        float3 bGold = float3(0.98, 0.92, 0.34);
+        float3 bRose = float3(1.00, 0.30, 0.68);
+        float3 bCyan = float3(0.28, 0.86, 1.00);
 
-        float3 beamCol = colGold * sGold * 0.88 + colRose * sRose * 0.82 + colCyan * sCyan * 0.90;
+        // Soft Samsung Health-inspired palette (calm champagne, blush peach, airy sky).
+        float3 sChampagne = float3(0.98, 0.91, 0.78);
+        float3 sPeach = float3(0.96, 0.76, 0.84);
+        float3 sSky = float3(0.68, 0.88, 0.98);
+
+        float3 colWarm = mix(bGold, sChampagne, styleMix);
+        float3 colMid  = mix(bRose, sPeach, styleMix);
+        float3 colCool = mix(bCyan, sSky, styleMix);
+
+        float3 beamCol = colWarm * sWarm * mix(0.86, 0.64, styleMix)
+            + colMid * sMid * mix(0.80, 0.58, styleMix)
+            + colCool * sCool * mix(0.88, 0.66, styleMix);
+
+        // Soft top-left origin flare so both modes show their luminous corner anchor.
+        float srcDist = length(p - origin);
+        float flare = exp(-srcDist * srcDist * mix(16.0, 7.5, styleMix));
+        beamCol += float3(1.0, 0.98, 0.94) * flare * mix(0.75, 0.48, styleMix);
 
         float distCenter = length(p - float2(0.5, 0.50));
-        float halo = exp(-distCenter * distCenter * 7.8) * 0.62;
-        beamCol += float3(1.0, 0.97, 0.92) * halo;
+        float halo = exp(-distCenter * distCenter * mix(7.8, 4.8, styleMix)) * mix(0.60, 0.36, styleMix);
+        beamCol += mix(float3(1.0, 0.97, 0.92), colMid * 0.5 + colCool * 0.5, mix(0.20, 0.55, styleMix)) * halo;
 
         float motes = 0.0;
         for (int i = 0; i < 12; i++) {
@@ -123,19 +173,21 @@ private const val WATCH_PRISMATIC_SPOTLIGHT_AGSL = """
             float my = fract(hash21(seed + 9.2) - iTime * (0.03 + 0.02 * hash21(seed + 1.3)));
             float2 mp = float2((mx - 0.5) * aspect + 0.5, my);
             float md = length(p - mp);
-            float twinkle = 0.45 + 0.55 * sin(iTime * 5.0 + fi * 2.3);
+            float twinkle = 0.45 + 0.55 * sin(iTime * mix(5.0, 2.8, styleMix) + fi * 2.3);
             motes += smoothstep(0.024, 0.004, md) * twinkle;
         }
-        float coneMask = clamp(sGold + sRose + sCyan + halo, 0.0, 1.0);
-        beamCol += float3(1.0, 0.98, 0.90) * motes * coneMask * 0.9;
+        float coneMask = clamp(sWarm + sMid + sCool + halo, 0.0, 1.0);
+        beamCol += float3(1.0, 0.98, 0.90) * motes * coneMask * mix(0.88, 0.62, styleMix);
+
+        beamCol *= beamIntensity;
 
         // Round OLED edge vignette
-        float vig = smoothstep(0.54, 0.40, length(p - float2(0.5, 0.5)));
-        beamCol *= (0.45 + 0.55 * vig);
+        float vig = smoothstep(0.56, 0.36, length(p - float2(0.5, 0.5)));
+        beamCol *= (mix(0.45, 0.54, styleMix) + mix(0.55, 0.46, styleMix) * vig);
 
         float dither = (hash21(fragCoord + iTime * 19.0) - 0.5) / 255.0;
         float3 finalCol = clamp((beamCol + dither) * iReveal, 0.0, 1.0);
-        float a = clamp((max(finalCol.r, max(finalCol.g, finalCol.b)) * 0.92 + 0.14) * iReveal, 0.0, 1.0);
+        float a = clamp((max(finalCol.r, max(finalCol.g, finalCol.b)) * mix(0.92, 0.80, styleMix) + mix(0.14, 0.08, styleMix)) * iReveal, 0.0, 1.0);
         return half4(half3(finalCol * a), half(a));
     }
 """
@@ -153,9 +205,11 @@ internal fun WatchRandomTaskSpotlightOverlay(
     candidates: List<SharedWorkItem>,
     nowMillis: Long,
     reducedMotion: Boolean,
+    beamStyle: WatchSpotlightBeamStyle = WatchSpotlightBeamStyle.BLINDING,
     onFinish: (SharedWorkItem) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
+    val uniforms = remember(beamStyle) { watchSpotlightBeamUniformsFor(beamStyle) }
     val density = LocalDensity.current.density
     val style = remember(candidates, item.id) { watchWalletCardStyleFor(candidates, item) }
     val badgeVector = project?.let { WatchProjectIcon.safeValueOf(it.iconKey).vector }
@@ -187,7 +241,7 @@ internal fun WatchRandomTaskSpotlightOverlay(
                 }
             }
         }
-        haptics.select()
+        if (reducedMotion) haptics.select() else haptics.spotlightSwell()
         val totalMs = if (reducedMotion) WATCH_SPOTLIGHT_REDUCED_TOTAL_MS else WATCH_SPOTLIGHT_HOLD_TOTAL_MS
         launch { stageAlpha.animateTo(1f, tween(if (reducedMotion) 120 else 280)) }
         delay(if (reducedMotion) 40L else 210L)
@@ -204,7 +258,7 @@ internal fun WatchRandomTaskSpotlightOverlay(
         }
         if (!reducedMotion) {
             delay(170L)
-            haptics.confirm()
+            haptics.spotlightReveal()
             launch {
                 gleamProgress.animateTo(
                     1.6f,
@@ -238,10 +292,12 @@ internal fun WatchRandomTaskSpotlightOverlay(
     val tiltY = if (reducedMotion) 0f else cos(elapsedSec * 1.9f + PI.toFloat() * 0.2f) * 11.5f
     val stage = stageAlpha.value
 
+    val scrimBase = if (beamStyle == WatchSpotlightBeamStyle.SOFT) Color(0xFF0E0C14) else Color.Black
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.94f * stage))
+            .background(scrimBase.copy(alpha = uniforms.scrimStrength * stage))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -257,7 +313,24 @@ internal fun WatchRandomTaskSpotlightOverlay(
                 shader.setFloatUniform("iResolution", size.width, size.height)
                 shader.setFloatUniform("iTime", elapsedSec)
                 shader.setFloatUniform("iReveal", stage)
+                shader.setFloatUniform("beamIntensity", uniforms.beamIntensity)
+                shader.setFloatUniform("beamWidth", uniforms.beamWidth)
+                shader.setFloatUniform("falloffRate", uniforms.falloffRate)
+                shader.setFloatUniform("styleMix", uniforms.styleMix)
                 drawRect(brush = ShaderBrush(shader))
+            } else if (beamStyle == WatchSpotlightBeamStyle.SOFT) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFFAF0D7).copy(alpha = 0.36f * stage),
+                            Color(0xFFF5C2D6).copy(alpha = 0.26f * stage),
+                            Color(0xFFADDFF9).copy(alpha = 0.24f * stage),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, size.height)
+                    )
+                )
             } else {
                 drawRect(
                     brush = Brush.linearGradient(

@@ -121,6 +121,8 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     fun setGlowProgressRingsEnabled(enabled: Boolean) = preferencesStore.setGlowProgressRingsEnabled(enabled)
     fun setShimmerLoadingEnabled(enabled: Boolean) = preferencesStore.setShimmerLoadingEnabled(enabled)
     fun setCardTilt3dEnabled(enabled: Boolean) = preferencesStore.setCardTilt3dEnabled(enabled)
+    fun setSpotlightBeamStyle(style: com.example.wear.data.WatchSpotlightBeamStyle) =
+        preferencesStore.setSpotlightBeamStyle(style)
 
     fun setKeepOverdueOnOriginalDate(enabled: Boolean) {
         val currentHideFocus = preferencesStore.preferences.value.hideOverdueInFocusSwitcher

@@ -63,20 +63,28 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -1219,138 +1227,85 @@ private fun ProjectDetailPane(
                     }
 
                     if (!isInbox) {
-                        FlowRow(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("project_detail_actions_row"),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (!isReadOnly) {
-                                val editInteraction = remember { MutableInteractionSource() }
-                                FilledTonalButton(
+                                ProjectToolbarIconButton(
+                                    icon = Icons.Rounded.Edit,
+                                    contentDescription = "Edit project",
+                                    tooltip = "Edit",
+                                    testTag = "detail_edit_project_button",
                                     onClick = {
                                         haptics.select()
                                         onEditProject(project)
-                                    },
-                                    shapes = ButtonDefaults.shapes(),
-                                    interactionSource = editInteraction,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .bouncyPressScale(editInteraction)
-                                        .testTag("detail_edit_project_button")
-                                ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Edit", style = MaterialTheme.typography.labelLarge)
-                                }
-
-                                val archiveInteraction = remember { MutableInteractionSource() }
-                                FilledTonalButton(
+                                    }
+                                )
+                                ProjectToolbarIconButton(
+                                    icon = Icons.Outlined.Archive,
+                                    contentDescription = "Archive project",
+                                    tooltip = "Archive",
+                                    testTag = "detail_archive_project_icon",
                                     onClick = {
                                         haptics.confirm()
                                         onArchiveProject(project)
-                                    },
-                                    shapes = ButtonDefaults.shapes(),
-                                    interactionSource = archiveInteraction,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .bouncyPressScale(archiveInteraction)
-                                        .testTag("detail_archive_project_icon")
-                                ) {
-                                    Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Archive", style = MaterialTheme.typography.labelLarge)
-                                }
-
+                                    }
+                                )
                                 if (onPinProjectToHomeScreen != null) {
-                                    FilledTonalButton(
+                                    ProjectToolbarIconButton(
+                                        icon = Icons.Rounded.AddToHomeScreen,
+                                        contentDescription = "Add project to home screen",
+                                        tooltip = "Add to home",
+                                        testTag = "detail_pin_project_button",
                                         onClick = {
                                             haptics.select()
                                             onPinProjectToHomeScreen(project)
-                                        },
-                                        shapes = ButtonDefaults.shapes(),
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("detail_pin_project_button")
-                                    ) {
-                                        Icon(
-                                            androidx.compose.material.icons.Icons.Rounded.AddToHomeScreen,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Add to home", style = MaterialTheme.typography.labelLarge)
-                                    }
+                                        }
+                                    )
                                 }
-
                                 if (onWriteProjectNfcTag != null) {
-                                    FilledTonalButton(
+                                    ProjectToolbarIconButton(
+                                        icon = Icons.Rounded.Nfc,
+                                        contentDescription = "Write NFC tag for project",
+                                        tooltip = "Write NFC",
+                                        testTag = "detail_write_project_nfc_button",
                                         onClick = {
                                             haptics.select()
                                             onWriteProjectNfcTag(project)
-                                        },
-                                        shapes = ButtonDefaults.shapes(),
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("detail_write_project_nfc_button")
-                                    ) {
-                                        Icon(
-                                            androidx.compose.material.icons.Icons.Rounded.Nfc,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Write NFC", style = MaterialTheme.typography.labelLarge)
-                                    }
+                                        }
+                                    )
                                 }
                             } else {
-                                val unarchiveInteraction = remember { MutableInteractionSource() }
-                                FilledTonalButton(
+                                ProjectToolbarIconButton(
+                                    icon = Icons.Outlined.Unarchive,
+                                    contentDescription = "Unarchive project",
+                                    tooltip = "Unarchive",
+                                    testTag = "detail_unarchive_project_icon",
                                     onClick = {
                                         haptics.confirm()
                                         onUnarchiveProject(project)
-                                    },
-                                    shapes = ButtonDefaults.shapes(),
-                                    interactionSource = unarchiveInteraction,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .bouncyPressScale(unarchiveInteraction)
-                                        .testTag("detail_unarchive_project_icon")
-                                ) {
-                                    Icon(Icons.Outlined.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Unarchive", style = MaterialTheme.typography.labelLarge)
-                                }
+                                    }
+                                )
                             }
 
-                            val deleteInteraction = remember { MutableInteractionSource() }
-                            FilledTonalButton(
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            ProjectToolbarIconButton(
+                                icon = Icons.Rounded.Delete,
+                                contentDescription = "Delete project",
+                                tooltip = "Delete",
+                                testTag = "detail_delete_project_button",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                 onClick = {
                                     haptics.reject()
                                     confirmDelete = true
-                                },
-                                shapes = ButtonDefaults.shapes(),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                ),
-                                interactionSource = deleteInteraction,
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .bouncyPressScale(deleteInteraction)
-                                    .testTag("detail_delete_project_button")
-                            ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Delete", style = MaterialTheme.typography.labelLarge)
-                            }
+                                }
+                            )
                         }
                     }
 
@@ -2009,3 +1964,45 @@ private fun DeleteProjectExpressiveDialog(
         }
     )
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProjectToolbarIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tooltip: String,
+    testTag: String,
+    onClick: () -> Unit,
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer
+) {
+    val interaction = remember { MutableInteractionSource() }
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = {
+            PlainTooltip {
+                Text(tooltip)
+            }
+        },
+        state = rememberTooltipState()
+    ) {
+        FilledTonalIconButton(
+            onClick = onClick,
+            interactionSource = interaction,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = containerColor,
+                contentColor = contentColor
+            ),
+            modifier = Modifier
+                .bouncyPressScale(interaction)
+                .testTag(testTag)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+

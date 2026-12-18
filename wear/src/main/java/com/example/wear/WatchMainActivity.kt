@@ -344,7 +344,10 @@ private fun WatchAppRoot(
         }
     }
 
+    val haptics = com.example.wear.ui.theme.rememberWatchHaptics()
+
     val startFocusWithPermission: (SharedWorkItem) -> Unit = { item ->
+        haptics.focusStart()
         if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestNotificationPermission()
         }
@@ -353,6 +356,7 @@ private fun WatchAppRoot(
 
     val toggleFocusWithPermission: (SharedWorkItem) -> Unit = { item ->
         if (item.statusEnum() == WatchWorkStatus.IN_PROGRESS) {
+            haptics.focusPause()
             watchViewModel.pauseSession(item)
         } else {
             startFocusWithPermission(item)
@@ -414,13 +418,20 @@ private fun WatchAppRoot(
     val particleController = rememberWatchParticleController()
     LaunchedEffect(watchViewModel, visualEffects.confettiAndSparks, reducedMotion, isAmbient) {
         watchViewModel.particleEvents.collect { kind ->
-            if (visualEffects.confettiAndSparks && !reducedMotion && !isAmbient) {
-                if (kind == WatchParticleKind.DELETE_SPARKS) {
+            if (isAmbient) return@collect
+            if (kind == WatchParticleKind.DELETE_SPARKS) {
+                if (visualEffects.confettiAndSparks && !reducedMotion) {
                     launch {
                         delay(WATCH_SPARK_DELAY_MS)
+                        haptics.deleteSparks()
                         particleController.emit(kind)
                     }
                 } else {
+                    haptics.deleteSparks()
+                }
+            } else {
+                if (reducedMotion) haptics.confirm() else haptics.celebration()
+                if (visualEffects.confettiAndSparks && !reducedMotion) {
                     particleController.emit(kind)
                 }
             }
@@ -481,7 +492,10 @@ private fun WatchAppRoot(
                                                 hideOverdueInFocusSwitcher = userPreferences.hideOverdueInFocusSwitcher,
                                                 onRequestNotificationPermission = requestNotificationPermission,
                                                 onStartSession = startFocusWithPermission,
-                                                onPauseSession = { watchViewModel.pauseSession(it) },
+                                                onPauseSession = {
+                                                    haptics.focusPause()
+                                                    watchViewModel.pauseSession(it)
+                                                },
                                                 onAdvancePhase = { watchViewModel.advancePhase(it) },
                                                 onCompleteSession = { watchViewModel.completeSession(it) },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
@@ -612,7 +626,10 @@ private fun WatchAppRoot(
                             data = dashboardData,
                             isAmbient = isAmbient,
                             onStartSession = startFocusWithPermission,
-                            onPauseSession = { watchViewModel.pauseSession(it) },
+                            onPauseSession = {
+                                haptics.focusPause()
+                                watchViewModel.pauseSession(it)
+                            },
                             onRewindPhase = { watchViewModel.rewindPhase(it) },
                             onAdvancePhase = { watchViewModel.advancePhase(it) },
                             onCompleteSession = { watchViewModel.completeSession(it) },
@@ -824,6 +841,7 @@ private fun WatchAppRoot(
                             glowProgressRingsEnabled = userPreferences.glowProgressRingsEnabled,
                             shimmerLoadingEnabled = userPreferences.shimmerLoadingEnabled,
                             cardTilt3dEnabled = userPreferences.cardTilt3dEnabled,
+                            spotlightBeamStyle = userPreferences.spotlightBeamStyle,
                             onSelectThemeColorPreset = { watchViewModel.setThemeColorPreset(it) },
                             onSelectFontSizePreset = { watchViewModel.setFontSizePreset(it) },
                             onSetEdgeBlurEnabled = { watchViewModel.setEdgeBlurEnabled(it) },
@@ -833,7 +851,8 @@ private fun WatchAppRoot(
                             onSetConfettiAndSparksEnabled = { watchViewModel.setConfettiAndSparksEnabled(it) },
                             onSetGlowProgressRingsEnabled = { watchViewModel.setGlowProgressRingsEnabled(it) },
                             onSetShimmerLoadingEnabled = { watchViewModel.setShimmerLoadingEnabled(it) },
-                            onSetCardTilt3dEnabled = { watchViewModel.setCardTilt3dEnabled(it) }
+                            onSetCardTilt3dEnabled = { watchViewModel.setCardTilt3dEnabled(it) },
+                            onSetSpotlightBeamStyle = { watchViewModel.setSpotlightBeamStyle(it) }
                         )
                     }
 
@@ -924,6 +943,7 @@ private fun WatchAppRoot(
                         candidates = all,
                         nowMillis = System.currentTimeMillis(),
                         reducedMotion = reducedMotion,
+                        beamStyle = userPreferences.spotlightBeamStyle,
                         onFinish = {
                             watchViewModel.selectFocusCandidate(picked.id)
                             spotlightPick = null

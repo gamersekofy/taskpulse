@@ -104,6 +104,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -194,6 +195,7 @@ import com.example.ui.components.LocalWindowEscapeRegistry
 import com.example.ui.components.LocalWorkItemBoundsRegistry
 import com.example.ui.components.NfcRippleEvent
 import com.example.ui.components.NfcRippleOverlay
+import com.example.ui.components.nfcRippleContentRefraction
 import com.example.ui.components.NormalizedRect
 import com.example.ui.components.ParticleOverlay
 import com.example.ui.components.PulseFloatingNavBar
@@ -401,6 +403,7 @@ private fun AuthenticatedTaskPulse(
     var nfcInitialItem by remember { mutableStateOf<WorkItem?>(null) }
     var nfcInitialProject by remember { mutableStateOf<Project?>(null) }
     var activeNfcRipple by remember { mutableStateOf<NfcRippleEvent?>(null) }
+    var activeNfcRippleProgress by remember { mutableFloatStateOf(0f) }
     val pendingEditorDndEnabled = remember { mutableStateOf(false) }
 
     LaunchedEffect(nfcRepository, user.uid) {
@@ -732,7 +735,6 @@ private fun AuthenticatedTaskPulse(
                 displayRotation = queryDisplayRotation(context)
             )
             activeNfcRipple = NfcRippleEvent(System.nanoTime(), origin)
-            haptics.nfcRipple()
         }
 
         fun dismissOverlaysForNavigation() {
@@ -1547,6 +1549,15 @@ private fun AuthenticatedTaskPulse(
             .fillMaxSize()
             .onSizeChanged { rootSizePx = it }
     ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nfcRippleContentRefraction(
+                event = activeNfcRipple,
+                progress = activeNfcRippleProgress,
+                reducedMotion = reducedMotion
+            )
+    ) {
     AuroraBackdropHost(
         enabled = visualEffects.auroraBackdrop,
         reducedMotion = reducedMotion,
@@ -2087,13 +2098,16 @@ private fun AuthenticatedTaskPulse(
         enabled = visualEffects.confettiAndSparks && !reducedMotion,
         modifier = Modifier.fillMaxSize()
     )
+    }
 
     NfcRippleOverlay(
         event = activeNfcRipple,
         reducedMotion = reducedMotion,
+        onProgressChanged = { activeNfcRippleProgress = it },
         onFinished = { finishedId ->
             if (activeNfcRipple?.id == finishedId) {
                 activeNfcRipple = null
+                activeNfcRippleProgress = 0f
             }
         },
         modifier = Modifier.fillMaxSize()
