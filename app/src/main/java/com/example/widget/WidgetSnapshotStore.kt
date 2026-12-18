@@ -20,6 +20,7 @@ import com.example.settings.AppPreferencesStore
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
+import com.example.system.FocusTimerTileService
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.Flow
@@ -617,5 +618,6 @@ object WidgetSnapshotStore {
             prefs[KEY_SNAPSHOT_JSON] = encoded
         }
         updateAllWidgets(appContext)
+        FocusTimerTileService.requestUpdate(appContext)
     }
 }

@@ -123,7 +123,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Popup
@@ -156,6 +160,9 @@ import java.util.Locale
 
 private const val MAX_QUICK_CAPTURE_TITLE_LENGTH = 100
 private const val MAX_QUICK_CAPTURE_NOTES_LENGTH = 500
+
+internal fun shouldStartMouseChipDrag(totalDxPx: Float, touchSlopPx: Float): Boolean =
+    kotlin.math.abs(totalDxPx) > touchSlopPx.coerceAtLeast(1f)
 
 private enum class QuickCapturePopup {
     DATE,
@@ -1017,10 +1024,82 @@ internal fun QuickCaptureFlyoutContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val chipsScrollState = rememberScrollState()
+                val wheelStepPx = with(density) { 48.dp.toPx() }
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .horizontalScroll(rememberScrollState())
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .pointerInput(chipsScrollState, wheelStepPx) {
+                            awaitPointerEventScope {
+                                var activeMousePointerId: Long? = null
+                                var startX = 0f
+                                var dragging = false
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    when (event.type) {
+                                        PointerEventType.Scroll -> {
+                                            val change = event.changes.firstOrNull()
+                                            if (change != null) {
+                                                val delta = change.scrollDelta
+                                                val raw = if (kotlin.math.abs(delta.x) > 0.001f) delta.x else delta.y
+                                                if (kotlin.math.abs(raw) > 0.001f) {
+                                                    val consumed = chipsScrollState.dispatchRawDelta(raw * wheelStepPx)
+                                                    if (kotlin.math.abs(consumed) > 0.01f) {
+                                                        change.consume()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        PointerEventType.Press -> {
+                                            val change = event.changes.firstOrNull { it.pressed && it.type == PointerType.Mouse }
+                                            if (change != null && event.buttons.isPrimaryPressed) {
+                                                activeMousePointerId = change.id.value
+                                                startX = change.position.x
+                                                dragging = false
+                                            }
+                                        }
+                                        PointerEventType.Move -> {
+                                            val pointerId = activeMousePointerId
+                                            if (pointerId != null) {
+                                                val change = event.changes.firstOrNull { it.id.value == pointerId }
+                                                if (change == null || !change.pressed) {
+                                                    activeMousePointerId = null
+                                                    dragging = false
+                                                } else {
+                                                    val totalDx = change.position.x - startX
+                                                    if (!dragging && shouldStartMouseChipDrag(totalDx, viewConfiguration.touchSlop)) {
+                                                        dragging = true
+                                                    }
+                                                    if (dragging) {
+                                                        val stepDx = change.position.x - change.previousPosition.x
+                                                        if (kotlin.math.abs(stepDx) > 0.01f) {
+                                                            chipsScrollState.dispatchRawDelta(-stepDx)
+                                                        }
+                                                        change.consume()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        PointerEventType.Release -> {
+                                            val pointerId = activeMousePointerId
+                                            if (pointerId != null) {
+                                                val change = event.changes.firstOrNull { it.id.value == pointerId }
+                                                if (change == null || !change.pressed) {
+                                                    if (dragging) {
+                                                        change?.consume()
+                                                    }
+                                                    activeMousePointerId = null
+                                                    dragging = false
+                                                }
+                                            }
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                        }
+                        .horizontalScroll(chipsScrollState)
                         .testTag("quick_capture_chips_row"),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically

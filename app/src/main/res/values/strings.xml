@@ -29,4 +29,23 @@
     <string name="widget_task_list_config_subtitle">Choose which tasks to show.</string>
     <string name="widget_config_cancel">Cancel</string>
     <string name="widget_config_save">Save Widget</string>
+    <string name="dnd_focus_trigger_description">Active during opted-in TaskPulse work periods</string>
+    <string name="dnd_focus_condition_active">TaskPulse focus session running</string>
+    <string name="dnd_focus_condition_inactive">No TaskPulse focus session active</string>
+    <string name="qs_tile_focus_label">Focus timer</string>
+    <string name="qs_tile_focus_tap_start">Tap to start</string>
+    <string name="qs_tile_focus_sign_in">Sign in to use</string>
+    <string name="qs_tile_focus_no_tasks">No active tasks</string>
+    <string name="qs_tile_focus_updating">Updating…</string>
+    <string name="qs_tile_quick_add_label">Quick add</string>
+    <string name="qs_tile_quick_add_subtitle">New task</string>
+    <string name="shortcut_quick_add_short">Quick add</string>
+    <string name="shortcut_quick_add_long">Quick add a new task</string>
+    <string name="shortcut_today_short">Today</string>
+    <string name="shortcut_today_long">Open Today\'s tasks</string>
+    <string name="shortcut_focus_short">Focus</string>
+    <string name="shortcut_focus_long">Open Focus timer</string>
+    <string name="shortcut_disabled_message">Shortcut is no longer available</string>
+    <string name="nfc_tags_title">NFC tags</string>
+    <string name="nfc_tags_subtitle">Tap a tag to start focus or open a project</string>
 </resources>

@@ -153,23 +153,35 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import android.nfc.Tag
 import androidx.window.core.layout.WindowSizeClass
+import com.example.AppLaunchRoute
 import com.example.MainActivity
 import com.example.R
 import com.example.auth.AuthScreen
 import com.example.auth.requestGoogleIdTokenForWatch
 import com.example.auth.signOutUser
+import com.example.data.NfcTagActionType
+import com.example.data.NfcTagRecord
+import com.example.data.NfcTagRepository
+import com.example.data.PomodoroPhase
 import com.example.data.Project
 import com.example.data.TaskPulseRepository
 import com.example.data.UiState
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.liveupdates.FocusDndController
 import com.example.liveupdates.WatchPresenceCache
 import com.example.liveupdates.WorkSessionForegroundService
 import com.example.liveupdates.WorkSessionNotificationHelper
+import com.example.nfc.hasNfcHardware
+import com.example.nfc.queryDisplayRotation
+import com.example.nfc.queryNfcHardwareStatus
+import com.example.nfc.resolveNfcRippleOrigin
 import com.example.settings.AppPreferencesStore
 import com.example.settings.UserPreferences
+import com.example.system.ShortcutCoordinator
 import com.example.ui.components.AuroraBackdropHost
 import com.example.ui.components.CollapsingTitleTopBar
 import com.example.ui.components.FocusTaskWalletOverlay
@@ -180,6 +192,8 @@ import com.example.ui.components.LocalHapticsEnabled
 import com.example.ui.components.LocalVisualEffectsConfig
 import com.example.ui.components.LocalWindowEscapeRegistry
 import com.example.ui.components.LocalWorkItemBoundsRegistry
+import com.example.ui.components.NfcRippleEvent
+import com.example.ui.components.NfcRippleOverlay
 import com.example.ui.components.NormalizedRect
 import com.example.ui.components.ParticleOverlay
 import com.example.ui.components.PulseFloatingNavBar
@@ -196,6 +210,7 @@ import com.example.ui.components.rememberWindowEscapeRegistry
 import com.example.ui.theme.ExpressiveCookieShape
 import com.example.ui.theme.FrauncesDisplayFamily
 import com.example.ui.screens.FocusScreen
+import com.example.ui.screens.NfcTagManagerScreen
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SearchScreen
@@ -217,6 +232,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -245,8 +261,11 @@ fun TaskPulseRootApp(
     auth: FirebaseAuth = Firebase.auth,
     launchAction: String? = null,
     onConsumeLaunchAction: () -> Unit = {},
+    launchRoute: AppLaunchRoute? = null,
+    onConsumeLaunchRoute: () -> Unit = {},
     pendingWearAuthNodeId: String? = null,
     onConsumeWearAuthRequest: () -> Unit = {},
+    onRegisterNfcTagWriter: (((Tag) -> Unit)?) -> Unit = {},
     externalPrefsStore: AppPreferencesStore? = null,
     externalUserPrefs: UserPreferences? = null
 ) {
@@ -295,7 +314,10 @@ fun TaskPulseRootApp(
     val user = currentUser
     if (user == null) {
         LaunchedEffect(Unit) {
+            onRegisterNfcTagWriter(null)
             WorkSessionForegroundService.stop(context)
+            FocusDndController.clear(context)
+            ShortcutCoordinator.clearDynamicShortcuts(context)
             withContext(Dispatchers.IO) {
                 WidgetSnapshotStore.clearSignedOut(context)
                 PhoneWearSyncManager.clearSignedOut(context)
@@ -308,6 +330,9 @@ fun TaskPulseRootApp(
                 user = user,
                 launchAction = launchAction,
                 onConsumeLaunchAction = onConsumeLaunchAction,
+                launchRoute = launchRoute,
+                onConsumeLaunchRoute = onConsumeLaunchRoute,
+                onRegisterNfcTagWriter = onRegisterNfcTagWriter,
                 externalPrefsStore = externalPrefsStore,
                 externalUserPrefs = externalUserPrefs
             )
@@ -321,6 +346,9 @@ private fun AuthenticatedTaskPulse(
     user: FirebaseUser,
     launchAction: String? = null,
     onConsumeLaunchAction: () -> Unit = {},
+    launchRoute: AppLaunchRoute? = null,
+    onConsumeLaunchRoute: () -> Unit = {},
+    onRegisterNfcTagWriter: (((Tag) -> Unit)?) -> Unit = {},
     externalPrefsStore: AppPreferencesStore? = null,
     externalUserPrefs: UserPreferences? = null
 ) {
@@ -340,6 +368,9 @@ private fun AuthenticatedTaskPulse(
         userPrefs.glowProgressRingsEnabled,
         userPrefs.shimmerLoadingEnabled,
         userPrefs.cardTilt3dEnabled,
+        userPrefs.spotlightBeamStyle,
+        userPrefs.hdrEffectsEnabled,
+        userPrefs.nfcRippleOrigin,
         reducedMotion
     ) {
         VisualEffectsConfig(
@@ -348,7 +379,10 @@ private fun AuthenticatedTaskPulse(
             glowProgressRings = userPrefs.glowProgressRingsEnabled,
             shimmerLoading = userPrefs.shimmerLoadingEnabled,
             cardTilt3d = userPrefs.cardTilt3dEnabled,
-            reducedMotion = reducedMotion
+            reducedMotion = reducedMotion,
+            spotlightBeamStyle = userPrefs.spotlightBeamStyle,
+            hdrEffectsEnabled = userPrefs.hdrEffectsEnabled,
+            nfcRippleOrigin = userPrefs.nfcRippleOrigin
         )
     }
     val boundsRegistry = remember { WorkItemBoundsRegistry() }
@@ -356,6 +390,25 @@ private fun AuthenticatedTaskPulse(
     val windowEscapeRegistry = rememberWindowEscapeRegistry()
     var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
     var spotlightPick by remember { mutableStateOf<Pair<WorkItem, List<WorkItem>>?>(null) }
+    var walletFocusRequest by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    val deviceHasNfc = remember(context) { hasNfcHardware(context) }
+    val canPinShortcuts = remember(context) { ShortcutCoordinator.canPinShortcuts(context) }
+    val nfcRepository = remember(context, deviceHasNfc) {
+        if (deviceHasNfc) NfcTagRepository(context) else null
+    }
+    var nfcTags by remember { mutableStateOf<List<NfcTagRecord>>(emptyList()) }
+    var showNfcManager by rememberSaveable { mutableStateOf(false) }
+    var nfcInitialItem by remember { mutableStateOf<WorkItem?>(null) }
+    var nfcInitialProject by remember { mutableStateOf<Project?>(null) }
+    var activeNfcRipple by remember { mutableStateOf<NfcRippleEvent?>(null) }
+    val pendingEditorDndEnabled = remember { mutableStateOf(false) }
+
+    LaunchedEffect(nfcRepository, user.uid) {
+        val repo = nfcRepository ?: return@LaunchedEffect
+        repo.observeTags(user.uid)
+            .catch { /* logged by repository; keep workspace usable */ }
+            .collect { nfcTags = it }
+    }
 
     InstallWindowEscapeHost(windowEscapeRegistry)
 
@@ -404,6 +457,7 @@ private fun AuthenticatedTaskPulse(
 
     LaunchedEffect(viewModel, visualEffects.confettiAndSparks, reducedMotion) {
         viewModel.milestones.collect {
+            haptics.celebration()
             if (visualEffects.confettiAndSparks && !reducedMotion) {
                 particleController.emitConfetti()
             }
@@ -448,8 +502,8 @@ private fun AuthenticatedTaskPulse(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showFocusWallet by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(launchAction, dashboardState) {
-        if (launchAction == null) return@LaunchedEffect
+    LaunchedEffect(launchAction, launchRoute, dashboardState) {
+        if (launchAction == null || launchRoute != null) return@LaunchedEffect
         if (dashboardState !is UiState.Success<DashboardData>) return@LaunchedEffect
         when (launchAction) {
             MainActivity.ACTION_QUICK_CAPTURE -> {
@@ -473,6 +527,9 @@ private fun AuthenticatedTaskPulse(
     var canPostPromoted by remember {
         mutableStateOf(WorkSessionNotificationHelper.canPostPromotedLiveUpdates(context))
     }
+    var hasDndPolicyAccess by remember {
+        mutableStateOf(FocusDndController.hasNotificationPolicyAccess(context))
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -480,6 +537,7 @@ private fun AuthenticatedTaskPulse(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = WorkSessionNotificationHelper.hasNotificationPermission(context)
                 canPostPromoted = WorkSessionNotificationHelper.canPostPromotedLiveUpdates(context)
+                hasDndPolicyAccess = FocusDndController.hasNotificationPolicyAccess(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -536,6 +594,12 @@ private fun AuthenticatedTaskPulse(
                     userPhotoUrl = userPhotoUrl
                 )
             }
+            ShortcutCoordinator.syncDynamicShortcuts(
+                context = context,
+                activeItem = successData.activeRunningItem,
+                pausedItem = successData.pausedItem,
+                queuedItems = successData.workItems.filter { it.statusEnum == WorkStatus.TODO }
+            )
         }
     }
 
@@ -553,15 +617,24 @@ private fun AuthenticatedTaskPulse(
         runningItem?.pomodoroBreakCount,
         runningItem?.sessionStartedAtMillis,
         runningItem?.deadlineMillis,
-        hasNotificationPermission
+        runningItem?.enableDndDuringFocus,
+        hasNotificationPermission,
+        hasDndPolicyAccess
     ) {
         if (runningItem != null && runningItem.statusEnum == WorkStatus.IN_PROGRESS) {
+            FocusDndController.syncForSession(
+                context = context,
+                isRunning = true,
+                isWorkPhase = runningItem.phaseEnum == PomodoroPhase.WORK,
+                enableDndForTask = runningItem.enableDndDuringFocus
+            )
             if (hasNotificationPermission) {
                 val projName = successData.projectNameFor(runningItem.projectId)
                 WorkSessionForegroundService.syncActiveSession(context, runningItem, projName)
             }
         } else {
             WorkSessionForegroundService.stop(context)
+            FocusDndController.clear(context)
         }
     }
 
@@ -611,8 +684,10 @@ private fun AuthenticatedTaskPulse(
 
     val startOrPauseHandler: (WorkItem) -> Unit = { item ->
         if (item.statusEnum == WorkStatus.IN_PROGRESS) {
+            haptics.focusPause()
             viewModel.pauseSession(item)
         } else {
+            haptics.focusStart()
             if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -643,6 +718,141 @@ private fun AuthenticatedTaskPulse(
                 viewModel.setViewingArchivedProjects(false)
             }
         }
+    }
+
+    LaunchedEffect(launchRoute, dashboardState) {
+        val route = launchRoute ?: return@LaunchedEffect
+        val data = (dashboardState as? UiState.Success<DashboardData>)?.data ?: return@LaunchedEffect
+
+        fun triggerNfcRipple() {
+            if (!deviceHasNfc) return
+            val origin = resolveNfcRippleOrigin(
+                preference = userPrefs.nfcRippleOrigin,
+                status = queryNfcHardwareStatus(context),
+                displayRotation = queryDisplayRotation(context)
+            )
+            activeNfcRipple = NfcRippleEvent(System.nanoTime(), origin)
+            haptics.nfcRipple()
+        }
+
+        fun dismissOverlaysForNavigation() {
+            showSettings = false
+            if (showNfcManager) {
+                showNfcManager = false
+                nfcInitialItem = null
+                nfcInitialProject = null
+                onRegisterNfcTagWriter(null)
+            }
+            showFocusWallet = false
+            inspectingWorkItemId = null
+        }
+
+        fun openItem(itemId: String, autoStart: Boolean) {
+            val item = data.workItems.firstOrNull { it.id == itemId }
+                ?: data.allWorkItemsForSync.firstOrNull { it.id == itemId }
+            if (item == null) {
+                scope.launch { snackbarHostState.showSnackbar("Task could not be found.") }
+                return
+            }
+            if (item.statusEnum == WorkStatus.DONE) {
+                inspectingWorkItemId = item.id
+                scope.launch { snackbarHostState.showSnackbar("\"${item.title}\" is already completed.") }
+                return
+            }
+            viewModel.selectFocusCandidate(item.id)
+            selectPrimaryDestination(PulseDestination.FOCUS, false)
+            if (autoStart && item.statusEnum != WorkStatus.IN_PROGRESS) {
+                startOrPauseHandler(item)
+            }
+        }
+
+        fun openProject(projectId: String) {
+            val project = data.projects.firstOrNull { it.id == projectId }
+                ?: data.allProjectsForSync.firstOrNull { it.id == projectId }
+            if (project == null) {
+                scope.launch { snackbarHostState.showSnackbar("Project could not be found.") }
+                return
+            }
+            selectPrimaryDestination(PulseDestination.PROJECTS, false)
+            viewModel.setViewingArchivedProjects(project.archived)
+            viewModel.selectProject(project.id, openDetail = true)
+        }
+
+        fun toggleFocus() {
+            val active = data.activeRunningItem
+            if (active != null) {
+                startOrPauseHandler(active)
+                return
+            }
+            val candidate = selectedFocusItemId?.let { id ->
+                data.workItems.firstOrNull { it.id == id && it.statusEnum != WorkStatus.DONE }
+            } ?: data.pausedItem
+                ?: data.workItems.firstOrNull { it.statusEnum == WorkStatus.TODO }
+            if (candidate != null) {
+                viewModel.selectFocusCandidate(candidate.id)
+                selectPrimaryDestination(PulseDestination.FOCUS, false)
+                startOrPauseHandler(candidate)
+            } else {
+                selectPrimaryDestination(PulseDestination.FOCUS, false)
+                scope.launch { snackbarHostState.showSnackbar("No open tasks to focus on.") }
+            }
+        }
+
+        when (route) {
+            is AppLaunchRoute.QuickCapture -> {
+                quickCaptureDefaultProjectId = null
+                showQuickCaptureSheet = true
+            }
+            is AppLaunchRoute.NewWorkItem -> {
+                editingWorkItem = null
+                pendingWorkItemDraft = null
+                defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                showWorkItemEditor = true
+            }
+            is AppLaunchRoute.OpenToday -> {
+                dismissOverlaysForNavigation()
+                selectPrimaryDestination(PulseDestination.TODAY, false)
+            }
+            is AppLaunchRoute.OpenFocus -> {
+                dismissOverlaysForNavigation()
+                selectPrimaryDestination(PulseDestination.FOCUS, false)
+            }
+            is AppLaunchRoute.ToggleFocus -> {
+                dismissOverlaysForNavigation()
+                toggleFocus()
+            }
+            is AppLaunchRoute.FocusItem -> {
+                dismissOverlaysForNavigation()
+                openItem(route.itemId, route.autoStart)
+            }
+            is AppLaunchRoute.OpenProject -> {
+                dismissOverlaysForNavigation()
+                openProject(route.projectId)
+            }
+            is AppLaunchRoute.NfcAction -> {
+                if (deviceHasNfc) {
+                    val payload = route.payload
+                    triggerNfcRipple()
+                    if (payload.tagId.isNotBlank()) {
+                        val repo = nfcRepository
+                        scope.launch { repo?.recordTagTap(payload.tagId) }
+                    }
+                    dismissOverlaysForNavigation()
+                    when (payload.action) {
+                        NfcTagActionType.FOCUS_AND_START -> openItem(payload.targetId, autoStart = true)
+                        NfcTagActionType.FOCUS_SELECT -> openItem(payload.targetId, autoStart = false)
+                        NfcTagActionType.OPEN_PROJECT -> openProject(payload.targetId)
+                        NfcTagActionType.TOGGLE_FOCUS -> toggleFocus()
+                        NfcTagActionType.QUICK_ADD -> {
+                            quickCaptureDefaultProjectId = null
+                            showQuickCaptureSheet = true
+                        }
+                    }
+                }
+            }
+        }
+        onConsumeLaunchRoute()
+        onConsumeLaunchAction()
     }
 
     val showPrimaryAction = successData != null && !(currentDestination == PulseDestination.PROJECTS && viewingArchivedProjects)
@@ -1224,6 +1434,23 @@ private fun AuthenticatedTaskPulse(
                                     onDeleteItem = { pendingDeleteWorkItem = it },
                                     onArchiveProject = { proj -> viewModel.setProjectArchived(proj, archived = true) },
                                     onUnarchiveProject = { proj -> viewModel.setProjectArchived(proj, archived = false) },
+                                    onPinProjectToHomeScreen = if (canPinShortcuts) {
+                                        { proj ->
+                                            val ok = ShortcutCoordinator.requestPinProjectShortcut(context, proj)
+                                            if (!ok) {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Your launcher didn't allow pinning this shortcut.")
+                                                }
+                                            }
+                                        }
+                                    } else null,
+                                    onWriteProjectNfcTag = if (deviceHasNfc) {
+                                        { proj ->
+                                            nfcInitialItem = null
+                                            nfcInitialProject = proj
+                                            showNfcManager = true
+                                        }
+                                    } else null,
                                     selectedProjectId = selectedProjectId,
                                     onOpenProjectDetail = viewModel::selectProject,
                                     isProjectDetailOpen = isProjectDetailOpen,
@@ -1535,13 +1762,17 @@ private fun AuthenticatedTaskPulse(
                     recurrenceIntervalDays = recurrenceIntervalDays,
                     recurrenceMaxCount = recurrenceMaxCount,
                     recurrenceEndAfterDays = recurrenceEndAfterDays,
-                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
+                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
+                    enableDndDuringFocus = pendingEditorDndEnabled.value
                 ) { ok ->
                     if (ok) {
                         showWorkItemEditor = false
                         pendingWorkItemDraft = null
                     }
                 }
+            },
+            onEnableDndDuringFocusCommit = { enabled ->
+                pendingEditorDndEnabled.value = enabled
             }
         )
     }
@@ -1609,6 +1840,24 @@ private fun AuthenticatedTaskPulse(
                 )
                 currentDestination = PulseDestination.PROJECTS
             },
+            onPinToHomeScreen = if (canPinShortcuts && inspectedItem.statusEnum != WorkStatus.DONE) {
+                {
+                    val ok = ShortcutCoordinator.requestPinWorkItemShortcut(context, inspectedItem)
+                    if (!ok) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Your launcher didn't allow pinning this shortcut.")
+                        }
+                    }
+                }
+            } else null,
+            onWriteNfcTag = if (deviceHasNfc && inspectedItem.statusEnum != WorkStatus.DONE) {
+                {
+                    inspectingWorkItemId = null
+                    nfcInitialItem = inspectedItem
+                    nfcInitialProject = null
+                    showNfcManager = true
+                }
+            } else null,
             readOnly = inspectedProject?.archived == true,
             mediaPlayerDetailView = userPrefs.mediaPlayerDetailView,
             walletCandidates = cachedWalletCandidates
@@ -1622,7 +1871,7 @@ private fun AuthenticatedTaskPulse(
             projectName = projectName,
             onDismiss = { pendingDeleteWorkItem = null },
             onConfirmDelete = {
-                haptics.reject()
+                haptics.deleteSparks()
                 val sparkOrigin = if (visualEffects.confettiAndSparks && !reducedMotion) {
                     val rect = boundsRegistry.get(itemToDelete.id)
                     if (rect != null && rootSizePx.width > 0 && rootSizePx.height > 0) {
@@ -1699,6 +1948,8 @@ private fun AuthenticatedTaskPulse(
             selectedId = walletHeroId,
             data = walletData,
             nowMillis = walletBucketNowMillis,
+            focusedCandidateRequest = walletFocusRequest,
+            onConsumeFocusedCandidateRequest = { walletFocusRequest = null },
             onSelectCandidate = { candidate ->
                 viewModel.selectFocusCandidate(candidate.id)
                 showFocusWallet = false
@@ -1745,6 +1996,17 @@ private fun AuthenticatedTaskPulse(
             onSetGlowProgressRingsEnabled = { enabled -> scope.launch { prefsStore.setGlowProgressRingsEnabled(enabled) } },
             onSetShimmerLoadingEnabled = { enabled -> scope.launch { prefsStore.setShimmerLoadingEnabled(enabled) } },
             onSetCardTilt3dEnabled = { enabled -> scope.launch { prefsStore.setCardTilt3dEnabled(enabled) } },
+            onSetSpotlightBeamStyle = { style -> scope.launch { prefsStore.setSpotlightBeamStyle(style) } },
+            onSetHdrEffectsEnabled = { enabled -> scope.launch { prefsStore.setHdrEffectsEnabled(enabled) } },
+            onSetNfcRippleOrigin = { origin -> scope.launch { prefsStore.setNfcRippleOrigin(origin) } },
+            onOpenNfcTags = {
+                if (deviceHasNfc) {
+                    nfcInitialItem = null
+                    nfcInitialProject = null
+                    showNfcManager = true
+                }
+            },
+            nfcTagCount = nfcTags.size,
             onSetFontSizePreset = { preset -> scope.launch { prefsStore.setFontSizePreset(preset) } },
             onSetUseQuickCaptureFab = { enabled -> scope.launch { prefsStore.setUseQuickCaptureFab(enabled) } },
             onRequestNotificationPermission = requestNotificationPermission,
@@ -1755,8 +2017,52 @@ private fun AuthenticatedTaskPulse(
             },
             onSignOut = {
                 showSettings = false
+                showNfcManager = false
                 WorkSessionForegroundService.stop(context)
+                FocusDndController.clear(context)
+                ShortcutCoordinator.clearDynamicShortcuts(context)
                 signOutUser(credentialManager, scope)
+            }
+        )
+    }
+
+    if (showNfcManager && deviceHasNfc && successData != null) {
+        NfcTagManagerScreen(
+            tags = nfcTags,
+            workItems = successData.workItems,
+            projects = successData.projects,
+            rippleOriginPreference = userPrefs.nfcRippleOrigin,
+            reducedMotion = reducedMotion,
+            initialWriteTargetItem = nfcInitialItem,
+            initialWriteTargetProject = nfcInitialProject,
+            onClose = {
+                showNfcManager = false
+                nfcInitialItem = null
+                nfcInitialProject = null
+                onRegisterNfcTagWriter(null)
+            },
+            onRegisterTagWriter = onRegisterNfcTagWriter,
+            onSaveWrittenTag = { existingTagId, tagId, label, actionType, targetId, targetTitleSnapshot ->
+                val repo = nfcRepository ?: return@NfcTagManagerScreen Result.failure(
+                    IllegalStateException("NFC is not available on this device.")
+                )
+                if (existingTagId != null) {
+                    repo.updateTag(existingTagId, label, actionType, targetId, targetTitleSnapshot)
+                } else {
+                    repo.createTag(tagId, label, actionType, targetId, targetTitleSnapshot).map { }
+                }
+            },
+            onDeleteTag = { tagId ->
+                val repo = nfcRepository ?: return@NfcTagManagerScreen Result.success(Unit)
+                repo.deleteTag(tagId)
+            },
+            onPreviewRipple = {
+                val origin = resolveNfcRippleOrigin(
+                    preference = userPrefs.nfcRippleOrigin,
+                    status = queryNfcHardwareStatus(context),
+                    displayRotation = queryDisplayRotation(context)
+                )
+                activeNfcRipple = NfcRippleEvent(System.nanoTime(), origin)
             }
         )
     }
@@ -1768,10 +2074,10 @@ private fun AuthenticatedTaskPulse(
             candidates = all,
             nowMillis = walletBucketNowMillis,
             reducedMotion = reducedMotion,
+            beamStyle = userPrefs.spotlightBeamStyle,
             onFinish = {
-                viewModel.selectFocusCandidate(picked.id)
                 spotlightPick = null
-                showFocusWallet = false
+                walletFocusRequest = System.nanoTime() to picked.id
             }
         )
     }
@@ -1779,6 +2085,17 @@ private fun AuthenticatedTaskPulse(
     ParticleOverlay(
         controller = particleController,
         enabled = visualEffects.confettiAndSparks && !reducedMotion,
+        modifier = Modifier.fillMaxSize()
+    )
+
+    NfcRippleOverlay(
+        event = activeNfcRipple,
+        reducedMotion = reducedMotion,
+        onFinished = { finishedId ->
+            if (activeNfcRipple?.id == finishedId) {
+                activeNfcRipple = null
+            }
+        },
         modifier = Modifier.fillMaxSize()
     )
     }

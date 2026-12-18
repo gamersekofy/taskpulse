@@ -96,6 +96,7 @@ service cloud.firestore {
              (!('recurrenceEndAfterDays' in data) || (data.recurrenceEndAfterDays is int && data.recurrenceEndAfterDays >= 0 && data.recurrenceEndAfterDays <= 3650)) &&
              (!('recurrenceEndAnchorMillis' in data) || (data.recurrenceEndAnchorMillis is int && data.recurrenceEndAnchorMillis >= 0)) &&
              (!('recurrenceSeriesFinished' in data) || data.recurrenceSeriesFinished is bool) &&
+             (!('enableDndDuringFocus' in data) || data.enableDndDuringFocus is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -156,6 +157,7 @@ service cloud.firestore {
                          'recurrenceIntervalDays', 'recurrenceMaxCount',
                          'recurrenceCompletedCount', 'recurrenceEndAfterDays',
                          'recurrenceEndAnchorMillis', 'recurrenceSeriesFinished',
+                         'enableDndDuringFocus',
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidWorkItem(incoming(), userId) &&
@@ -180,6 +182,7 @@ service cloud.firestore {
                              'recurrenceIntervalDays', 'recurrenceMaxCount',
                              'recurrenceCompletedCount', 'recurrenceEndAfterDays',
                              'recurrenceEndAnchorMillis', 'recurrenceSeriesFinished',
+                             'enableDndDuringFocus',
                              'updatedAt'
                            ]) &&
                            (incoming().projectId == '' || exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId)))
@@ -221,6 +224,61 @@ service cloud.firestore {
                        );
 
       allow delete: if isOwner(userId) && isValidId(workItemId);
+    }
+
+    function isValidNfcActionType(actionType) {
+      return actionType in ['FOCUS_AND_START', 'FOCUS_SELECT', 'OPEN_PROJECT', 'TOGGLE_FOCUS', 'QUICK_ADD'];
+    }
+
+    function isValidNfcTag(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 48 &&
+             data.actionType is string && isValidNfcActionType(data.actionType) &&
+             data.targetId is string &&
+             (
+               (data.actionType in ['FOCUS_AND_START', 'FOCUS_SELECT', 'OPEN_PROJECT'] && isValidId(data.targetId)) ||
+               (data.actionType in ['TOGGLE_FOCUS', 'QUICK_ADD'] && data.targetId == '')
+             ) &&
+             data.targetTitleSnapshot is string && data.targetTitleSnapshot.size() <= 100 &&
+             data.lastTappedAtMillis is int && data.lastTappedAtMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/nfcTags/{tagId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(tagId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(tagId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'label', 'actionType', 'targetId',
+                         'targetTitleSnapshot', 'lastTappedAtMillis',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'label', 'actionType', 'targetId',
+                         'targetTitleSnapshot', 'lastTappedAtMillis',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidNfcTag(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(tagId) &&
+                       isValidNfcTag(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'label', 'actionType', 'targetId', 'targetTitleSnapshot', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'lastTappedAtMillis', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(tagId);
     }
   }
 }

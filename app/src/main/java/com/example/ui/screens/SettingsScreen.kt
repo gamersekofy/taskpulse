@@ -50,7 +50,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Flare
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -93,6 +96,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -108,21 +112,35 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.liveupdates.FocusDndController
+import com.example.nfc.NfcHardwareStatus
+import com.example.nfc.queryNfcHardwareStatus
 import com.example.nlp.AiCoreDiagnosticInfo
 import com.example.nlp.AiCoreSupportStatus
 import com.example.nlp.AiCoreTaskEnhancer
 import com.example.settings.AppFontSizePreset
 import com.example.settings.AppThemeColorPreset
 import com.example.settings.AppThemeMode
+import com.example.settings.NfcRippleOrigin
+import com.example.settings.SpotlightBeamStyle
 import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
 import com.example.ui.components.GoogleProfileAvatar
+import com.example.ui.components.HdrDisplayCapability
+import com.example.ui.components.NfcRippleOriginPreviewCard
 import com.example.ui.components.RegisterWindowEscapeHandler
+import com.example.ui.components.SpotlightBeamPreviewCard
+import com.example.ui.components.queryHdrDisplayCapability
 import com.example.ui.components.rememberExpressiveHaptics
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.ExpressiveCloverShape
 import com.example.ui.theme.ExpressiveCookieShape
 import kotlinx.coroutines.CancellationException
@@ -211,6 +229,13 @@ fun SettingsScreen(
     onSetGlowProgressRingsEnabled: (Boolean) -> Unit = {},
     onSetShimmerLoadingEnabled: (Boolean) -> Unit = {},
     onSetCardTilt3dEnabled: (Boolean) -> Unit = {},
+    onSetSpotlightBeamStyle: (SpotlightBeamStyle) -> Unit = {},
+    onSetHdrEffectsEnabled: (Boolean) -> Unit = {},
+    onSetNfcRippleOrigin: (NfcRippleOrigin) -> Unit = {},
+    onOpenNfcTags: () -> Unit = {},
+    nfcTagCount: Int = 0,
+    nfcStatusOverride: NfcHardwareStatus? = null,
+    hdrCapabilityOverride: HdrDisplayCapability? = null,
     onSetFontSizePreset: (AppFontSizePreset) -> Unit = {},
     onSetUseQuickCaptureFab: (Boolean) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
@@ -219,9 +244,32 @@ fun SettingsScreen(
     checkAiCoreSupport: suspend () -> AiCoreDiagnosticInfo = { AiCoreTaskEnhancer.checkAiCoreSupport() },
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = rememberExpressiveHaptics()
+    val reducedMotion = rememberReducedMotion()
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.APPEARANCE) }
     var phoneOpenCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+
+    var queriedNfcStatus by remember(context) { mutableStateOf(queryNfcHardwareStatus(context)) }
+    val nfcStatus = nfcStatusOverride ?: queriedNfcStatus
+    var queriedHdrCapability by remember(context) { mutableStateOf(queryHdrDisplayCapability(context)) }
+    val hdrCapability = hdrCapabilityOverride ?: queriedHdrCapability
+    var hasDndPolicyAccess by remember(context) {
+        mutableStateOf(FocusDndController.hasNotificationPolicyAccess(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                queriedNfcStatus = queryNfcHardwareStatus(context)
+                queriedHdrCapability = queryHdrDisplayCapability(context)
+                hasDndPolicyAccess = FocusDndController.hasNotificationPolicyAccess(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var aiCoreInfo by remember { mutableStateOf<AiCoreDiagnosticInfo?>(null) }
     var isCheckingAiCore by remember { mutableStateOf(false) }
@@ -415,6 +463,27 @@ fun SettingsScreen(
                                     }
                                 )
                             }
+                            if (nfcStatus.hasHardware) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                SettingsNavigationRow(
+                                    title = "NFC tags",
+                                    subtitle = when {
+                                        !nfcStatus.isEnabled -> "NFC is off"
+                                        nfcTagCount == 1 -> "1 saved tag"
+                                        nfcTagCount > 1 -> "$nfcTagCount saved tags"
+                                        else -> "Tap to write a tag"
+                                    },
+                                    icon = Icons.Rounded.Nfc,
+                                    iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    position = SegmentPosition.SINGLE,
+                                    onClick = {
+                                        haptics.select()
+                                        onOpenNfcTags()
+                                    },
+                                    modifier = Modifier.testTag("settings_nfc_tags_row")
+                                )
+                            }
                         }
                     }
 
@@ -477,6 +546,25 @@ fun SettingsScreen(
                                 onSetGlowProgressRingsEnabled = onSetGlowProgressRingsEnabled,
                                 onSetShimmerLoadingEnabled = onSetShimmerLoadingEnabled,
                                 onSetCardTilt3dEnabled = onSetCardTilt3dEnabled,
+                                onSetSpotlightBeamStyle = {
+                                    haptics.select()
+                                    onSetSpotlightBeamStyle(it)
+                                },
+                                onSetHdrEffectsEnabled = onSetHdrEffectsEnabled,
+                                onSetNfcRippleOrigin = {
+                                    haptics.select()
+                                    onSetNfcRippleOrigin(it)
+                                },
+                                nfcStatus = nfcStatus,
+                                hdrCapability = hdrCapability,
+                                hasDndPolicyAccess = hasDndPolicyAccess,
+                                reducedMotion = reducedMotion,
+                                onOpenDndSettings = {
+                                    haptics.select()
+                                    runCatching {
+                                        context.startActivity(FocusDndController.createPolicyAccessSettingsIntent())
+                                    }
+                                },
                                 onSetFontSizePreset = {
                                     haptics.select()
                                     onSetFontSizePreset(it)
@@ -554,6 +642,12 @@ fun SettingsScreen(
                             ) {
                                 PhoneSettingsHubList(
                                     categorySummaries = categorySummaries,
+                                    nfcStatus = nfcStatus,
+                                    nfcTagCount = nfcTagCount,
+                                    onOpenNfcTags = {
+                                        haptics.select()
+                                        onOpenNfcTags()
+                                    },
                                     onSelectCategory = { cat ->
                                         haptics.select()
                                         lastPhoneCategory = cat
@@ -685,6 +779,25 @@ fun SettingsScreen(
                                         onSetGlowProgressRingsEnabled = onSetGlowProgressRingsEnabled,
                                         onSetShimmerLoadingEnabled = onSetShimmerLoadingEnabled,
                                         onSetCardTilt3dEnabled = onSetCardTilt3dEnabled,
+                                        onSetSpotlightBeamStyle = {
+                                            haptics.select()
+                                            onSetSpotlightBeamStyle(it)
+                                        },
+                                        onSetHdrEffectsEnabled = onSetHdrEffectsEnabled,
+                                        onSetNfcRippleOrigin = {
+                                            haptics.select()
+                                            onSetNfcRippleOrigin(it)
+                                        },
+                                        nfcStatus = nfcStatus,
+                                        hdrCapability = hdrCapability,
+                                        hasDndPolicyAccess = hasDndPolicyAccess,
+                                        reducedMotion = reducedMotion,
+                                        onOpenDndSettings = {
+                                            haptics.select()
+                                            runCatching {
+                                                context.startActivity(FocusDndController.createPolicyAccessSettingsIntent())
+                                            }
+                                        },
                                         onSetFontSizePreset = {
                                             haptics.select()
                                             onSetFontSizePreset(it)
@@ -827,6 +940,9 @@ private fun SettingsRailItem(
 @Composable
 private fun PhoneSettingsHubList(
     categorySummaries: Map<SettingsCategory, String>,
+    nfcStatus: NfcHardwareStatus,
+    nfcTagCount: Int,
+    onOpenNfcTags: () -> Unit,
     onSelectCategory: (SettingsCategory) -> Unit
 ) {
     LazyColumn(
@@ -886,6 +1002,30 @@ private fun PhoneSettingsHubList(
                 modifier = Modifier.testTag(category.testTag)
             )
         }
+
+        if (nfcStatus.hasHardware) {
+            item(key = "settings_nfc_tags_spacer") {
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+            item(key = "settings_nfc_tags_item") {
+                SettingsNavigationRow(
+                    title = "NFC tags",
+                    subtitle = when {
+                        !nfcStatus.isEnabled -> "NFC is turned off • Tap to manage"
+                        nfcTagCount == 1 -> "1 saved tag • Tap to manage"
+                        nfcTagCount > 1 -> "$nfcTagCount saved tags • Tap to manage"
+                        else -> "Tap a tag to start focus or open a project"
+                    },
+                    icon = Icons.Rounded.Nfc,
+                    iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    iconShape = RoundedCornerShape(14.dp),
+                    position = SegmentPosition.SINGLE,
+                    onClick = onOpenNfcTags,
+                    modifier = Modifier.testTag("settings_nfc_tags_row")
+                )
+            }
+        }
     }
 }
 
@@ -925,6 +1065,14 @@ private fun SettingsCategoryDetailView(
     onSetGlowProgressRingsEnabled: (Boolean) -> Unit,
     onSetShimmerLoadingEnabled: (Boolean) -> Unit,
     onSetCardTilt3dEnabled: (Boolean) -> Unit,
+    onSetSpotlightBeamStyle: (SpotlightBeamStyle) -> Unit,
+    onSetHdrEffectsEnabled: (Boolean) -> Unit,
+    onSetNfcRippleOrigin: (NfcRippleOrigin) -> Unit,
+    nfcStatus: NfcHardwareStatus,
+    hdrCapability: HdrDisplayCapability,
+    hasDndPolicyAccess: Boolean,
+    reducedMotion: Boolean,
+    onOpenDndSettings: () -> Unit,
     onSetFontSizePreset: (AppFontSizePreset) -> Unit,
     onSetUseQuickCaptureFab: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
@@ -1110,9 +1258,153 @@ private fun SettingsCategoryDetailView(
                                 iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
                                 checked = preferences.cardTilt3dEnabled,
                                 onCheckedChange = onSetCardTilt3dEnabled,
-                                position = SegmentPosition.BOTTOM,
+                                position = SegmentPosition.MIDDLE,
                                 switchTag = "settings_card_tilt_switch"
                             )
+                            val hdrSubtitle = when {
+                                hdrCapability.isSupported && nfcStatus.hasHardware ->
+                                    "Brighter highlights for spotlight, NFC ripple & sparks"
+                                hdrCapability.isSupported ->
+                                    "Brighter highlights for spotlight & deletion sparks"
+                                else ->
+                                    "This display doesn't report HDR support — standard glow is used"
+                            }
+                            SettingsToggleRow(
+                                title = "HDR glow effects",
+                                subtitle = hdrSubtitle,
+                                icon = Icons.Rounded.BrightnessHigh,
+                                iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                checked = preferences.hdrEffectsEnabled && hdrCapability.isSupported,
+                                enabled = hdrCapability.isSupported,
+                                onCheckedChange = onSetHdrEffectsEnabled,
+                                position = SegmentPosition.BOTTOM,
+                                switchTag = "settings_hdr_effects_switch"
+                            )
+                        }
+                    }
+                }
+                item {
+                    SettingsGroupSection(title = "Spotlight & Tap Effects") {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Surface(
+                                shape = segmentShape(SegmentPosition.TOP),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Spotlight beam style",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Choose how the ray of light looks when picking a random task",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        SpotlightBeamPreviewCard(
+                                            style = SpotlightBeamStyle.BLINDING,
+                                            selected = preferences.spotlightBeamStyle == SpotlightBeamStyle.BLINDING,
+                                            reducedMotion = reducedMotion,
+                                            onClick = { onSetSpotlightBeamStyle(SpotlightBeamStyle.BLINDING) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        SpotlightBeamPreviewCard(
+                                            style = SpotlightBeamStyle.SOFT,
+                                            selected = preferences.spotlightBeamStyle == SpotlightBeamStyle.SOFT,
+                                            reducedMotion = reducedMotion,
+                                            onClick = { onSetSpotlightBeamStyle(SpotlightBeamStyle.SOFT) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = segmentShape(SegmentPosition.BOTTOM),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_nfc_ripple_origin_section")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "NFC tap ripple origin",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(
+                                                alpha = if (nfcStatus.hasHardware) 1f else 0.55f
+                                            )
+                                        )
+                                        Text(
+                                            text = if (!nfcStatus.hasHardware) {
+                                                "NFC is not supported on this device"
+                                            } else {
+                                                "Choose where the prismatic ripple erupts when you tap an NFC tag"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    val coilAvailable = nfcStatus.hasHardware && nfcStatus.rawCoilPortraitUv != null
+                                    val effectiveOrigin = if (preferences.nfcRippleOrigin == NfcRippleOrigin.NFC_COIL && coilAvailable) {
+                                        NfcRippleOrigin.NFC_COIL
+                                    } else {
+                                        NfcRippleOrigin.TOP_EDGE
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        NfcRippleOriginPreviewCard(
+                                            origin = NfcRippleOrigin.TOP_EDGE,
+                                            selected = effectiveOrigin == NfcRippleOrigin.TOP_EDGE,
+                                            enabled = nfcStatus.hasHardware,
+                                            coilUv = null,
+                                            reducedMotion = reducedMotion,
+                                            subtitle = if (!nfcStatus.hasHardware) {
+                                                "Unavailable"
+                                            } else {
+                                                "From top center"
+                                            },
+                                            onClick = { onSetNfcRippleOrigin(NfcRippleOrigin.TOP_EDGE) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        NfcRippleOriginPreviewCard(
+                                            origin = NfcRippleOrigin.NFC_COIL,
+                                            selected = effectiveOrigin == NfcRippleOrigin.NFC_COIL,
+                                            enabled = coilAvailable,
+                                            coilUv = nfcStatus.rawCoilPortraitUv,
+                                            reducedMotion = reducedMotion,
+                                            subtitle = when {
+                                                !nfcStatus.hasHardware -> "Unavailable"
+                                                !coilAvailable -> "Coil location isn't reported by this device"
+                                                else -> "From your NFC coil"
+                                            },
+                                            onClick = { onSetNfcRippleOrigin(NfcRippleOrigin.NFC_COIL) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1262,9 +1554,23 @@ private fun SettingsCategoryDetailView(
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 checked = preferences.hapticsEnabled,
                                 onCheckedChange = onSetHapticsEnabled,
-                                position = SegmentPosition.BOTTOM,
+                                position = SegmentPosition.MIDDLE,
                                 switchTag = "settings_haptics_switch",
                                 forceHapticWhenEnabling = true
+                            )
+                            SettingsNavigationRow(
+                                title = "Focus Do Not Disturb",
+                                subtitle = if (hasDndPolicyAccess) {
+                                    "Allowed • Opt in per task to mute during work periods"
+                                } else {
+                                    "Tap to grant Do Not Disturb access for opted-in tasks"
+                                },
+                                icon = Icons.Rounded.DoNotDisturbOn,
+                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                position = SegmentPosition.BOTTOM,
+                                onClick = onOpenDndSettings,
+                                modifier = Modifier.testTag("settings_focus_dnd_row")
                             )
                         }
                     }

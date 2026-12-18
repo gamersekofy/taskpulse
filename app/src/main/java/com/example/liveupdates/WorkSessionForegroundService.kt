@@ -8,11 +8,14 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.example.R
 import com.example.data.PomodoroPhase
 import com.example.data.TaskPulseRepository
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.settings.AppPreferencesStore
+import com.example.system.FocusTimerTileService
 import com.example.wearsync.PhoneWearSyncManager
 import com.example.widget.WidgetSnapshotStore
 import com.google.firebase.Firebase
@@ -70,6 +73,11 @@ class WorkSessionForegroundService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_TOGGLE_FOCUS_FROM_TILE -> {
+                handleToggleFromTile()
+                return START_NOT_STICKY
+            }
+
             ACTION_STOP_SERVICE -> {
                 stopForegroundAndSelf()
                 return START_NOT_STICKY
@@ -100,18 +108,26 @@ class WorkSessionForegroundService : Service() {
                     pomodoroBreakCount = intent.getLongExtra(EXTRA_BREAK_COUNT, 0L),
                     pomodoroPhase = intent.getStringExtra(EXTRA_POMODORO_PHASE) ?: PomodoroPhase.WORK.name,
                     currentPeriodIndex = intent.getLongExtra(EXTRA_PERIOD_INDEX, 1L),
-                    phaseElapsedSeconds = intent.getLongExtra(EXTRA_PHASE_ELAPSED_SECONDS, 0L)
+                    phaseElapsedSeconds = intent.getLongExtra(EXTRA_PHASE_ELAPSED_SECONDS, 0L),
+                    enableDndDuringFocus = intent.getBooleanExtra(EXTRA_ENABLE_DND, false)
                 )
 
                 activeItem = syncedItem
                 phaseTransitionInFlight = false
                 startForegroundWithLiveUpdate(syncedItem)
+                FocusDndController.syncForSession(
+                    context = applicationContext,
+                    isRunning = true,
+                    isWorkPhase = syncedItem.phaseEnum == PomodoroPhase.WORK,
+                    enableDndForTask = syncedItem.enableDndDuringFocus
+                )
                 serviceScope.launch(Dispatchers.IO) {
                     WidgetSnapshotStore.syncFromActiveService(
                         context = applicationContext,
                         activeItem = syncedItem,
                         projectName = activeProjectName
                     )
+                    FocusTimerTileService.requestUpdate(applicationContext)
                 }
                 startTicker()
             }
@@ -203,11 +219,18 @@ class WorkSessionForegroundService : Service() {
                                     sessionStartedAtMillis = now
                                 )
                                 activeItem = nextItem
+                                FocusDndController.syncForSession(
+                                    context = applicationContext,
+                                    isRunning = true,
+                                    isWorkPhase = nextItem.phaseEnum == PomodoroPhase.WORK,
+                                    enableDndForTask = nextItem.enableDndDuringFocus
+                                )
                                 WidgetSnapshotStore.syncFromActiveService(
                                     context = applicationContext,
                                     activeItem = nextItem,
                                     projectName = activeProjectName
                                 )
+                                FocusTimerTileService.requestUpdate(applicationContext)
                                 PhoneWearSyncManager.publishFromRepository(applicationContext)
                                 phaseTransitionInFlight = false
                             }
@@ -264,11 +287,18 @@ class WorkSessionForegroundService : Service() {
                         sessionStartedAtMillis = now
                     )
                     activeItem = nextItem
+                    FocusDndController.syncForSession(
+                        context = applicationContext,
+                        isRunning = true,
+                        isWorkPhase = nextItem.phaseEnum == PomodoroPhase.WORK,
+                        enableDndForTask = nextItem.enableDndDuringFocus
+                    )
                     WidgetSnapshotStore.syncFromActiveService(
                         context = applicationContext,
                         activeItem = nextItem,
                         projectName = activeProjectName
                     )
+                    FocusTimerTileService.requestUpdate(applicationContext)
                     PhoneWearSyncManager.publishFromRepository(applicationContext)
                     phaseTransitionInFlight = false
                 }
@@ -293,15 +323,114 @@ class WorkSessionForegroundService : Service() {
         }
     }
 
+    private fun startForegroundWithTransientNotice() {
+        WorkSessionNotificationHelper.ensureChannel(this)
+        val notification = NotificationCompat.Builder(this, WorkSessionNotificationHelper.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_pulse)
+            .setContentTitle(getString(R.string.qs_tile_focus_label))
+            .setContentText(getString(R.string.qs_tile_focus_updating))
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .build()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    WorkSessionNotificationHelper.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(WorkSessionNotificationHelper.NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to enter transient foreground state for tile toggle: ${e.message}")
+        }
+    }
+
+    private fun handleToggleFromTile() {
+        val current = activeItem
+        if (current != null && current.sessionStartedAtMillis > 0L) {
+            startForegroundWithLiveUpdate(current)
+            handlePauseFromNotification(current.id)
+            return
+        }
+        startForegroundWithTransientNotice()
+        serviceScope.launch(Dispatchers.IO) {
+            val user = Firebase.auth.currentUser
+            if (user == null) {
+                WidgetSnapshotStore.clearSignedOut(applicationContext)
+                serviceScope.launch { stopForegroundAndSelf() }
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val snapshot = runCatching { WidgetSnapshotStore.readState(applicationContext) }.getOrNull()
+            val projects = runCatching { repository.fetchProjectsOnce(user.uid) }.getOrDefault(emptyList())
+            val items = runCatching { repository.fetchWorkItemsOnce(user.uid) }.getOrDefault(emptyList())
+            val running = items.firstOrNull {
+                it.statusEnum == WorkStatus.IN_PROGRESS && it.sessionStartedAtMillis > 0L
+            }
+            if (running != null) {
+                repository.pauseWorkSession(running, now)
+                WidgetSnapshotStore.syncFromRepository(applicationContext)
+                PhoneWearSyncManager.publishFromRepository(applicationContext)
+                serviceScope.launch { stopForegroundAndSelf() }
+                return@launch
+            }
+            val openItems = items.filter { it.statusEnum != WorkStatus.DONE }
+            val heroId = snapshot?.heroItem?.id
+            val candidate = openItems.firstOrNull { it.id == heroId }
+                ?: openItems.firstOrNull { it.statusEnum == WorkStatus.PAUSED }
+                ?: openItems.firstOrNull()
+            if (candidate == null) {
+                WidgetSnapshotStore.syncFromRepository(applicationContext)
+                serviceScope.launch { stopForegroundAndSelf() }
+                return@launch
+            }
+            val res = repository.startWorkSession(candidate, null, now)
+            if (res.isSuccess) {
+                val started = candidate.copy(
+                    status = WorkStatus.IN_PROGRESS.name,
+                    sessionStartedAtMillis = now
+                )
+                val projectName = projects.firstOrNull { it.id == started.projectId }?.name.orEmpty()
+                FocusDndController.syncForSession(
+                    context = applicationContext,
+                    isRunning = true,
+                    isWorkPhase = started.phaseEnum == PomodoroPhase.WORK,
+                    enableDndForTask = started.enableDndDuringFocus
+                )
+                WidgetSnapshotStore.syncFromActiveService(
+                    context = applicationContext,
+                    activeItem = started,
+                    projectName = projectName
+                )
+                PhoneWearSyncManager.publishFromRepository(applicationContext)
+                serviceScope.launch {
+                    activeProjectName = projectName
+                    activeItem = started
+                    phaseTransitionInFlight = false
+                    startForegroundWithLiveUpdate(started)
+                    startTicker()
+                }
+            } else {
+                serviceScope.launch { stopForegroundAndSelf() }
+            }
+        }
+    }
+
     private fun stopForegroundAndSelf() {
         tickerJob?.cancel()
         activeItem = null
+        FocusDndController.clear(applicationContext)
+        FocusTimerTileService.requestUpdate(applicationContext)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
         tickerJob?.cancel()
+        FocusDndController.clear(applicationContext)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -310,6 +439,7 @@ class WorkSessionForegroundService : Service() {
         private const val TAG = "WorkSessionFGS"
         const val ACTION_SYNC_SESSION = "com.example.liveupdates.ACTION_SYNC"
         const val ACTION_STOP_SERVICE = "com.example.liveupdates.ACTION_STOP"
+        const val ACTION_TOGGLE_FOCUS_FROM_TILE = "com.example.liveupdates.ACTION_TOGGLE_FROM_TILE"
 
         const val EXTRA_ITEM_ID = "extra_item_id"
         const val EXTRA_TITLE = "extra_title"
@@ -326,12 +456,19 @@ class WorkSessionForegroundService : Service() {
         const val EXTRA_POMODORO_PHASE = "extra_pomodoro_phase"
         const val EXTRA_PERIOD_INDEX = "extra_period_index"
         const val EXTRA_PHASE_ELAPSED_SECONDS = "extra_phase_elapsed_seconds"
+        const val EXTRA_ENABLE_DND = "extra_enable_dnd"
 
         fun syncActiveSession(
             context: Context,
             item: WorkItem,
             projectName: String
         ) {
+            FocusDndController.syncForSession(
+                context = context,
+                isRunning = item.sessionStartedAtMillis > 0L,
+                isWorkPhase = item.phaseEnum == PomodoroPhase.WORK,
+                enableDndForTask = item.enableDndDuringFocus
+            )
             if (!WorkSessionNotificationHelper.hasNotificationPermission(context)) {
                 return
             }
@@ -352,6 +489,7 @@ class WorkSessionForegroundService : Service() {
                 putExtra(EXTRA_POMODORO_PHASE, item.phaseEnum.name)
                 putExtra(EXTRA_PERIOD_INDEX, item.currentPeriodIndex)
                 putExtra(EXTRA_PHASE_ELAPSED_SECONDS, item.phaseElapsedSeconds)
+                putExtra(EXTRA_ENABLE_DND, item.enableDndDuringFocus)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -360,7 +498,23 @@ class WorkSessionForegroundService : Service() {
             }
         }
 
+        fun toggleFromTile(context: Context): Boolean = runCatching {
+            val intent = Intent(context, WorkSessionForegroundService::class.java).apply {
+                action = ACTION_TOGGLE_FOCUS_FROM_TILE
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            true
+        }.onFailure {
+            Log.w(TAG, "Unable to toggle session from QS tile: ${it.message}")
+        }.getOrDefault(false)
+
         fun stop(context: Context) {
+            FocusDndController.clear(context)
+            FocusTimerTileService.requestUpdate(context)
             context.stopService(Intent(context, WorkSessionForegroundService::class.java))
         }
     }

@@ -62,6 +62,26 @@ enum class AppThemeColorPreset(val label: String, val swatchHex: Long) {
     }
 }
 
+enum class SpotlightBeamStyle(val label: String) {
+    BLINDING("Blinding"),
+    SOFT("Soft");
+
+    companion object {
+        fun safeValueOf(raw: String?): SpotlightBeamStyle =
+            entries.firstOrNull { it.name == raw } ?: BLINDING
+    }
+}
+
+enum class NfcRippleOrigin(val label: String) {
+    TOP_EDGE("Top edge"),
+    NFC_COIL("NFC coil");
+
+    companion object {
+        fun safeValueOf(raw: String?): NfcRippleOrigin =
+            entries.firstOrNull { it.name == raw } ?: TOP_EDGE
+    }
+}
+
 private val Context.taskPulseDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "taskpulse_settings"
 )
@@ -92,7 +112,10 @@ data class UserPreferences(
     val confettiAndSparksEnabled: Boolean = true,
     val glowProgressRingsEnabled: Boolean = true,
     val shimmerLoadingEnabled: Boolean = true,
-    val cardTilt3dEnabled: Boolean = true
+    val cardTilt3dEnabled: Boolean = true,
+    val spotlightBeamStyle: SpotlightBeamStyle = SpotlightBeamStyle.BLINDING,
+    val hdrEffectsEnabled: Boolean = true,
+    val nfcRippleOrigin: NfcRippleOrigin = NfcRippleOrigin.TOP_EDGE
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -124,6 +147,9 @@ class AppPreferencesStore(private val context: Context) {
         val GLOW_PROGRESS_RINGS_ENABLED = booleanPreferencesKey("glow_progress_rings_enabled")
         val SHIMMER_LOADING_ENABLED = booleanPreferencesKey("shimmer_loading_enabled")
         val CARD_TILT_3D_ENABLED = booleanPreferencesKey("card_tilt_3d_enabled")
+        val SPOTLIGHT_BEAM_STYLE = stringPreferencesKey("spotlight_beam_style")
+        val HDR_EFFECTS_ENABLED = booleanPreferencesKey("hdr_effects_enabled")
+        val NFC_RIPPLE_ORIGIN = stringPreferencesKey("nfc_ripple_origin")
     }
 
     val preferences: Flow<UserPreferences> = context.taskPulseDataStore.data
@@ -263,6 +289,18 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.CARD_TILT_3D_ENABLED] = enabled }
     }
 
+    suspend fun setSpotlightBeamStyle(style: SpotlightBeamStyle) {
+        context.taskPulseDataStore.edit { it[Keys.SPOTLIGHT_BEAM_STYLE] = style.name }
+    }
+
+    suspend fun setHdrEffectsEnabled(enabled: Boolean) {
+        context.taskPulseDataStore.edit { it[Keys.HDR_EFFECTS_ENABLED] = enabled }
+    }
+
+    suspend fun setNfcRippleOrigin(origin: NfcRippleOrigin) {
+        context.taskPulseDataStore.edit { it[Keys.NFC_RIPPLE_ORIGIN] = origin.name }
+    }
+
     suspend fun setWorkloadSuggestionsEnabled(enabled: Boolean) {
         context.taskPulseDataStore.edit { it[Keys.WORKLOAD_SUGGESTIONS_ENABLED] = enabled }
     }
@@ -307,7 +345,10 @@ class AppPreferencesStore(private val context: Context) {
                 confettiAndSparksEnabled = prefs[Keys.CONFETTI_AND_SPARKS_ENABLED] ?: true,
                 glowProgressRingsEnabled = prefs[Keys.GLOW_PROGRESS_RINGS_ENABLED] ?: true,
                 shimmerLoadingEnabled = prefs[Keys.SHIMMER_LOADING_ENABLED] ?: true,
-                cardTilt3dEnabled = prefs[Keys.CARD_TILT_3D_ENABLED] ?: true
+                cardTilt3dEnabled = prefs[Keys.CARD_TILT_3D_ENABLED] ?: true,
+                spotlightBeamStyle = SpotlightBeamStyle.safeValueOf(prefs[Keys.SPOTLIGHT_BEAM_STYLE]),
+                hdrEffectsEnabled = prefs[Keys.HDR_EFFECTS_ENABLED] ?: true,
+                nfcRippleOrigin = NfcRippleOrigin.safeValueOf(prefs[Keys.NFC_RIPPLE_ORIGIN])
             )
         }
     }

@@ -561,3 +561,150 @@ test("AppFunctions scoped updateTaskScheduleAndFocus allows valid partial edits 
     })
   );
 });
+
+function sampleNfcTag(uid = ALICE_UID, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    label: "Desk focus tag",
+    actionType: "FOCUS_AND_START",
+    targetId: "task_1",
+    targetTitleSnapshot: "Ship release",
+    lastTappedAtMillis: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+test("WorkItem supports optional boolean enableDndDuringFocus on create and update", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const projRef = aliceDb.collection("users").doc(ALICE_UID).collection("projects").doc("proj_dnd");
+  const taskRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_dnd");
+
+  await assertSucceeds(projRef.set(sampleProject()));
+  await assertSucceeds(
+    taskRef.set({
+      ...sampleWorkItem(ALICE_UID, "proj_dnd"),
+      enableDndDuringFocus: true,
+    })
+  );
+
+  await assertSucceeds(
+    taskRef.update({
+      enableDndDuringFocus: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertFails(
+    taskRef.update({
+      enableDndDuringFocus: "yes",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_dnd_bad").set({
+      ...sampleWorkItem(ALICE_UID, "proj_dnd"),
+      enableDndDuringFocus: 1,
+    })
+  );
+});
+
+test("NFC tags enforce strict owner-only access, schema keys, actionType target rules, and immutability", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const aliceTags = aliceDb.collection("users").doc(ALICE_UID).collection("nfcTags");
+  const bobTags = bobDb.collection("users").doc(BOB_UID).collection("nfcTags");
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("nfcTags").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("nfcTags").doc("tag_u").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("nfcTags").doc("tag_u").set(sampleNfcTag())
+  );
+
+  // Owner create across targeted and untargeted action types
+  await assertSucceeds(aliceTags.doc("tag_start").set(sampleNfcTag(ALICE_UID, { actionType: "FOCUS_AND_START", targetId: "t_1" })));
+  await assertSucceeds(aliceTags.doc("tag_select").set(sampleNfcTag(ALICE_UID, { actionType: "FOCUS_SELECT", targetId: "t_2" })));
+  await assertSucceeds(aliceTags.doc("tag_proj").set(sampleNfcTag(ALICE_UID, { actionType: "OPEN_PROJECT", targetId: "p_1" })));
+  await assertSucceeds(aliceTags.doc("tag_toggle").set(sampleNfcTag(ALICE_UID, { actionType: "TOGGLE_FOCUS", targetId: "", targetTitleSnapshot: "" })));
+  await assertSucceeds(aliceTags.doc("tag_quick").set(sampleNfcTag(ALICE_UID, { actionType: "QUICK_ADD", targetId: "", targetTitleSnapshot: "" })));
+
+  // Owner get & list
+  await assertSucceeds(aliceTags.doc("tag_start").get());
+  await assertSucceeds(aliceTags.get());
+
+  // Owner update metadata
+  await assertSucceeds(
+    aliceTags.doc("tag_start").update({
+      label: "Updated desk tag",
+      actionType: "TOGGLE_FOCUS",
+      targetId: "",
+      targetTitleSnapshot: "",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Owner update lastTappedAtMillis + updatedAt
+  await assertSucceeds(
+    aliceTags.doc("tag_start").update({
+      lastTappedAtMillis: Date.now() - 700,
+      updatedAt: new Date(Date.now() - 600),
+    })
+  );
+
+  // Extra or missing keys denied
+  await assertFails(
+    aliceTags.doc("tag_extra").set({
+      ...sampleNfcTag(),
+      extraField: "nope",
+    })
+  );
+  const { label: _omitted, ...missingLabel } = sampleNfcTag();
+  await assertFails(aliceTags.doc("tag_missing").set(missingLabel));
+
+  // Target requirement validation
+  await assertFails(aliceTags.doc("tag_bad_t1").set(sampleNfcTag(ALICE_UID, { actionType: "FOCUS_AND_START", targetId: "" })));
+  await assertFails(aliceTags.doc("tag_bad_t2").set(sampleNfcTag(ALICE_UID, { actionType: "FOCUS_SELECT", targetId: "" })));
+  await assertFails(aliceTags.doc("tag_bad_t3").set(sampleNfcTag(ALICE_UID, { actionType: "OPEN_PROJECT", targetId: "" })));
+  await assertFails(aliceTags.doc("tag_bad_u1").set(sampleNfcTag(ALICE_UID, { actionType: "TOGGLE_FOCUS", targetId: "t_1" })));
+  await assertFails(aliceTags.doc("tag_bad_u2").set(sampleNfcTag(ALICE_UID, { actionType: "QUICK_ADD", targetId: "t_1" })));
+
+  // Invalid actionType denied
+  await assertFails(aliceTags.doc("tag_bad_act").set(sampleNfcTag(ALICE_UID, { actionType: "DELETE_ALL" })));
+
+  // Mutating immutable fields denied
+  await assertFails(
+    aliceTags.doc("tag_start").update({
+      userId: BOB_UID,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceTags.doc("tag_start").update({
+      createdAt: new Date(Date.now() - 400),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Cross-user access denied
+  await assertSucceeds(bobTags.doc("bob_tag").set(sampleNfcTag(BOB_UID)));
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("nfcTags").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("nfcTags").doc("bob_tag").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("nfcTags").doc("spoof").set(sampleNfcTag(ALICE_UID)));
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).collection("nfcTags").doc("bob_tag").update({
+      label: "Hijacked",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("nfcTags").doc("bob_tag").delete());
+
+  // Owner delete
+  await assertSucceeds(aliceTags.doc("tag_start").delete());
+});
+

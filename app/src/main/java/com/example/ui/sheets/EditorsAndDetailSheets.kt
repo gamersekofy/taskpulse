@@ -40,7 +40,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Info
@@ -81,6 +84,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -91,6 +95,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -650,9 +655,11 @@ fun WorkItemEditorSheet(
         recurrenceMaxCount: Long,
         recurrenceEndAfterDays: Long,
         recurrenceEndAnchorMillis: Long
-    ) -> Unit
+    ) -> Unit,
+    onEnableDndDuringFocusCommit: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val is24Hour = TimeFormatting.is24Hour(context)
     val haptics = rememberExpressiveHaptics()
     val focusManager = LocalFocusManager.current
@@ -683,6 +690,21 @@ fun WorkItemEditorSheet(
     }
     var priority by remember(existingItem, initialDraft) {
         mutableStateOf(existingItem?.priorityEnum ?: initialDraft?.priority ?: WorkPriority.MEDIUM)
+    }
+    var enableDndDuringFocus by remember(existingItem) {
+        mutableStateOf(existingItem?.enableDndDuringFocus ?: false)
+    }
+    var hasDndPolicyAccess by remember {
+        mutableStateOf(com.example.liveupdates.FocusDndController.hasNotificationPolicyAccess(context))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasDndPolicyAccess = com.example.liveupdates.FocusDndController.hasNotificationPolicyAccess(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var deadlineMillis by remember(existingItem, initialDraft) {
@@ -1707,6 +1729,96 @@ fun WorkItemEditorSheet(
                 }
             }
 
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable {
+                                val next = !enableDndDuringFocus
+                                haptics.toggle(next)
+                                enableDndDuringFocus = next
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DoNotDisturbOn,
+                            contentDescription = null,
+                            tint = if (enableDndDuringFocus) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Silence notifications while working",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Only during work periods — breaks stay unmuted",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = enableDndDuringFocus,
+                            onCheckedChange = { next ->
+                                haptics.toggle(next)
+                                enableDndDuringFocus = next
+                            },
+                            modifier = Modifier.testTag("editor_enable_dnd_switch")
+                        )
+                    }
+                    if (enableDndDuringFocus && !hasDndPolicyAccess) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_dnd_permission_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Allow Do Not Disturb access so TaskPulse can mute alerts automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.select()
+                                        runCatching {
+                                            context.startActivity(
+                                                com.example.liveupdates.FocusDndController.createPolicyAccessSettingsIntent()
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("editor_dnd_allow_button")
+                                ) {
+                                    Text("Allow")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (deadlineWarning != null) {
                 EditorWarningBanner(
                     message = deadlineWarning.message,
@@ -1752,6 +1864,7 @@ fun WorkItemEditorSheet(
                         } else {
                             0L
                         }
+                        onEnableDndDuringFocusCommit(enableDndDuringFocus)
                         onSave(
                             selectedProjectId,
                             title.trim(),
@@ -2323,6 +2436,8 @@ fun WorkItemDetailSheet(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onOpenProject: (() -> Unit)? = null,
+    onPinToHomeScreen: (() -> Unit)? = null,
+    onWriteNfcTag: (() -> Unit)? = null,
     readOnly: Boolean = false,
     mediaPlayerDetailView: Boolean = false,
     walletCandidates: List<WorkItem> = emptyList()
@@ -2744,6 +2859,40 @@ fun WorkItemDetailSheet(
                         Icon(Icons.Rounded.Edit, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text("Edit")
+                    }
+
+                    if (onPinToHomeScreen != null) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.select()
+                                onPinToHomeScreen()
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("detail_pin_shortcut_button")
+                        ) {
+                            Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add to home")
+                        }
+                    }
+
+                    if (onWriteNfcTag != null) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.select()
+                                onWriteNfcTag()
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("detail_write_nfc_button")
+                        ) {
+                            Icon(Icons.Rounded.Nfc, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Write NFC")
+                        }
                     }
                 } else {
                     FilledTonalButton(

@@ -49,7 +49,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.MoreVert
@@ -154,6 +156,8 @@ fun ProjectsScreen(
     onDeleteItem: (WorkItem) -> Unit,
     onArchiveProject: (Project) -> Unit = {},
     onUnarchiveProject: (Project) -> Unit = {},
+    onPinProjectToHomeScreen: ((Project) -> Unit)? = null,
+    onWriteProjectNfcTag: ((Project) -> Unit)? = null,
     selectedProjectId: String? = null,
     onSelectProject: ((String?) -> Unit)? = null,
     isProjectDetailOpen: Boolean? = null,
@@ -385,6 +389,8 @@ fun ProjectsScreen(
                         onEditProject = onEditProject,
                         onArchiveProject = onArchiveProject,
                         onUnarchiveProject = onUnarchiveProject,
+                        onPinProjectToHomeScreen = onPinProjectToHomeScreen,
+                        onWriteProjectNfcTag = onWriteProjectNfcTag,
                         onDeleteProject = onDeleteProject,
                         onAddWorkItem = onAddWorkItemForProject,
                         onStartOrPauseItem = onStartOrPauseItem,
@@ -546,7 +552,9 @@ fun ProjectsScreen(
                     } else {
                         null
                     }
-                    val listPeekBlur = if (showDetailLayer && effects.auroraBackdrop && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val isDraggingBack = detailBackP > 0.001f
+                    val isForwardEnter = showingDetail && isDetailAnimating && !isDraggingBack
+                    val listPeekBlur = if (showDetailLayer && isDraggingBack && effects.auroraBackdrop && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         ((1f - revealP) * 10f).coerceIn(0f, 10f).dp
                     } else {
                         0.dp
@@ -567,6 +575,11 @@ fun ProjectsScreen(
                                     scaleX = s
                                     scaleY = s
                                     translationX = -size.width * 0.04f * (1f - revealP)
+                                    if (isForwardEnter && effects.auroraBackdrop) {
+                                        alpha = (1f - slide * 1.45f).coerceIn(0f, 1f)
+                                    } else if (!showingDetail && isDetailAnimating && effects.auroraBackdrop) {
+                                        alpha = (1f - slide).coerceIn(0f, 1f)
+                                    }
                                 } else if (listIsForeground) {
                                     val s = 1f - 0.07f * archivedBackP
                                     scaleX = s
@@ -601,7 +614,7 @@ fun ProjectsScreen(
                             onFabExpandedChange = onFabExpandedChange
                         )
                     }
-                    if (showDetailLayer) {
+                    if (showDetailLayer && (!effects.auroraBackdrop || isDraggingBack)) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -616,10 +629,11 @@ fun ProjectsScreen(
 
                 if (showDetailLayer) {
                     val isDraggingBack = detailBackP > 0.001f
+                    val isExitingDetail = !showingDetail && isDetailAnimating
                     val detailFrostT = when {
-                        isDetailAnimating -> 1f
                         isDraggingBack -> (detailBackP / 0.14f).coerceIn(0f, 1f)
                         jumpBackP > 0.001f -> (jumpBackP / 0.14f).coerceIn(0f, 1f)
+                        isExitingDetail -> (slide * (1f - slide) * 4f).coerceIn(0f, 1f) * 0.55f
                         else -> 0f
                     }
                     val detailBg = when {
@@ -627,7 +641,7 @@ fun ProjectsScreen(
                         detailFrostT > 0.001f -> frostedBaseTint.copy(alpha = frostedMaxAlpha * detailFrostT)
                         else -> Color.Transparent
                     }
-                    val detailBorder = if (effects.auroraBackdrop && (isDraggingBack || isDetailAnimating) && detailFrostT > 0.05f) {
+                    val detailBorder = if (effects.auroraBackdrop && (isDraggingBack || (isExitingDetail && detailFrostT > 0.08f))) {
                         BorderStroke(
                             1.dp,
                             colorScheme.onSurface.copy(alpha = (if (darkTheme) 0.16f else 0.10f) * detailFrostT)
@@ -641,7 +655,7 @@ fun ProjectsScreen(
                         contentColor = MaterialTheme.colorScheme.onBackground,
                         shape = RoundedCornerShape(detailCorner),
                         border = detailBorder,
-                        shadowElevation = if (isDraggingBack || isDetailAnimating) 14.dp else 0.dp,
+                        shadowElevation = if (isDraggingBack || (!effects.auroraBackdrop && isDetailAnimating)) 14.dp else 0.dp,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -685,6 +699,8 @@ fun ProjectsScreen(
                             onEditProject = onEditProject,
                             onArchiveProject = onArchiveProject,
                             onUnarchiveProject = onUnarchiveProject,
+                            onPinProjectToHomeScreen = onPinProjectToHomeScreen,
+                            onWriteProjectNfcTag = onWriteProjectNfcTag,
                             onDeleteProject = onDeleteProject,
                             onAddWorkItem = onAddWorkItemForProject,
                             onStartOrPauseItem = onStartOrPauseItem,
@@ -1031,6 +1047,8 @@ private fun ProjectDetailPane(
     onEditProject: (Project) -> Unit,
     onArchiveProject: (Project) -> Unit,
     onUnarchiveProject: (Project) -> Unit,
+    onPinProjectToHomeScreen: ((Project) -> Unit)? = null,
+    onWriteProjectNfcTag: ((Project) -> Unit)? = null,
     onDeleteProject: (Project, List<WorkItem>) -> Unit,
     onAddWorkItem: (String) -> Unit,
     onStartOrPauseItem: (WorkItem) -> Unit,
@@ -1245,6 +1263,50 @@ private fun ProjectDetailPane(
                                     Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Archive", style = MaterialTheme.typography.labelLarge)
+                                }
+
+                                if (onPinProjectToHomeScreen != null) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptics.select()
+                                            onPinProjectToHomeScreen(project)
+                                        },
+                                        shapes = ButtonDefaults.shapes(),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("detail_pin_project_button")
+                                    ) {
+                                        Icon(
+                                            androidx.compose.material.icons.Icons.Rounded.AddToHomeScreen,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Add to home", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+
+                                if (onWriteProjectNfcTag != null) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptics.select()
+                                            onWriteProjectNfcTag(project)
+                                        },
+                                        shapes = ButtonDefaults.shapes(),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("detail_write_project_nfc_button")
+                                    ) {
+                                        Icon(
+                                            androidx.compose.material.icons.Icons.Rounded.Nfc,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Write NFC", style = MaterialTheme.typography.labelLarge)
+                                    }
                                 }
                             } else {
                                 val unarchiveInteraction = remember { MutableInteractionSource() }

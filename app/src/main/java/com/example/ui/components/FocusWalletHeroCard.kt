@@ -8,7 +8,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,7 +58,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -673,23 +678,42 @@ fun FocusWalletHeroCard(
             val backCandidate = peekCandidates.getOrNull(1)
             val backStyle = backCandidate?.let { walletCardStyleFor(focusCandidates, it) }
             val stackInteraction = remember { MutableInteractionSource() }
+            val isStackHovered by stackInteraction.collectIsHoveredAsState()
+            val hoverPeekFactor by animateFloatAsState(
+                targetValue = if (isStackHovered) 1f else 0f,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "focus_peek_hover"
+            )
 
             val frontVisibleHeight = if (backStyle != null) 42.dp else 48.dp
             val backVisibleHeight = 12.dp
             val frontTotalHeight = FocusPeekTuckOverlap + frontVisibleHeight
             val backTotalHeight = FocusPeekTuckOverlap + backVisibleHeight
+            val frontShape = RoundedCornerShape(
+                topStart = 22.dp,
+                topEnd = 22.dp,
+                bottomStart = 26.dp,
+                bottomEnd = 26.dp
+            )
+            val backShape = RoundedCornerShape(
+                topStart = 20.dp,
+                topEnd = 20.dp,
+                bottomStart = 24.dp,
+                bottomEnd = 24.dp
+            )
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .zIndex(1f)
                     .tuckUpward(FocusPeekTuckOverlap)
+                    .pointerHoverIcon(PointerIcon.Hand)
                     .semantics(mergeDescendants = true) {
                         contentDescription = "Switch task, ${focusCandidates.size} in queue"
                     }
                     .clickable(
                         interactionSource = stackInteraction,
-                        indication = ripple(bounded = false),
+                        indication = null,
                         role = Role.Button,
                         onClick = {
                             haptics.select()
@@ -701,35 +725,35 @@ fun FocusWalletHeroCard(
             ) {
                 if (backStyle != null) {
                     Surface(
-                        shape = RoundedCornerShape(
-                            topStart = 20.dp,
-                            topEnd = 20.dp,
-                            bottomStart = 24.dp,
-                            bottomEnd = 24.dp
-                        ),
+                        shape = backShape,
                         color = backStyle.background,
                         border = BorderStroke(1.dp, backStyle.ink.copy(alpha = 0.10f)),
                         modifier = Modifier
                             .fillMaxWidth(0.84f)
                             .padding(top = frontVisibleHeight)
                             .height(backTotalHeight)
+                            .graphicsLayer {
+                                translationY = hoverPeekFactor * 4.dp.toPx()
+                            }
+                            .clip(backShape)
+                            .indication(stackInteraction, ripple(bounded = true, color = backStyle.ink))
                             .zIndex(1f)
                     ) {}
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(
-                        topStart = 22.dp,
-                        topEnd = 22.dp,
-                        bottomStart = 26.dp,
-                        bottomEnd = 26.dp
-                    ),
+                    shape = frontShape,
                     color = frontStyle.background,
                     border = BorderStroke(1.dp, frontStyle.ink.copy(alpha = 0.12f)),
                     shadowElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth(0.93f)
                         .height(frontTotalHeight)
+                        .graphicsLayer {
+                            translationY = hoverPeekFactor * 2.5.dp.toPx()
+                        }
+                        .clip(frontShape)
+                        .indication(stackInteraction, ripple(bounded = true, color = frontStyle.ink))
                         .zIndex(2f)
                 ) {
                     Row(

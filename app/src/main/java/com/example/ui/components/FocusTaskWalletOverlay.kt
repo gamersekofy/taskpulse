@@ -16,16 +16,23 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,6 +77,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -209,7 +217,9 @@ fun FocusTaskWalletOverlay(
     nowMillis: Long,
     onSelectCandidate: (WorkItem) -> Unit,
     onDismiss: () -> Unit,
-    onPickRandom: ((WorkItem, List<WorkItem>) -> Unit)? = null
+    onPickRandom: ((WorkItem, List<WorkItem>) -> Unit)? = null,
+    focusedCandidateRequest: Pair<Long, String>? = null,
+    onConsumeFocusedCandidateRequest: (() -> Unit)? = null
 ) {
     if (candidates.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -217,6 +227,7 @@ fun FocusTaskWalletOverlay(
     }
 
     val haptics = rememberExpressiveHaptics()
+    val density = LocalDensity.current
     var previewedId by rememberSaveable { mutableStateOf(selectedId ?: candidates.first().id) }
     val previewed = remember(candidates, previewedId) {
         candidates.firstOrNull { it.id == previewedId } ?: candidates.first()
@@ -256,6 +267,23 @@ fun FocusTaskWalletOverlay(
     val portraitScrollState = rememberScrollState()
     val landscapeListScrollState = rememberScrollState()
     val landscapeDetailScrollState = rememberScrollState()
+
+    LaunchedEffect(focusedCandidateRequest?.first) {
+        val request = focusedCandidateRequest ?: return@LaunchedEffect
+        val targetIndex = candidates.indexOfFirst { it.id == request.second }
+        if (targetIndex >= 0) {
+            previewedId = request.second
+            val rowStridePx = with(density) { 68.dp.toPx() }
+            val leadMarginPx = with(density) { 24.dp.toPx() }
+            val targetPx = ((targetIndex * rowStridePx) - leadMarginPx).toInt().coerceAtLeast(0)
+            if (landscapeListScrollState.maxValue > 0) {
+                landscapeListScrollState.animateScrollTo(targetPx.coerceAtMost(landscapeListScrollState.maxValue))
+            } else if (portraitScrollState.maxValue > 0) {
+                portraitScrollState.animateScrollTo(targetPx.coerceAtMost(portraitScrollState.maxValue))
+            }
+        }
+        onConsumeFocusedCandidateRequest?.invoke()
+    }
 
     // Rendered directly inside the main activity's edge-to-edge root window (instead of a
     // separate Dialog window) so the background flows seamlessly behind both status and
@@ -297,6 +325,11 @@ fun FocusTaskWalletOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Horizontal)
+                    )
             ) {
                 Row(
                     modifier = Modifier
@@ -320,7 +353,7 @@ fun FocusTaskWalletOverlay(
                                 onClick = {
                                     val picked = ProjectStatsCalculator.pickRandomCandidate(
                                         candidates = candidates,
-                                        currentId = selectedId,
+                                        currentId = previewed.id,
                                         idSelector = { it.id }
                                     )
                                     if (picked != null) {

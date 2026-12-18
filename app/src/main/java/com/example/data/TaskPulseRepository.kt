@@ -220,7 +220,8 @@ class TaskPulseRepository(
         recurrenceIntervalDays: Long = 1L,
         recurrenceMaxCount: Long = 0L,
         recurrenceEndAfterDays: Long = 0L,
-        recurrenceEndAnchorMillis: Long = 0L
+        recurrenceEndAnchorMillis: Long = 0L,
+        enableDndDuringFocus: Boolean = false
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems"
         return try {
@@ -287,6 +288,7 @@ class TaskPulseRepository(
                 "recurrenceEndAfterDays" to safeEndAfterDays,
                 "recurrenceEndAnchorMillis" to safeAnchorMillis,
                 "recurrenceSeriesFinished" to false,
+                "enableDndDuringFocus" to enableDndDuringFocus,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -319,7 +321,8 @@ class TaskPulseRepository(
         recurrenceIntervalDays: Long = existingItem.recurrenceIntervalDays,
         recurrenceMaxCount: Long = existingItem.recurrenceMaxCount,
         recurrenceEndAfterDays: Long = existingItem.recurrenceEndAfterDays,
-        recurrenceEndAnchorMillis: Long = existingItem.recurrenceEndAnchorMillis
+        recurrenceEndAnchorMillis: Long = existingItem.recurrenceEndAnchorMillis,
+        enableDndDuringFocus: Boolean = existingItem.enableDndDuringFocus
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${existingItem.id}"
         return try {
@@ -395,6 +398,7 @@ class TaskPulseRepository(
                     "recurrenceEndAfterDays" to safeEndAfterDays,
                     "recurrenceEndAnchorMillis" to safeAnchorMillis,
                     "recurrenceSeriesFinished" to false,
+                    "enableDndDuringFocus" to enableDndDuringFocus,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -499,7 +503,8 @@ class TaskPulseRepository(
             recurrenceIntervalDays = item.recurrenceIntervalDays,
             recurrenceMaxCount = item.recurrenceMaxCount,
             recurrenceEndAfterDays = item.recurrenceEndAfterDays,
-            recurrenceEndAnchorMillis = freshAnchor
+            recurrenceEndAnchorMillis = freshAnchor,
+            enableDndDuringFocus = item.enableDndDuringFocus
         )
     }
 

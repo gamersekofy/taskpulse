@@ -213,6 +213,256 @@ class ExpressiveHaptics(
         }
         confirm()
     }
+
+    internal data class EnvelopePoint(
+        val intensity: Float,
+        val sharpness: Float,
+        val durationMs: Long
+    )
+
+    private fun playEnvelope(
+        initialSharpness: Float,
+        points: List<EnvelopePoint>,
+        fallbackComposition: (Vibrator) -> VibrationEffect?,
+        legacyFallback: () -> Unit
+    ) {
+        if (!enabled) return
+        val vibrator = resolveVibrator()
+        if (vibrator != null && vibrator.hasVibrator()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                val played = runCatching {
+                    if (vibrator.areEnvelopeEffectsSupported() && points.isNotEmpty()) {
+                        val builder = VibrationEffect.BasicEnvelopeBuilder()
+                            .setInitialSharpness(initialSharpness.coerceIn(0f, 1f))
+                        points.forEach { pt ->
+                            builder.addControlPoint(
+                                pt.intensity.coerceIn(0f, 1f),
+                                pt.sharpness.coerceIn(0f, 1f),
+                                pt.durationMs.coerceAtLeast(1L)
+                            )
+                        }
+                        vibrateTouch(vibrator, builder.build())
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                if (played) return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val played = runCatching {
+                    val effect = fallbackComposition(vibrator) ?: return@runCatching false
+                    vibrateTouch(vibrator, effect)
+                    true
+                }.getOrDefault(false)
+                if (played) return
+            }
+        }
+        legacyFallback()
+    }
+
+    /** Gentle rising optical swell when the random-task spotlight cone opens. */
+    fun spotlightSwell() = playEnvelope(
+        initialSharpness = 0.20f,
+        points = SpotlightSwellEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE)
+            ) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.52f)
+                    .compose()
+            } else null
+        },
+        legacyFallback = { select() }
+    )
+
+    /** Crisp peak detent as the chosen spotlight card lands in view. */
+    fun spotlightReveal() = playEnvelope(
+        initialSharpness = 0.55f,
+        points = SpotlightRevealEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    VibrationEffect.Composition.PRIMITIVE_TICK
+                )
+            ) {
+                val b = VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.92f)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_THUD)
+                ) {
+                    b.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.65f, 36)
+                }
+                b.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f, 52)
+                b.compose()
+            } else null
+        },
+        legacyFallback = { confirm() }
+    )
+
+    /** Resonant AirDrop-inspired swell settling into a crisp lock-in click on NFC tap. */
+    fun nfcRipple() = playEnvelope(
+        initialSharpness = 0.18f,
+        points = NfcRippleEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_CLICK
+                )
+            ) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.72f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 38)
+                    .compose()
+            } else null
+        },
+        legacyFallback = { confirm() }
+    )
+
+    /** Crisp double-rise confirmation when an NFC tag finishes writing. */
+    fun nfcWriteSuccess() = playEnvelope(
+        initialSharpness = 0.35f,
+        points = NfcWriteSuccessEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
+            ) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 75)
+                    .compose()
+            } else null
+        },
+        legacyFallback = { confirm() }
+    )
+
+    /** Grounded rising pulse when launching a Pomodoro focus session. */
+    fun focusStart() = playEnvelope(
+        initialSharpness = 0.30f,
+        points = FocusStartEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
+            ) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.90f)
+                    .compose()
+            } else null
+        },
+        legacyFallback = { confirm() }
+    )
+
+    /** Soft downward settle when pausing a focus session. */
+    fun focusPause() = playEnvelope(
+        initialSharpness = 0.45f,
+        points = FocusPauseEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL)
+            ) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, 0.58f)
+                    .compose()
+            } else null
+        },
+        legacyFallback = { select() }
+    )
+
+    /** Warm celebratory flourish for task or milestone completion. */
+    fun celebration() = playEnvelope(
+        initialSharpness = 0.40f,
+        points = CelebrationEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    VibrationEffect.Composition.PRIMITIVE_TICK
+                )
+            ) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.65f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.95f, 30)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.72f, 58)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.48f, 64)
+                    .compose()
+            } else null
+        },
+        legacyFallback = { confirm() }
+    )
+
+    /** Sharp crackling burst-decay matching deletion sparks. */
+    fun deleteSparks() = playEnvelope(
+        initialSharpness = 0.85f,
+        points = DeleteSparksEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                )
+            ) {
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.88f)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.52f, 28)
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.30f, 34)
+                    .compose()
+            } else null
+        },
+        legacyFallback = { thud() }
+    )
+
+    companion object {
+        internal val SpotlightSwellEnvelope = listOf(
+            EnvelopePoint(0.28f, 0.35f, 110L),
+            EnvelopePoint(0.62f, 0.68f, 120L),
+            EnvelopePoint(0.0f, 0.45f, 55L)
+        )
+        internal val SpotlightRevealEnvelope = listOf(
+            EnvelopePoint(0.95f, 0.90f, 24L),
+            EnvelopePoint(0.38f, 0.42f, 65L),
+            EnvelopePoint(0.0f, 0.25f, 70L)
+        )
+        internal val NfcRippleEnvelope = listOf(
+            EnvelopePoint(0.42f, 0.28f, 95L),
+            EnvelopePoint(0.78f, 0.52f, 90L),
+            EnvelopePoint(1.0f, 0.92f, 26L),
+            EnvelopePoint(0.34f, 0.36f, 80L),
+            EnvelopePoint(0.0f, 0.20f, 95L)
+        )
+        internal val NfcWriteSuccessEnvelope = listOf(
+            EnvelopePoint(0.70f, 0.72f, 30L),
+            EnvelopePoint(0.10f, 0.30f, 55L),
+            EnvelopePoint(0.98f, 0.90f, 34L),
+            EnvelopePoint(0.0f, 0.35f, 65L)
+        )
+        internal val FocusStartEnvelope = listOf(
+            EnvelopePoint(0.84f, 0.78f, 32L),
+            EnvelopePoint(0.26f, 0.32f, 52L),
+            EnvelopePoint(0.0f, 0.20f, 45L)
+        )
+        internal val FocusPauseEnvelope = listOf(
+            EnvelopePoint(0.56f, 0.38f, 28L),
+            EnvelopePoint(0.0f, 0.16f, 75L)
+        )
+        internal val CelebrationEnvelope = listOf(
+            EnvelopePoint(0.55f, 0.52f, 80L),
+            EnvelopePoint(0.96f, 0.88f, 30L),
+            EnvelopePoint(0.28f, 0.40f, 48L),
+            EnvelopePoint(0.74f, 0.82f, 28L),
+            EnvelopePoint(0.0f, 0.30f, 85L)
+        )
+        internal val DeleteSparksEnvelope = listOf(
+            EnvelopePoint(0.92f, 0.95f, 18L),
+            EnvelopePoint(0.45f, 0.80f, 26L),
+            EnvelopePoint(0.68f, 0.92f, 16L),
+            EnvelopePoint(0.22f, 0.65f, 34L),
+            EnvelopePoint(0.0f, 0.30f, 50L)
+        )
+    }
 }
 
 @Composable

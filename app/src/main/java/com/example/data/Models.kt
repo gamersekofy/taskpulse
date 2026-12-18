@@ -286,6 +286,7 @@ data class WorkItem(
     val recurrenceEndAfterDays: Long = 0L,
     val recurrenceEndAnchorMillis: Long = 0L,
     val recurrenceSeriesFinished: Boolean = false,
+    val enableDndDuringFocus: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

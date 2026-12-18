@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -21,8 +22,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.testTag
 import com.example.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -348,15 +351,26 @@ fun ParticleOverlay(
     modifier: Modifier = Modifier
 ) {
     val darkTheme = LocalIsDarkTheme.current
+    val hdrController = LocalHdrWindowController.current
     val pool = remember { Array(MAX_PARTICLES) { LiveParticle() } }
     val streamers = remember { Array(MAX_STREAMERS) { LiveStreamer() } }
     var liveCount by remember { mutableIntStateOf(0) }
     var liveStreamers by remember { mutableIntStateOf(0) }
+    var hasLiveSparks by remember { mutableStateOf(false) }
+    var flashActiveState by remember { mutableStateOf(false) }
     var loopGeneration by remember { mutableIntStateOf(0) }
     var frameTick by remember { mutableLongStateOf(0L) }
     val flash = remember { DissolveFlash() }
     val shapePath = remember { Path() }
     val ribbonPath = remember { Path() }
+    val hdrSparkBloom = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            HdrGainmapSprites.createRadialBloom(sizePx = 96, maxRatio = 3.2f)
+        } else {
+            null
+        }
+    }
+    val hdrAdditivePaint = remember { HdrGainmapSprites.newAdditivePaint() }
     val flashShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(SPARK_FLASH_AGSL_SOURCE) }.getOrNull()
@@ -366,6 +380,12 @@ fun ParticleOverlay(
     }
     val flashBrush = remember(flashShader) { flashShader?.let { ShaderBrush(it) } }
 
+    HdrHeadroomEffect(
+        tokenId = "delete_sparks",
+        active = enabled && hasLiveSparks,
+        desiredHeadroom = if (flashActiveState) 2.55f else 1.85f
+    )
+
     fun allocParticle(fallbackIdx: Int): LiveParticle =
         if (liveCount < pool.size) pool[liveCount++] else pool[fallbackIdx % pool.size]
 
@@ -373,6 +393,8 @@ fun ParticleOverlay(
         if (!enabled) {
             liveCount = 0
             liveStreamers = 0
+            hasLiveSparks = false
+            flashActiveState = false
             for (s in streamers) s.active = false
             flash.active = false
             frameTick++
@@ -534,6 +556,8 @@ fun ParticleOverlay(
                     flash.duration = 0.62f
                     flash.seed = rng.nextFloat()
                     flash.active = true
+                    hasLiveSparks = true
+                    flashActiveState = true
                     val count = 118
                     for (i in 0 until count) {
                         val slot = allocParticle(i)
@@ -603,11 +627,13 @@ fun ParticleOverlay(
                     if (flash.age >= flash.duration) flash.active = false
                 }
 
+                var anySpark = flash.active
                 var i = 0
                 while (i < liveCount) {
                     val p = pool[i]
                     p.age += dt
                     if (p.age < 0f) {
+                        if (!p.isConfetti) anySpark = true
                         i++
                         continue
                     }
@@ -647,6 +673,7 @@ fun ParticleOverlay(
                         p.spin = next.spin
                         p.alpha = next.alpha
                     } else {
+                        anySpark = true
                         val damping = exp(-p.drag * dt)
                         val turb = sin(p.age * 7.5f + p.flutterPhase) * p.flutterAmp
                         p.vx = (p.vx + turb * dt) * damping
@@ -695,9 +722,13 @@ fun ParticleOverlay(
                     activeStreams++
                 }
                 liveStreamers = activeStreams
+                if (hasLiveSparks != anySpark) hasLiveSparks = anySpark
+                if (flashActiveState != flash.active) flashActiveState = flash.active
                 frameTick++
             }
         }
+        hasLiveSparks = false
+        flashActiveState = false
     }
 
     if (!enabled || (liveCount == 0 && liveStreamers == 0 && !flash.active)) return
@@ -740,6 +771,26 @@ fun ParticleOverlay(
                     radius = rx,
                     center = Offset(cx, cy)
                 )
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                hdrController.isHdrActive &&
+                hdrSparkBloom != null
+            ) {
+                val bloomAlpha = (1f - t) * (1f - t) * if (darkTheme) 0.65f else 0.38f
+                val rx = (o.width * w * (0.48f + t * 0.35f)).coerceAtLeast(36f)
+                val ry = (o.height * h * (0.95f + t * 0.55f)).coerceAtLeast(28f)
+                drawIntoCanvas { canvas ->
+                    HdrGainmapSprites.drawCentered(
+                        canvas = canvas.nativeCanvas,
+                        bitmap = hdrSparkBloom,
+                        paint = hdrAdditivePaint,
+                        cx = o.centerX * w,
+                        cy = o.centerY * h,
+                        radiusX = rx,
+                        radiusY = ry,
+                        alpha = bloomAlpha
+                    )
+                }
             }
         }
 
@@ -956,6 +1007,25 @@ fun ParticleOverlay(
                             end = Offset(realTailX, realTailY)
                         )
                     )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                        hdrController.isHdrActive &&
+                        hdrSparkBloom != null &&
+                        lifeFrac < 0.35f
+                    ) {
+                        val tipAlpha = (1f - lifeFrac / 0.35f) * alpha * if (darkTheme) 0.85f else 0.48f
+                        val tipRadius = (halfW * 3.8f).coerceAtLeast(4f)
+                        drawIntoCanvas { canvas ->
+                            HdrGainmapSprites.drawCentered(
+                                canvas = canvas.nativeCanvas,
+                                bitmap = hdrSparkBloom,
+                                paint = hdrAdditivePaint,
+                                cx = tipX,
+                                cy = tipY,
+                                radiusX = tipRadius,
+                                alpha = tipAlpha
+                            )
+                        }
+                    }
                 } else {
                     // Drifting hot crackle ember with crisp core and soft warm aura.
                     val r = (p.widthDp * dpScale * 0.55f * (1f - lifeFrac * 0.45f)).coerceAtLeast(0.75f)

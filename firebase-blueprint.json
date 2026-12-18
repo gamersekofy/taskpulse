@@ -183,6 +183,10 @@
           "type": "boolean",
           "description": "True when a bounded recurring task reached its deadline, count limit, or day-span limit."
         },
+        "enableDndDuringFocus": {
+          "type": "boolean",
+          "description": "Optional flag (default false) to enable TaskPulse Focus Do Not Disturb during active work periods only."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -217,6 +221,58 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "NfcTagRecord": {
+      "title": "NfcTagRecord",
+      "description": "Metadata for a physical NDEF NFC tag linked to a TaskPulse focus action, synced across a user's NFC-capable devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID of the authenticated owner."
+        },
+        "label": {
+          "type": "string",
+          "description": "Friendly display name for the tag (1-48 characters)."
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["FOCUS_AND_START", "FOCUS_SELECT", "OPEN_PROJECT", "TOGGLE_FOCUS", "QUICK_ADD"],
+          "description": "Action executed when the tag is tapped."
+        },
+        "targetId": {
+          "type": "string",
+          "description": "Target work item or project ID for targeted actions, or empty string for global actions."
+        },
+        "targetTitleSnapshot": {
+          "type": "string",
+          "description": "Cached target title for display (0-100 characters)."
+        },
+        "lastTappedAtMillis": {
+          "type": "integer",
+          "description": "UTC epoch ms when the tag was last tapped (0 if never)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "label",
+        "actionType",
+        "targetId",
+        "targetTitleSnapshot",
+        "lastTappedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -227,6 +283,10 @@
     "/users/{userId}/workItems/{workItemId}": {
       "schema": { "$ref": "#/entities/WorkItem" },
       "description": "User-owned work items linked to a parent project."
+    },
+    "/users/{userId}/nfcTags/{tagId}": {
+      "schema": { "$ref": "#/entities/NfcTagRecord" },
+      "description": "User-owned NFC tag metadata."
     }
   }
 }
