@@ -19,16 +19,21 @@ import com.example.data.WorkItem
 import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.liveupdates.WorkSessionForegroundService
 import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.settings.AppPreferencesStore
 import com.example.shared.ScopedEditValidationResult
 import com.example.shared.ScopedTaskScheduleAndFocusEdit
 import com.example.shared.SharedAppFunctionsSupport
+import com.example.shared.WearClockPing
+import com.example.shared.WearClockPong
 import com.example.shared.WearCommand
 import com.example.shared.WearCommandType
+import com.example.shared.WearLiveTimerState
 import com.example.shared.WearSyncCodec
 import com.example.shared.WearSyncContract
 import com.example.shared.WearSyncSnapshot
+import com.example.shared.WearTimerSyncMath
 import com.example.widget.WidgetSnapshotStore
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -47,10 +52,115 @@ import kotlinx.coroutines.tasks.await
 object PhoneWearSyncManager {
     private const val TAG = "PhoneWearSync"
     const val WATCH_AUTH_NOTIFICATION_ID = 4110
+    @Volatile
+    private var lastLiveTimerUpdatedAtMillis: Long = 0L
 
     private fun isWearableApiAvailable(context: Context): Boolean {
         val status = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
         return status == ConnectionResult.SUCCESS
+    }
+
+    suspend fun publishLiveTimerFromWorkItem(
+        context: Context,
+        item: WorkItem?,
+        projectName: String = "",
+        eventUpdatedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        val now = System.currentTimeMillis()
+        val state = if (item != null && item.statusEnum == WorkStatus.IN_PROGRESS && item.sessionStartedAtMillis > 0L) {
+            WearLiveTimerState(
+                itemId = item.id,
+                status = item.status,
+                pomodoroPhase = item.phaseEnum.name,
+                currentPeriodIndex = item.currentPeriodIndex,
+                elapsedSeconds = item.elapsedSeconds,
+                phaseElapsedSeconds = item.phaseElapsedSeconds,
+                sessionStartedAtMillis = item.sessionStartedAtMillis,
+                eventUpdatedAtMillis = eventUpdatedAtMillis,
+                senderWallTimeMillis = now,
+                title = item.title,
+                projectName = projectName,
+                enableDndDuringFocus = item.enableDndDuringFocus,
+                pomodoroWorkMinutes = item.effectiveWorkMinutes,
+                pomodoroBreakMinutes = item.effectiveBreakMinutes,
+                pomodoroWorkPeriods = item.effectiveWorkPeriods,
+                pomodoroBreakCount = item.effectiveBreakCount
+            )
+        } else {
+            WearLiveTimerState(
+                itemId = item?.id.orEmpty(),
+                status = item?.status ?: WorkStatus.TODO.name,
+                pomodoroPhase = item?.phaseEnum?.name ?: "WORK",
+                currentPeriodIndex = item?.currentPeriodIndex ?: 1L,
+                elapsedSeconds = item?.elapsedSeconds ?: 0L,
+                phaseElapsedSeconds = item?.phaseElapsedSeconds ?: 0L,
+                sessionStartedAtMillis = 0L,
+                eventUpdatedAtMillis = eventUpdatedAtMillis,
+                senderWallTimeMillis = now,
+                title = item?.title.orEmpty(),
+                projectName = projectName
+            )
+        }
+        publishLiveTimerState(context, state)
+    }
+
+    suspend fun publishLiveTimerState(context: Context, state: WearLiveTimerState) {
+        if (!isWearableApiAvailable(context)) return
+        if (state.eventUpdatedAtMillis > lastLiveTimerUpdatedAtMillis) {
+            lastLiveTimerUpdatedAtMillis = state.eventUpdatedAtMillis
+        }
+        val appContext = context.applicationContext
+        val nodes = resolveTargetNodes(appContext, null)
+        if (nodes.isEmpty()) return
+        val bytes = WearSyncCodec.encodeLiveTimerState(state)
+        sendBytesToWatch(appContext, nodes, WearSyncContract.PATH_LIVE_TIMER, bytes)
+    }
+
+    suspend fun handleClockPing(context: Context, sourceNodeId: String, ping: WearClockPing) {
+        if (!isWearableApiAvailable(context)) return
+        val rx = System.currentTimeMillis()
+        val pong = WearClockPong(
+            clientSendMillis = ping.clientSendMillis,
+            serverReceiveMillis = rx,
+            serverSendMillis = System.currentTimeMillis()
+        )
+        val bytes = WearSyncCodec.encodeClockPong(pong)
+        sendBytesToWatch(context.applicationContext, listOf(sourceNodeId), WearSyncContract.PATH_CLOCK_PONG, bytes)
+    }
+
+    suspend fun handleIncomingLiveTimerState(context: Context, state: WearLiveTimerState) {
+        if (!WearTimerSyncMath.isIncomingTimerEventNewer(state.eventUpdatedAtMillis, lastLiveTimerUpdatedAtMillis)) {
+            return
+        }
+        lastLiveTimerUpdatedAtMillis = state.eventUpdatedAtMillis
+        val appContext = context.applicationContext
+        val rxNow = System.currentTimeMillis()
+        if (state.status == WorkStatus.IN_PROGRESS.name && state.itemId.isNotBlank() && state.sessionStartedAtMillis > 0L) {
+            val remoteOffset = if (state.senderWallTimeMillis > 0L) state.senderWallTimeMillis - rxNow else 0L
+            val adjustedStart = state.adjustedSessionStartMillis(remoteOffset, rxNow)
+            val syntheticItem = WorkItem(
+                id = state.itemId,
+                userId = Firebase.auth.currentUser?.uid.orEmpty(),
+                title = state.title,
+                status = WorkStatus.IN_PROGRESS.name,
+                projectedDurationMinutes = (state.pomodoroWorkPeriods * state.pomodoroWorkMinutes).coerceAtLeast(1L),
+                elapsedSeconds = state.elapsedSeconds,
+                sessionStartedAtMillis = adjustedStart,
+                pomodoroWorkMinutes = state.pomodoroWorkMinutes,
+                pomodoroBreakMinutes = state.pomodoroBreakMinutes,
+                pomodoroWorkPeriods = state.pomodoroWorkPeriods,
+                pomodoroBreakCount = state.pomodoroBreakCount,
+                pomodoroPhase = state.pomodoroPhase,
+                currentPeriodIndex = state.currentPeriodIndex,
+                phaseElapsedSeconds = state.phaseElapsedSeconds,
+                enableDndDuringFocus = state.enableDndDuringFocus
+            )
+            WorkSessionForegroundService.syncActiveSession(appContext, syntheticItem, state.projectName)
+            WidgetSnapshotStore.syncFromActiveService(appContext, syntheticItem, state.projectName)
+        } else {
+            WorkSessionForegroundService.stop(appContext)
+            WidgetSnapshotStore.syncFromRepository(appContext)
+        }
     }
 
     suspend fun publishSnapshot(
@@ -162,12 +272,25 @@ object PhoneWearSyncManager {
         when (command.type) {
             WearCommandType.START_SESSION -> {
                 if (targetItem != null) {
-                    repo.startWorkSession(targetItem, runningItem)
+                    val now = System.currentTimeMillis()
+                    repo.startWorkSession(targetItem, runningItem, now)
+                    val started = targetItem.copy(
+                        status = WorkStatus.IN_PROGRESS.name,
+                        sessionStartedAtMillis = now
+                    )
+                    val projName = projects.firstOrNull { it.id == started.projectId }?.name.orEmpty()
+                    WorkSessionForegroundService.syncActiveSession(appContext, started, projName)
+                    WidgetSnapshotStore.syncFromActiveService(appContext, started, projName)
+                    publishLiveTimerFromWorkItem(appContext, started, projName, now)
                 }
             }
             WearCommandType.PAUSE_SESSION -> {
                 if (targetItem != null) {
-                    repo.pauseWorkSession(targetItem)
+                    val now = System.currentTimeMillis()
+                    repo.pauseWorkSession(targetItem, now)
+                    WorkSessionForegroundService.stop(appContext)
+                    WidgetSnapshotStore.syncFromRepository(appContext)
+                    publishLiveTimerFromWorkItem(appContext, targetItem.copy(status = WorkStatus.PAUSED.name, sessionStartedAtMillis = 0L), "", now)
                 }
             }
             WearCommandType.ADVANCE_PHASE -> {
@@ -176,10 +299,30 @@ object PhoneWearSyncManager {
                         (targetItem.phaseEnum.name == command.expectedPhase &&
                             (command.expectedPeriodIndex <= 0L || targetItem.currentPeriodIndex == command.expectedPeriodIndex))
                     if (phaseMatches) {
-                        repo.advancePomodoroPhase(
+                        val now = System.currentTimeMillis()
+                        val res = repo.advancePomodoroPhase(
                             item = targetItem,
-                            autoContinue = targetItem.statusEnum == WorkStatus.IN_PROGRESS
+                            autoContinue = targetItem.statusEnum == WorkStatus.IN_PROGRESS,
+                            nowMillis = now
                         )
+                        val nextSlot = res.getOrNull()
+                        if (nextSlot == null || targetItem.statusEnum != WorkStatus.IN_PROGRESS) {
+                            WorkSessionForegroundService.stop(appContext)
+                            WidgetSnapshotStore.syncFromRepository(appContext)
+                            publishLiveTimerFromWorkItem(appContext, null, "", now)
+                        } else {
+                            val nextItem = targetItem.copy(
+                                elapsedSeconds = targetItem.liveElapsedSeconds(now),
+                                pomodoroPhase = if (nextSlot.isBreak) com.example.data.PomodoroPhase.BREAK.name else com.example.data.PomodoroPhase.WORK.name,
+                                currentPeriodIndex = nextSlot.index.toLong(),
+                                phaseElapsedSeconds = 0L,
+                                sessionStartedAtMillis = now
+                            )
+                            val projName = projects.firstOrNull { it.id == nextItem.projectId }?.name.orEmpty()
+                            WorkSessionForegroundService.syncActiveSession(appContext, nextItem, projName)
+                            WidgetSnapshotStore.syncFromActiveService(appContext, nextItem, projName)
+                            publishLiveTimerFromWorkItem(appContext, nextItem, projName, now)
+                        }
                     }
                 }
             }
@@ -189,16 +332,46 @@ object PhoneWearSyncManager {
                         (targetItem.phaseEnum.name == command.expectedPhase &&
                             (command.expectedPeriodIndex <= 0L || targetItem.currentPeriodIndex == command.expectedPeriodIndex))
                     if (phaseMatches) {
-                        repo.rewindPomodoroPhase(
+                        val now = System.currentTimeMillis()
+                        val prevSlot = repo.rewindPomodoroPhase(
                             item = targetItem,
-                            autoContinue = targetItem.statusEnum == WorkStatus.IN_PROGRESS
-                        )
+                            autoContinue = targetItem.statusEnum == WorkStatus.IN_PROGRESS,
+                            nowMillis = now
+                        ).getOrNull()
+                        if (prevSlot != null && targetItem.statusEnum == WorkStatus.IN_PROGRESS) {
+                            val prevItem = targetItem.copy(
+                                elapsedSeconds = targetItem.liveElapsedSeconds(now),
+                                pomodoroPhase = if (prevSlot.isBreak) com.example.data.PomodoroPhase.BREAK.name else com.example.data.PomodoroPhase.WORK.name,
+                                currentPeriodIndex = prevSlot.index.toLong(),
+                                phaseElapsedSeconds = 0L,
+                                sessionStartedAtMillis = now
+                            )
+                            val projName = projects.firstOrNull { it.id == prevItem.projectId }?.name.orEmpty()
+                            WorkSessionForegroundService.syncActiveSession(appContext, prevItem, projName)
+                            WidgetSnapshotStore.syncFromActiveService(appContext, prevItem, projName)
+                            publishLiveTimerFromWorkItem(appContext, prevItem, projName, now)
+                        }
                     }
                 }
             }
             WearCommandType.COMPLETE_SESSION -> {
                 if (targetItem != null) {
-                    repo.completeWorkSession(targetItem)
+                    val now = System.currentTimeMillis()
+                    repo.completeWorkSession(targetItem, now)
+                    WorkSessionForegroundService.stop(appContext)
+                    WidgetSnapshotStore.syncFromRepository(appContext)
+                    publishLiveTimerFromWorkItem(appContext, null, "", now)
+                }
+            }
+            WearCommandType.RESET_SESSION -> {
+                if (targetItem != null) {
+                    val now = System.currentTimeMillis()
+                    repo.resetWorkSession(targetItem)
+                    if (targetItem.statusEnum == WorkStatus.IN_PROGRESS) {
+                        WorkSessionForegroundService.stop(appContext)
+                        publishLiveTimerFromWorkItem(appContext, null, "", now)
+                    }
+                    WidgetSnapshotStore.syncFromRepository(appContext)
                 }
             }
             WearCommandType.REOPEN_ITEM -> {

@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.RuntimeShader
@@ -102,6 +103,7 @@ fun TaskDeletionEffectPreviewCard(
             null
         }
     }
+    val previewMatrix = remember { Matrix() }
 
     val cycleProgress = if (reducedMotion || !enabled) {
         if (effect == SharedTaskDeletionEffect.EMBER_DISSOLVE) 0.46f else 0.42f
@@ -213,11 +215,15 @@ fun TaskDeletionEffectPreviewCard(
                             emberBrush != null &&
                             previewBitmapShader != null
                         ) {
+                            previewMatrix.reset()
+                            previewMatrix.setScale(w / 160f, h / 88f)
+                            previewBitmapShader.setLocalMatrix(previewMatrix)
                             emberShader.setInputShader("cardContent", previewBitmapShader)
                             emberShader.setFloatUniform("iResolution", w, h)
                             emberShader.setFloatUniform("uProgress", burnT)
                             emberShader.setFloatUniform("uSeed", 2.3f)
                             emberShader.setFloatUniform("uHdrGain", 1.15f)
+                            emberShader.setFloatUniform("uCardTopUv", 20f / 88f)
                             drawRect(brush = emberBrush)
                         } else {
                             // Clean fallback preview for API 24–32 or unsupported states.

@@ -29,12 +29,11 @@ object TodayProgressCalculator {
             val isDone = item.status == "DONE"
             val updatedToday = item.updatedAtMillis > 0L &&
                 SharedTimeFormatting.isSameDay(item.updatedAtMillis, nowMillis)
-            val activeSession = item.status == "IN_PROGRESS" || item.status == "PAUSED"
 
             if (isDone) {
                 scheduledToday || dueToday || updatedToday
             } else {
-                scheduledToday || dueToday || activeSession
+                scheduledToday || dueToday
             }
         }.sortedWith(
             compareBy<SharedWorkItem>(

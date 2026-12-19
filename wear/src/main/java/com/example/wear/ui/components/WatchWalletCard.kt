@@ -35,7 +35,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
-import com.example.shared.SharedFoilFinish
+import com.example.shared.SharedCardMaterial
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
@@ -164,8 +164,9 @@ internal fun WatchWalletTaskCard(
     val projectLabel = (project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME).uppercase()
     val cardShape = RoundedCornerShape(22.dp)
     val overdueInk = Color(0xFF9E1B1B)
-    val foilEnabled = LocalWatchVisualEffectsConfig.current.iridescentFoil
-    val foilFinish = SharedFoilFinish.forCardStyleIndex(styleIndex)
+    val foilEnabled = LocalWatchVisualEffectsConfig.current.iridescentFoil &&
+        !LocalWatchVisualEffectsConfig.current.isAmbient
+    val cardMaterial = SharedCardMaterial.forCardStyleIndex(styleIndex)
 
     Card(
         onClick = onClick,
@@ -183,22 +184,39 @@ internal fun WatchWalletTaskCard(
         contentPadding = PaddingValues(0.dp),
         modifier = modifier
             .watchCardTilt3d(maxDegrees = 3.2f, shape = cardShape)
-            .watchIridescentFoilSheen(finish = foilFinish, tilt = foilTilt, cornerRadius = 22.dp)
+            .watchCardMaterialFinish(material = cardMaterial, tilt = foilTilt, cornerRadius = 22.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(cardShape)
         ) {
+            val watermarkAlpha = when {
+                foilEnabled && cardMaterial.hasSteelLetters -> (style.watermarkAlpha * 1.45f).coerceAtMost(0.36f)
+                foilEnabled -> style.watermarkAlpha * 0.88f
+                else -> style.watermarkAlpha
+            }
+            val watermarkBaseStyle = TextStyle(
+                fontFamily = style.fontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = style.watermarkSizeSp.sp,
+                lineHeight = (style.watermarkSizeSp * 1.02f).sp
+            )
             Text(
                 text = item.title,
-                style = TextStyle(
-                    fontFamily = style.fontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = style.watermarkSizeSp.sp,
-                    lineHeight = (style.watermarkSizeSp * 1.02f).sp,
-                    color = style.ink.copy(alpha = if (foilEnabled) style.watermarkAlpha * 0.88f else style.watermarkAlpha)
-                ),
+                style = if (foilEnabled && cardMaterial.hasSteelLetters) {
+                    watermarkBaseStyle.copy(
+                        brush = buildWatchSteelLetterBrush(
+                            baseColor = style.ink,
+                            tilt = foilTilt,
+                            widthPx = 420f,
+                            heightPx = 140f
+                        ),
+                        alpha = watermarkAlpha
+                    )
+                } else {
+                    watermarkBaseStyle.copy(color = style.ink.copy(alpha = watermarkAlpha))
+                },
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,

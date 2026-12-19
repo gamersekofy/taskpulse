@@ -41,6 +41,9 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     private val _particleEvents = MutableSharedFlow<WatchParticleKind>(extraBufferCapacity = 8)
     val particleEvents: SharedFlow<WatchParticleKind> = _particleEvents.asSharedFlow()
 
+    private val _lastDeletedCardColor = MutableStateFlow<Long?>(null)
+    val lastDeletedCardColor: StateFlow<Long?> = _lastDeletedCardColor.asStateFlow()
+
     private val _projectFilters = MutableStateFlow<Map<String, String>>(emptyMap())
     val projectFilters: StateFlow<Map<String, String>> = _projectFilters.asStateFlow()
 
@@ -124,9 +127,6 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     fun setSpotlightBeamStyle(style: com.example.wear.data.WatchSpotlightBeamStyle) =
         preferencesStore.setSpotlightBeamStyle(style)
 
-    fun setLiquidGlassEdgesEnabled(enabled: Boolean) =
-        preferencesStore.setLiquidGlassEdgesEnabled(enabled)
-
     fun setIridescentFoilEnabled(enabled: Boolean) =
         preferencesStore.setIridescentFoilEnabled(enabled)
 
@@ -179,6 +179,9 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         }
         coordinator.completeSession(item)
     }
+    fun resetSession(item: SharedWorkItem) = coordinator.resetSession(item)
+    fun continueToday(item: SharedWorkItem) = coordinator.continueToday(item)
+    fun moveToTomorrow(item: SharedWorkItem) = coordinator.moveToTomorrow(item)
     fun reopenWorkItem(item: SharedWorkItem) = coordinator.reopenWorkItem(item)
     fun postponeWorkItem(item: SharedWorkItem) = coordinator.postponeWorkItem(item)
     fun duplicateWorkItem(item: SharedWorkItem) = coordinator.duplicateWorkItem(item)
@@ -193,10 +196,11 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         }
         coordinator.updateProgress(item, percent)
     }
-    fun deleteWorkItem(item: SharedWorkItem) {
+    fun deleteWorkItem(item: SharedWorkItem, cardColorArgb: Long? = null) {
         if (_selectedFocusCandidateId.value == item.id) {
             _selectedFocusCandidateId.value = null
         }
+        _lastDeletedCardColor.value = cardColorArgb
         _particleEvents.tryEmit(WatchParticleKind.DELETE_SPARKS)
         coordinator.deleteWorkItem(item)
     }

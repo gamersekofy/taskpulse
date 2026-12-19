@@ -113,6 +113,7 @@ import com.example.wear.ui.components.WatchBreathingFocusOrbBackdrop
 import com.example.wear.ui.components.WatchGlowingProgressRing
 import com.example.wear.ui.components.WatchLinearProgressBar
 import com.example.wear.ui.components.WatchOverdueChip
+import com.example.wear.ui.components.WatchPausedContinueRow
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchPullToRefreshContainer
@@ -121,7 +122,6 @@ import com.example.wear.ui.components.WatchWalletCardStyles
 import com.example.wear.ui.components.WatchWalletHeroCard
 import com.example.wear.ui.components.WatchWalletTaskCard
 import com.example.wear.ui.components.rememberWatchFoilTiltState
-import com.example.wear.ui.components.watchLiquidGlassRim
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.formatWatchWalletExpiryTag
 import com.example.wear.ui.components.rememberSurfaceTransformation
@@ -151,6 +151,9 @@ fun WatchFocusPage(
     onInspectItem: (SharedWorkItem) -> Unit,
     onOpenAccount: () -> Unit,
     onOpenFocusSwitcher: () -> Unit = {},
+    onContinueToday: ((SharedWorkItem) -> Unit)? = null,
+    onMoveToTomorrow: ((SharedWorkItem) -> Unit)? = null,
+    onResetSession: ((SharedWorkItem) -> Unit)? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null
 ) {
@@ -196,6 +199,12 @@ fun WatchFocusPage(
         }
         chosen ?: data.pausedItem ?: focusCandidates.firstOrNull()
     }
+    val displayHeroId = (activeItem ?: heroCandidate)?.id
+    LaunchedEffect(displayHeroId) {
+        if (displayHeroId != null) {
+            listState.scrollToItem(0)
+        }
+    }
 
     WatchPullToRefreshContainer(
         isRefreshing = isRefreshing,
@@ -212,7 +221,6 @@ fun WatchFocusPage(
                 },
                 colors = ButtonDefaults.buttonColors(),
                 modifier = Modifier
-                    .watchLiquidGlassRim(cornerRadius = 24.dp, intensity = 1.0f)
                     .testTag("watch_settings_button")
                     .scrollable(
                         listState,
@@ -279,7 +287,7 @@ fun WatchFocusPage(
             }
 
             if (displayHero != null) {
-                item(key = "wallet_hero_${displayHero.id}") {
+                item(key = "wallet_hero") {
                     WatchWalletHeroCard(
                         item = displayHero,
                         project = data.projectFor(displayHero.projectId),
@@ -309,14 +317,19 @@ fun WatchFocusPage(
                             haptics.select()
                             onOpenFocusSwitcher()
                         },
-                        modifier = Modifier
-                            .transformedHeight(this, transformationSpec)
-                            .graphicsLayer {
-                                with(transformationSpec) {
-                                    applyContainerTransformation(scrollProgress)
-                                }
-                            }
+                        modifier = Modifier.transformedHeight(this, transformationSpec)
                     )
+                }
+
+                if (displayHero.statusEnum() == WatchWorkStatus.PAUSED && onResetSession != null) {
+                    item(key = "wallet_hero_continue") {
+                        WatchPausedContinueRow(
+                            onContinueToday = { onContinueToday?.invoke(displayHero) },
+                            onMoveToTomorrow = { onMoveToTomorrow?.invoke(displayHero) },
+                            onResetSession = { onResetSession(displayHero) },
+                            showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                        )
+                    }
                 }
 
                 if (!hasNotificationPermission) {
@@ -926,6 +939,9 @@ fun WatchFocusSwitcherScreen(
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
+    LaunchedEffect(Unit) {
+        runCatching { rotaryFocusRequester.requestFocus() }
+    }
     val now by rememberNow(periodMillis = 60_000L)
     val candidates = remember(data.workItems, now / 60_000L, hideOverdueInFocusSwitcher) {
         ProjectStatsCalculator.selectFocusCandidates(
@@ -1767,6 +1783,9 @@ fun WatchSchedulePage(
     onPickDateRequested: (Long) -> Unit = {},
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit,
+    onContinueToday: ((SharedWorkItem) -> Unit)? = null,
+    onMoveToTomorrow: ((SharedWorkItem) -> Unit)? = null,
+    onResetSession: ((SharedWorkItem) -> Unit)? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null
 ) {
@@ -1787,8 +1806,15 @@ fun WatchSchedulePage(
             keepOverdueOnOriginalDate = keepOverdueOnOriginalDate
         )
     }
-    val dayStartIndices = remember(timeline) {
-        var cursor = 2 // 0 = schedule_title, 1 = schedule_pick_date
+    val inProgressItems = remember(data.workItems, todayBucket) {
+        SharedWorkspaceFilter.buildInProgressOutsideToday(
+            activeWorkItems = data.workItems,
+            nowMillis = now
+        )
+    }
+    val headerPrefixCount = 2 + if (inProgressItems.isNotEmpty()) (1 + inProgressItems.size) else 0
+    val dayStartIndices = remember(timeline, headerPrefixCount) {
+        var cursor = headerPrefixCount // 0 = schedule_title, 1 = schedule_pick_date, plus optional in-progress shelf
         IntArray(timeline.days.size) { idx ->
             val start = cursor
             cursor += 1 + timeline.days[idx].items.size
@@ -1820,10 +1846,10 @@ fun WatchSchedulePage(
         onConsumePickedDate()
     }
 
-    val showBackToToday by remember(todayStartItemIndex) {
+    val showBackToToday by remember(todayStartItemIndex, headerPrefixCount) {
         derivedStateOf {
-            if (todayStartItemIndex <= 2) {
-                listState.anchorItemIndex > 2
+            if (todayStartItemIndex <= headerPrefixCount) {
+                listState.anchorItemIndex > headerPrefixCount
             } else {
                 kotlin.math.abs(listState.anchorItemIndex - todayStartItemIndex) > 1
             }
@@ -1900,6 +1926,40 @@ fun WatchSchedulePage(
                             )
                         }
                     )
+                }
+
+                if (inProgressItems.isNotEmpty()) {
+                    item(key = "sec_in_progress") {
+                        WatchSectionLabel("In progress (${inProgressItems.size})")
+                    }
+                    items(
+                        items = inProgressItems,
+                        key = { "sched_in_progress_${it.id}" }
+                    ) { item ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            WatchWorkItemCard(
+                                item = item,
+                                project = data.projectFor(item.projectId),
+                                transformation = rememberSurfaceTransformation(transformationSpec),
+                                onInspect = {
+                                    haptics.select()
+                                    onInspectItem(item)
+                                },
+                                onToggleFocus = { onToggleFocus(item) }
+                            )
+                            if (onResetSession != null) {
+                                WatchPausedContinueRow(
+                                    onContinueToday = { onContinueToday?.invoke(item) },
+                                    onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
+                                    onResetSession = { onResetSession(item) },
+                                    showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                                )
+                            }
+                        }
+                    }
                 }
 
                 timeline.days.forEach { day ->

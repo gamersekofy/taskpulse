@@ -34,6 +34,19 @@ class PhoneWearListenerService : WearableListenerService() {
                     PhoneWearSyncManager.handleWatchAuthRequest(applicationContext, sourceNodeId)
                 }
             }
+            WearSyncContract.PATH_LIVE_TIMER -> {
+                val state = WearSyncCodec.decodeLiveTimerState(messageEvent.data) ?: return
+                serviceScope.launch {
+                    PhoneWearSyncManager.handleIncomingLiveTimerState(applicationContext, state)
+                }
+            }
+            WearSyncContract.PATH_CLOCK_PING -> {
+                val sourceNodeId = messageEvent.sourceNodeId
+                val ping = WearSyncCodec.decodeClockPing(messageEvent.data) ?: return
+                serviceScope.launch {
+                    PhoneWearSyncManager.handleClockPing(applicationContext, sourceNodeId, ping)
+                }
+            }
         }
     }
 

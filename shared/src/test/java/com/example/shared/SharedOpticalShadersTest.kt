@@ -7,18 +7,20 @@ import org.junit.Test
 class SharedOpticalShadersTest {
 
     @Test
-    fun foilFinish_alternatesCorrectlyAcrossCardIndicesAndWrapsNegatives() {
-        assertEquals(SharedFoilFinish.PEARLESCENT, SharedFoilFinish.forCardStyleIndex(0))
-        assertEquals(SharedFoilFinish.PRISMATIC, SharedFoilFinish.forCardStyleIndex(1))
-        assertEquals(SharedFoilFinish.PEARLESCENT, SharedFoilFinish.forCardStyleIndex(2))
-        assertEquals(SharedFoilFinish.PRISMATIC, SharedFoilFinish.forCardStyleIndex(3))
+    fun cardMaterial_alternatesAcrossFourCardDeckAndWrapsNegatives() {
+        assertEquals(SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.forCardStyleIndex(0))
+        assertEquals(SharedCardMaterial.MEDALLION_DOME, SharedCardMaterial.forCardStyleIndex(1))
+        assertEquals(SharedCardMaterial.PRISM_GLASS, SharedCardMaterial.forCardStyleIndex(2))
+        assertEquals(SharedCardMaterial.PRISMATIC_STEEL, SharedCardMaterial.forCardStyleIndex(3))
 
-        assertEquals(SharedFoilFinish.PEARLESCENT, SharedFoilFinish.forCardStyleIndex(4))
-        assertEquals(SharedFoilFinish.PRISMATIC, SharedFoilFinish.forCardStyleIndex(5))
-        assertEquals(SharedFoilFinish.PRISMATIC, SharedFoilFinish.forCardStyleIndex(-1))
-        assertEquals(SharedFoilFinish.PEARLESCENT, SharedFoilFinish.forCardStyleIndex(-2))
-        assertEquals(0.0f, SharedFoilFinish.PEARLESCENT.mixFactor, 0.0001f)
-        assertEquals(1.0f, SharedFoilFinish.PRISMATIC.mixFactor, 0.0001f)
+        assertEquals(SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.forCardStyleIndex(4))
+        assertEquals(SharedCardMaterial.PRISMATIC_STEEL, SharedCardMaterial.forCardStyleIndex(-1))
+        assertEquals(SharedCardMaterial.PRISM_GLASS, SharedCardMaterial.forCardStyleIndex(-2))
+
+        assertTrue(SharedCardMaterial.STEEL_LETTERS.hasSteelLetters)
+        assertTrue(!SharedCardMaterial.MEDALLION_DOME.hasSteelLetters)
+        assertTrue(!SharedCardMaterial.PRISM_GLASS.hasSteelLetters)
+        assertTrue(SharedCardMaterial.PRISMATIC_STEEL.hasSteelLetters)
     }
 
     @Test
@@ -88,9 +90,11 @@ class SharedOpticalShadersTest {
     fun agslShaderSources_areNonBlankAndContainMainEntry() {
         val shaders = listOf(
             SharedOpticalShaders.IRIDESCENT_FOIL_AGSL,
+            SharedOpticalShaders.MEDALLION_DOME_AGSL,
+            SharedOpticalShaders.PRISM_GLASS_AGSL,
+            SharedOpticalShaders.PRISM_HALO_AGSL,
             SharedOpticalShaders.EMBER_DISSOLVE_AGSL,
-            SharedOpticalShaders.BREATHING_FOCUS_ORB_AGSL,
-            SharedOpticalShaders.LIQUID_GLASS_EDGE_AGSL
+            SharedOpticalShaders.BREATHING_FOCUS_ORB_AGSL
         )
         shaders.forEach { src ->
             assertTrue(src.isNotBlank())

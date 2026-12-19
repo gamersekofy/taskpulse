@@ -1,7 +1,6 @@
 package com.example.wear.ui
 
 import androidx.compose.foundation.gestures.ScrollableState
-import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -31,8 +30,7 @@ fun Modifier.rotaryScrollableList(
     .requestFocusOnHierarchyActive()
     .rotaryScrollable(
         behavior = RotaryScrollableDefaults.behavior(state as ScrollableState),
-        focusRequester = focusRequester,
-        overscrollEffect = rememberOverscrollEffect()
+        focusRequester = focusRequester
     )
 
 /** Remembers a [FocusRequester] for use with [rotaryScrollableList]. */

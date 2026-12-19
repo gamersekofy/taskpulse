@@ -14,18 +14,27 @@ enum class SharedTaskDeletionEffect(val label: String) {
 }
 
 /**
- * Alternating thin-film metallic sheen finish paired with the 4-card wallet style index:
- * - Cards 0 & 2 (Lime + Bungee Inline / Sky + Instrument Serif) -> [PEARLESCENT]
- * - Cards 1 & 3 (Periwinkle + Pacifico / Peach + Fraunces) -> [PRISMATIC]
+ * 4-card auto-assigned material deck paired with the 4-card wallet style index:
+ * - Card 0 (Lime + Bungee Inline)       -> [STEEL_LETTERS]
+ * - Card 1 (Periwinkle + Pacifico)      -> [MEDALLION_DOME]
+ * - Card 2 (Sky + Instrument Serif)     -> [PRISM_GLASS]
+ * - Card 3 (Peach + Fraunces)           -> [PRISMATIC_STEEL]
  */
-enum class SharedFoilFinish(val label: String, val mixFactor: Float) {
-    PEARLESCENT("Pearlescent", 0.0f),
-    PRISMATIC("Prismatic", 1.0f);
+enum class SharedCardMaterial(val label: String, val hasSteelLetters: Boolean) {
+    STEEL_LETTERS("Steel letters", true),
+    MEDALLION_DOME("Medallion dome", false),
+    PRISM_GLASS("Prism glass", false),
+    PRISMATIC_STEEL("Prismatic steel", true);
 
     companion object {
-        fun forCardStyleIndex(styleIndex: Int): SharedFoilFinish {
+        fun forCardStyleIndex(styleIndex: Int): SharedCardMaterial {
             val normalized = ((styleIndex % 4) + 4) % 4
-            return if (normalized == 0 || normalized == 2) PEARLESCENT else PRISMATIC
+            return when (normalized) {
+                0 -> STEEL_LETTERS
+                1 -> MEDALLION_DOME
+                2 -> PRISM_GLASS
+                else -> PRISMATIC_STEEL
+            }
         }
     }
 }
@@ -53,9 +62,11 @@ data class SharedFocusOrbSpec(
 )
 
 object SharedOpticalSpecs {
-    const val EMBER_DISSOLVE_DURATION_MS = 1050
+    const val EMBER_DISSOLVE_DURATION_MS = 1450
+    const val WATCH_EMBER_DISSOLVE_DURATION_MS = 1750
     const val EMBER_DISSOLVE_REDUCED_MS = 220
     const val EMBER_DISSOLVE_HDR_HEADROOM = 2.4f
+    const val EMBER_DISSOLVE_FLAME_HEADROOM_RATIO = 0.48f
 
     fun orbSpecFor(state: SharedFocusOrbState): SharedFocusOrbSpec = when (state) {
         SharedFocusOrbState.IDLE -> SharedFocusOrbSpec(
@@ -198,9 +209,155 @@ object SharedOpticalShaders {
     """
 
     /**
-     * Full-card organic ember dissolve shader operating on an optional card snapshot bitmap
-     * or rounded silhouette (`shader cardContent`).
-     * Consumes pixels inward with charcoal ash and a blackbody glowing lip.
+     * Apple Cash-inspired holographic medallion dome:
+     * concentric polar arcs of circular discs with tiny directional micro-arrows (`↗`)
+     * shifting across mint / aqua / periwinkle / lavender / peach / rose-gold on tilt.
+     */
+    const val MEDALLION_DOME_AGSL = """
+        uniform float2 iResolution;
+        uniform float2 iTilt;
+        uniform float uStrength;
+        uniform float uIsDark;
+
+        float3 domePalette(float t) {
+            float3 a = float3(0.76, 0.80, 0.88);
+            float3 b = float3(0.24, 0.22, 0.24);
+            float3 c = float3(1.0, 1.0, 1.0);
+            float3 d = float3(0.08, 0.36, 0.64);
+            return a + b * cos(6.2831853 * (c * t + d));
+        }
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(iResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float aspect = res.x / max(res.y, 1.0);
+            float2 tilt = clamp(iTilt, float2(-1.0), float2(1.0));
+
+            // Dome origin tucked cleanly toward the right-center with soft radial falloff.
+            float2 p = float2((uv.x - 0.68) * aspect, uv.y - 0.52);
+            float r = length(p);
+            float ang = atan(p.y, p.x);
+
+            float ringFreq = 11.5;
+            float ringId = floor(r * ringFreq);
+            float ringFrac = fract(r * ringFreq) - 0.5;
+            float segCount = max(10.0, floor(6.2831853 * max(ringId + 1.0, 1.0) * 1.15));
+            float segAngle = (ang + 3.14159265) / 6.2831853 * segCount;
+            float segFrac = fract(segAngle) - 0.5;
+
+            float2 cellUv = float2(segFrac, ringFrac);
+            float discDist = length(cellUv);
+            float disc = smoothstep(0.38, 0.24, discDist);
+
+            // Micro directional arrow/chevron inside each disc pointing diagonally outward.
+            float rot = ang + 0.785;
+            float cs = cos(rot);
+            float sn = sin(rot);
+            float2 ap = float2(cellUv.x * cs + cellUv.y * sn, -cellUv.x * sn + cellUv.y * cs);
+            float arrowShaft = smoothstep(0.06, 0.015, abs(ap.y)) * smoothstep(0.20, 0.05, abs(ap.x));
+            float arrowHead = smoothstep(0.06, 0.015, abs(abs(ap.y) - (0.14 - ap.x) * 0.85)) *
+                              step(0.0, ap.x) * step(ap.x, 0.16);
+            float microArrow = max(arrowShaft * 0.45, arrowHead);
+
+            float phase = r * 1.35 + dot(tilt, float2(0.85, 0.55)) + ang * 0.22;
+            float3 col = domePalette(phase);
+            float domeMask = smoothstep(0.95, 0.08, r);
+            float spec = smoothstep(0.55, 0.0, abs(dot(p, normalize(float2(0.7, 0.5) + tilt * 0.5)) - dot(tilt, float2(0.25, 0.2))));
+
+            float detail = disc * (0.42 + 0.58 * microArrow);
+            float alpha = clamp((detail * (0.28 + 0.34 * spec) + spec * 0.12) * domeMask * mix(1.0, 0.88, uIsDark) * uStrength, 0.0, 0.52);
+            float3 outRgb = clamp(col * (0.88 + 0.24 * microArrow + 0.22 * spec), 0.0, 1.0);
+            return half4(half3(outRgb * alpha), half(alpha));
+        }
+    """
+
+    /**
+     * Translucent prism glass catchlight: narrow crisp white core beam with restrained
+     * rainbow edge dispersion fringes echoing the NFC ripple aesthetic.
+     */
+    const val PRISM_GLASS_AGSL = """
+        uniform float2 iResolution;
+        uniform float2 iTilt;
+        uniform float uStrength;
+        uniform float uIsDark;
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(iResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float aspect = res.x / max(res.y, 1.0);
+            float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
+            float2 tilt = clamp(iTilt, float2(-1.0), float2(1.0));
+
+            float2 dir = normalize(float2(0.68, -0.73) + tilt * 0.35);
+            float centerShift = dot(tilt, float2(0.32, 0.22));
+            float d = dot(p, dir) - centerShift;
+
+            float beamCore = exp(-pow(d / 0.055, 2.0));
+            float fringeCool = exp(-pow((d + 0.055) / 0.048, 2.0));
+            float fringeWarm = exp(-pow((d - 0.055) / 0.048, 2.0));
+
+            float3 col = float3(1.0, 0.99, 0.98) * beamCore * 0.92
+                       + float3(0.56, 0.84, 1.0) * fringeCool * 0.62
+                       + float3(1.0, 0.72, 0.62) * fringeWarm * 0.54;
+
+            float edgeX = min(uv.x, 1.0 - uv.x);
+            float edgeY = min(uv.y, 1.0 - uv.y);
+            float rim = smoothstep(0.055, 0.0, min(edgeX, edgeY));
+            col += float3(0.92, 0.96, 1.0) * rim * 0.42;
+
+            float alpha = clamp((beamCore * 0.26 + (fringeCool + fringeWarm) * 0.16 + rim * 0.22) * mix(1.0, 0.88, uIsDark) * uStrength, 0.0, 0.46);
+            col = clamp(col, 0.0, 1.0);
+            return half4(half3(col * alpha), half(alpha));
+        }
+    """
+
+    /**
+     * Subtle app-wide non-distorting prism halo/sweep shader:
+     * - `uMode = 0.0`: Focus phase-shift halo ring expanding gently around center.
+     * - `uMode = 1.0`: Top-edge sync/refresh completion shimmer sweep.
+     */
+    const val PRISM_HALO_AGSL = """
+        uniform float2 iResolution;
+        uniform float uProgress;
+        uniform float uStrength;
+        uniform float uMode;
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(iResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float p = clamp(uProgress, 0.0, 1.0);
+            float fade = sin(p * 3.14159265);
+
+            if (uMode > 0.5) {
+                float sweepX = mix(-0.22, 1.22, p);
+                float dx = uv.x - sweepX;
+                float topMask = exp(-uv.y * 8.5);
+                float core = exp(-pow(dx / 0.065, 2.0));
+                float cool = exp(-pow((dx + 0.055) / 0.055, 2.0));
+                float warm = exp(-pow((dx - 0.055) / 0.055, 2.0));
+                float3 col = float3(1.0) * core + float3(0.58, 0.84, 1.0) * cool * 0.65 + float3(1.0, 0.74, 0.66) * warm * 0.55;
+                float alpha = clamp((core * 0.42 + (cool + warm) * 0.22) * topMask * fade * uStrength, 0.0, 0.55);
+                return half4(half3(clamp(col, 0.0, 1.0) * alpha), half(alpha));
+            } else {
+                float aspect = res.x / max(res.y, 1.0);
+                float2 q = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
+                float r = length(q);
+                float targetR = mix(0.08, 0.88, p);
+                float dr = r - targetR;
+                float core = exp(-pow(dr / 0.042, 2.0));
+                float cool = exp(-pow((dr + 0.032) / 0.036, 2.0));
+                float warm = exp(-pow((dr - 0.032) / 0.036, 2.0));
+                float3 col = float3(1.0) * core + float3(0.60, 0.86, 1.0) * cool * 0.60 + float3(1.0, 0.76, 0.66) * warm * 0.52;
+                float alpha = clamp((core * 0.34 + (cool + warm) * 0.18) * fade * uStrength, 0.0, 0.46);
+                return half4(half3(clamp(col, 0.0, 1.0) * alpha), half(alpha));
+            }
+        }
+    """
+
+    /**
+     * Domain-warped swirling upward-advecting flame dissolve shader.
+     * Supports expanded top headroom via `uCardTopUv` so licking flames rise naturally
+     * above the card bounds without flat clipping.
      */
     const val EMBER_DISSOLVE_AGSL = """
         uniform shader cardContent;
@@ -208,6 +365,7 @@ object SharedOpticalShaders {
         uniform float uProgress;
         uniform float uSeed;
         uniform float uHdrGain;
+        uniform float uCardTopUv;
 
         float hash21(float2 p) {
             p = fract(p * float2(127.1, 311.7) + uSeed * 13.37);
@@ -231,7 +389,7 @@ object SharedOpticalShaders {
             float a = 0.52;
             for (int i = 0; i < 4; i++) {
                 v += a * valueNoise(p);
-                p = p * 2.04 + float2(17.1, 31.7);
+                p = p * 2.06 + float2(13.7, 29.3);
                 a *= 0.48;
             }
             return v;
@@ -240,49 +398,69 @@ object SharedOpticalShaders {
         half4 main(float2 fragCoord) {
             float2 res = max(iResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
-            half4 src = cardContent.eval(fragCoord);
-            if (src.a <= 0.002) {
-                return half4(0.0);
-            }
-
-            // Jagged organic burn field weighted slightly from corners/edges inward.
-            float2 centered = (uv - 0.5) * 2.0;
-            float edgeBias = length(centered * float2(0.92, 1.08)) * 0.42;
-            float n = fbm(uv * float2(5.4, 3.2) + float2(uSeed * 2.7, uSeed * 1.3));
-            float burnField = clamp(1.0 - (edgeBias + n * 0.72), 0.0, 1.0);
-
             float t = clamp(uProgress, 0.0, 1.0);
-            float threshold = mix(-0.14, 1.16, t);
-            float diff = burnField - threshold;
+            float cardTop = clamp(uCardTopUv, 0.0, 0.72);
+            float cardSpan = max(1.0 - cardTop, 0.25);
+            float cardV = (uv.y - cardTop) / cardSpan;
 
-            if (diff < -0.025) {
-                return half4(0.0);
+            // Domain-warped upward swirl field.
+            float rise = t * 2.6;
+            float2 warpQ = float2(
+                fbm(float2(uv.x * 4.5 + uSeed, uv.y * 3.8 + rise * 1.15)),
+                fbm(float2(uv.x * 4.2 + 5.1, uv.y * 3.6 + rise * 1.35))
+            );
+            float2 swirlUv = float2(
+                uv.x + (warpQ.x - 0.5) * 0.16,
+                uv.y + (warpQ.y - 0.5) * 0.12 + rise * 0.24
+            );
+            float turb = fbm(swirlUv * float2(6.4, 4.8) + float2(0.0, rise * 1.8));
+            float fineTurb = valueNoise(swirlUv * float2(14.0, 11.0) + float2(warpQ.x * 3.0, rise * 3.1));
+
+            half4 src = cardContent.eval(fragCoord);
+
+            // Card burn front sweeps organically upward from bottom & outer edges.
+            float edgeX = abs(uv.x - 0.5) * 2.0;
+            float burnHeight = mix(1.22, -0.28, smoothstep(0.0, 0.94, t));
+            float burnCoord = cardV + (turb - 0.5) * 0.42 - edgeX * 0.12;
+            float burnDiff = burnCoord - burnHeight;
+
+            // Rising volumetric flame tongues above the active burn front (into headroom!).
+            float flameEnv = exp(-pow((burnCoord - (burnHeight - 0.08)) / 0.24, 2.0)) *
+                             smoothstep(0.02, 0.18, t) * (1.0 - smoothstep(0.76, 1.0, t));
+            float tongue = smoothstep(0.32, 0.84, turb * 0.72 + fineTurb * 0.44);
+            float xMargin = smoothstep(0.0, 0.08, uv.x) * smoothstep(1.0, 0.92, uv.x);
+            float flameAlpha = clamp(flameEnv * tongue * xMargin * 1.25, 0.0, 1.0);
+
+            // Blackbody fire palette: deep crimson -> blazing orange -> gold -> white-hot core.
+            float heat = clamp(flameAlpha * 0.92 + smoothstep(0.08, -0.02, abs(burnDiff)) * 0.42, 0.0, 1.0);
+            float3 crimson  = float3(0.64, 0.07, 0.01);
+            float3 orange   = float3(1.00, 0.39, 0.05);
+            float3 gold     = float3(1.00, 0.82, 0.24);
+            float3 whiteHot = float3(1.00, 0.97, 0.88);
+            float3 fireCol = mix(crimson, orange, smoothstep(0.08, 0.45, heat));
+            fireCol = mix(fireCol, gold, smoothstep(0.45, 0.78, heat));
+            fireCol = mix(fireCol, whiteHot, smoothstep(0.78, 0.98, heat));
+
+            float maxOut = max(1.0, uHdrGain);
+            float3 fireOut = fireCol * maxOut;
+
+            if (src.a <= 0.002) {
+                if (flameAlpha <= 0.005) return half4(0.0);
+                float3 outF = clamp(fireOut * flameAlpha, 0.0, maxOut);
+                return half4(half3(outF), half(flameAlpha));
             }
 
-            // Molten blackbody lip: white-hot core -> gold -> ember orange -> deep crimson.
-            float edgeBand = 0.095;
-            float hot = smoothstep(edgeBand, 0.0, diff);
-            float core = smoothstep(0.028, -0.006, diff);
-            float ashMask = smoothstep(edgeBand * 1.9, edgeBand * 0.55, diff);
-
-            float3 crimson = float3(0.58, 0.06, 0.02);
-            float3 orange  = float3(1.00, 0.38, 0.04);
-            float3 gold    = float3(1.00, 0.80, 0.24);
-            float3 whiteHot = float3(1.00, 0.97, 0.86);
-
-            float3 emberCol = mix(crimson, orange, smoothstep(0.10, 0.52, hot));
-            emberCol = mix(emberCol, gold, smoothstep(0.52, 0.86, hot));
-            emberCol = mix(emberCol, whiteHot, core);
-
+            float cardAlpha = float(src.a) * smoothstep(0.04, -0.09, burnDiff);
             float3 baseRgb = float3(src.rgb) / max(float(src.a), 0.001);
-            float3 charred = baseRgb * float3(0.22, 0.14, 0.12);
-            float3 rgb = mix(baseRgb, charred, ashMask * 0.85);
-            rgb = mix(rgb, emberCol * max(1.0, uHdrGain), clamp(hot * 1.12, 0.0, 1.0));
+            float charMask = smoothstep(-0.14, 0.01, burnDiff);
+            float3 charred = baseRgb * float3(0.28, 0.14, 0.10);
+            float3 cardCol = mix(baseRgb, charred, charMask * 0.80);
 
-            float alpha = float(src.a) * smoothstep(-0.025, 0.018, diff);
-            float maxOut = max(1.0, uHdrGain);
-            rgb = clamp(rgb, 0.0, maxOut);
-            return half4(half3(rgb * alpha), half(alpha));
+            float lipGlow = smoothstep(0.10, 0.0, abs(burnDiff)) * (1.0 - smoothstep(0.84, 1.0, t));
+            float3 compRgb = cardCol * cardAlpha + fireOut * clamp(flameAlpha * 0.95 + lipGlow * 0.85, 0.0, 1.0);
+            float outA = clamp(max(cardAlpha, flameAlpha), 0.0, 1.0);
+            compRgb = clamp(compRgb, 0.0, maxOut * max(outA, 0.001));
+            return half4(half3(compRgb), half(outA));
         }
     """
 
@@ -349,48 +527,6 @@ object SharedOpticalShaders {
             float dither = (hash21(fragCoord + iTime * 11.0) - 0.5) / 255.0;
             col = clamp(col + dither, 0.0, 1.0);
             return half4(half3(col * alpha), half(alpha));
-        }
-    """
-
-    /**
-     * Lightweight SDF rounded-rect edge refraction shader chained after a subtle blur
-     * for Liquid Glass pills, FABs, sheets, and Wear edge bands.
-     */
-    const val LIQUID_GLASS_EDGE_AGSL = """
-        uniform shader content;
-        uniform float2 iResolution;
-        uniform float uCornerRadiusPx;
-        uniform float uRimWidthPx;
-        uniform float uRefractionPx;
-
-        float roundedRectSdf(float2 p, float2 halfSize, float r) {
-            float2 q = abs(p) - halfSize + r;
-            return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-        }
-
-        half4 main(float2 fragCoord) {
-            float2 res = max(iResolution, float2(1.0, 1.0));
-            float2 halfSize = res * 0.5;
-            float2 p = fragCoord - halfSize;
-            float r = clamp(uCornerRadiusPx, 1.0, min(halfSize.x, halfSize.y));
-            float d = roundedRectSdf(p, halfSize, r);
-
-            // Compute inward SDF normal using symmetric finite differences.
-            float eps = 1.5;
-            float dx = roundedRectSdf(p + float2(eps, 0.0), halfSize, r) - roundedRectSdf(p - float2(eps, 0.0), halfSize, r);
-            float dy = roundedRectSdf(p + float2(0.0, eps), halfSize, r) - roundedRectSdf(p - float2(0.0, eps), halfSize, r);
-            float2 n = normalize(float2(dx, dy) + float2(0.0001, 0.0));
-
-            float rimMask = smoothstep(-uRimWidthPx, 0.0, d);
-            float lensShift = rimMask * rimMask * uRefractionPx;
-            float2 sampleCoord = clamp(fragCoord - n * lensShift, float2(0.5), res - float2(0.5));
-            half4 refracted = content.eval(sampleCoord);
-
-            // Subtle Fresnel top-edge catchlight.
-            float topLight = clamp(1.0 - (fragCoord.y / res.y) * 1.45, 0.0, 1.0);
-            float glint = smoothstep(-uRimWidthPx * 0.38, 0.0, d) * (0.14 + 0.20 * topLight);
-            half3 outRgb = clamp(refracted.rgb + half3(glint * refracted.a), half3(0.0), half3(1.0));
-            return half4(outRgb, refracted.a);
         }
     """
 }

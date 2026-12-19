@@ -128,6 +128,12 @@ class WorkSessionForegroundService : Service() {
                         projectName = activeProjectName
                     )
                     FocusTimerTileService.requestUpdate(applicationContext)
+                    PhoneWearSyncManager.publishLiveTimerFromWorkItem(
+                        context = applicationContext,
+                        item = syncedItem,
+                        projectName = activeProjectName,
+                        eventUpdatedAtMillis = System.currentTimeMillis()
+                    )
                 }
                 startTicker()
             }
@@ -207,6 +213,7 @@ class WorkSessionForegroundService : Service() {
                             }
                             if (nextSlot == null) {
                                 WidgetSnapshotStore.syncFromRepository(applicationContext)
+                                PhoneWearSyncManager.publishLiveTimerFromWorkItem(applicationContext, null, "", now)
                                 PhoneWearSyncManager.publishFromRepository(applicationContext)
                                 stopForegroundAndSelf()
                             } else {
@@ -231,6 +238,7 @@ class WorkSessionForegroundService : Service() {
                                     projectName = activeProjectName
                                 )
                                 FocusTimerTileService.requestUpdate(applicationContext)
+                                PhoneWearSyncManager.publishLiveTimerFromWorkItem(applicationContext, nextItem, activeProjectName, now)
                                 PhoneWearSyncManager.publishFromRepository(applicationContext)
                                 phaseTransitionInFlight = false
                             }
@@ -262,6 +270,12 @@ class WorkSessionForegroundService : Service() {
         serviceScope.launch(Dispatchers.IO) {
             repository.pauseWorkSession(item, now)
             WidgetSnapshotStore.syncFromRepository(applicationContext)
+            PhoneWearSyncManager.publishLiveTimerFromWorkItem(
+                applicationContext,
+                item.copy(status = WorkStatus.PAUSED.name, sessionStartedAtMillis = 0L),
+                activeProjectName,
+                now
+            )
             PhoneWearSyncManager.publishFromRepository(applicationContext)
             stopForegroundAndSelf()
         }
@@ -276,6 +290,7 @@ class WorkSessionForegroundService : Service() {
             res.onSuccess { nextSlot ->
                 if (nextSlot == null) {
                     WidgetSnapshotStore.syncFromRepository(applicationContext)
+                    PhoneWearSyncManager.publishLiveTimerFromWorkItem(applicationContext, null, "", now)
                     PhoneWearSyncManager.publishFromRepository(applicationContext)
                     stopForegroundAndSelf()
                 } else {
@@ -299,6 +314,7 @@ class WorkSessionForegroundService : Service() {
                         projectName = activeProjectName
                     )
                     FocusTimerTileService.requestUpdate(applicationContext)
+                    PhoneWearSyncManager.publishLiveTimerFromWorkItem(applicationContext, nextItem, activeProjectName, now)
                     PhoneWearSyncManager.publishFromRepository(applicationContext)
                     phaseTransitionInFlight = false
                 }
@@ -318,6 +334,7 @@ class WorkSessionForegroundService : Service() {
         serviceScope.launch(Dispatchers.IO) {
             repository.completeWorkSession(item, now)
             WidgetSnapshotStore.syncFromRepository(applicationContext)
+            PhoneWearSyncManager.publishLiveTimerFromWorkItem(applicationContext, null, "", now)
             PhoneWearSyncManager.publishFromRepository(applicationContext)
             stopForegroundAndSelf()
         }
@@ -373,6 +390,12 @@ class WorkSessionForegroundService : Service() {
             if (running != null) {
                 repository.pauseWorkSession(running, now)
                 WidgetSnapshotStore.syncFromRepository(applicationContext)
+                PhoneWearSyncManager.publishLiveTimerFromWorkItem(
+                    applicationContext,
+                    running.copy(status = WorkStatus.PAUSED.name, sessionStartedAtMillis = 0L),
+                    "",
+                    now
+                )
                 PhoneWearSyncManager.publishFromRepository(applicationContext)
                 serviceScope.launch { stopForegroundAndSelf() }
                 return@launch
@@ -405,6 +428,7 @@ class WorkSessionForegroundService : Service() {
                     activeItem = started,
                     projectName = projectName
                 )
+                PhoneWearSyncManager.publishLiveTimerFromWorkItem(applicationContext, started, projectName, now)
                 PhoneWearSyncManager.publishFromRepository(applicationContext)
                 serviceScope.launch {
                     activeProjectName = projectName

@@ -520,6 +520,26 @@ class WatchFirestoreRepository(
         Unit
     }
 
+    suspend fun resetWorkSession(item: SharedWorkItem): Result<Unit> = reopenWorkItem(item)
+
+    suspend fun rescheduleWorkItemDate(
+        item: SharedWorkItem,
+        scheduledStartMillis: Long,
+        scheduleHasTime: Boolean = item.scheduleHasTime
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        require(item.id.isNotBlank())
+        db.collection("users").document(uid).collection("workItems").document(item.id)
+            .update(
+                mapOf(
+                    "scheduledStartMillis" to scheduledStartMillis.coerceAtLeast(0L),
+                    "scheduleHasTime" to scheduleHasTime,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Unit
+    }
+
     suspend fun postponeWorkItem(item: SharedWorkItem, plusMillis: Long = 86_400_000L): Result<Unit> = runCatching {
         val uid = requireUserId()
         require(item.id.isNotBlank())

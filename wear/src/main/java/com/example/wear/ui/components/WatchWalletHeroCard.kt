@@ -55,7 +55,7 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.minimumInteractiveComponentSize
 import androidx.wear.compose.material3.ripple
-import com.example.shared.SharedFoilFinish
+import com.example.shared.SharedCardMaterial
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
@@ -127,7 +127,8 @@ internal fun WatchWalletHeroCard(
         watchWalletCardStyleIndexFor(focusCandidates, item)
     }
     val baseStyle = WatchWalletCardStyles[baseStyleIdx]
-    val foilFinish = remember(baseStyleIdx) { SharedFoilFinish.forCardStyleIndex(baseStyleIdx) }
+    val heroMaterial = remember(baseStyleIdx) { SharedCardMaterial.forCardStyleIndex(baseStyleIdx) }
+    val foilEnabled = effects.iridescentFoil && !effects.isAmbient
     val cardBg by animateColorAsState(
         targetValue = if (isBreak) lerp(baseStyle.background, WatchWalletBreakTint, 0.34f) else baseStyle.background,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -171,7 +172,12 @@ internal fun WatchWalletHeroCard(
                 .fillMaxWidth()
                 .zIndex(2f)
                 .watchCardTilt3d(maxDegrees = 3.2f, shape = cardShape)
-                .watchIridescentFoilSheen(finish = foilFinish, tilt = foilTilt, cornerRadius = 24.dp)
+                .watchCardMaterialFinish(
+                    material = heroMaterial,
+                    tilt = foilTilt,
+                    cornerRadius = 24.dp,
+                    addHeroRimCatchlight = true
+                )
                 .testTag(if (isActiveOrPaused) "watch_active_wallet_card" else "watch_idle_hero_card")
         ) {
             Box(
@@ -179,22 +185,35 @@ internal fun WatchWalletHeroCard(
                     .fillMaxWidth()
                     .clip(cardShape)
             ) {
+                val watermarkAlpha = when {
+                    foilEnabled && heroMaterial.hasSteelLetters && isActiveOrPaused -> 0.14f
+                    foilEnabled && heroMaterial.hasSteelLetters -> 0.19f
+                    foilEnabled && isActiveOrPaused -> 0.056f
+                    foilEnabled -> 0.090f
+                    isActiveOrPaused -> 0.065f
+                    else -> 0.105f
+                }
+                val watermarkBaseStyle = TextStyle(
+                    fontFamily = baseStyle.fontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (baseStyle.watermarkSizeSp * 1.15f).sp,
+                    lineHeight = (baseStyle.watermarkSizeSp * 1.18f).sp
+                )
                 Text(
                     text = item.title,
-                    style = TextStyle(
-                        fontFamily = baseStyle.fontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (baseStyle.watermarkSizeSp * 1.15f).sp,
-                        lineHeight = (baseStyle.watermarkSizeSp * 1.18f).sp,
-                        color = cardInk.copy(
-                            alpha = when {
-                                effects.iridescentFoil && isActiveOrPaused -> 0.056f
-                                effects.iridescentFoil -> 0.090f
-                                isActiveOrPaused -> 0.065f
-                                else -> 0.105f
-                            }
+                    style = if (foilEnabled && heroMaterial.hasSteelLetters) {
+                        watermarkBaseStyle.copy(
+                            brush = buildWatchSteelLetterBrush(
+                                baseColor = cardInk,
+                                tilt = foilTilt,
+                                widthPx = 460f,
+                                heightPx = 160f
+                            ),
+                            alpha = watermarkAlpha
                         )
-                    ),
+                    } else {
+                        watermarkBaseStyle.copy(color = cardInk.copy(alpha = watermarkAlpha))
+                    },
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -436,8 +455,8 @@ internal fun WatchWalletHeroCard(
                     }
                     .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
                     .background(nextStyle.background)
-                    .watchIridescentFoilSheen(
-                        finish = SharedFoilFinish.forCardStyleIndex(nextStyleIdx),
+                    .watchCardMaterialFinish(
+                        material = SharedCardMaterial.forCardStyleIndex(nextStyleIdx),
                         tilt = foilTilt,
                         cornerRadius = 18.dp,
                         strength = 0.72f

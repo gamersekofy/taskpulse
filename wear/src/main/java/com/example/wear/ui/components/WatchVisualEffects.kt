@@ -97,7 +97,6 @@ data class WatchVisualEffectsConfig(
     val cardTilt3d: Boolean = false,
     val reducedMotion: Boolean = false,
     val isAmbient: Boolean = false,
-    val liquidGlassEdges: Boolean = false,
     val iridescentFoil: Boolean = false,
     val taskDeletionEffect: com.example.shared.SharedTaskDeletionEffect = com.example.shared.SharedTaskDeletionEffect.SPARKS,
     val breathingFocusOrb: Boolean = false

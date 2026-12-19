@@ -64,6 +64,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FocusTaskWalletOverlay
 import com.example.ui.components.FocusWalletEmptyCard
 import com.example.ui.components.FocusWalletHeroCard
+import com.example.ui.components.PausedSessionContinueBar
 import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
 import com.example.ui.components.bouncyPressScale
@@ -103,6 +104,9 @@ fun FocusScreen(
     onDuplicateItem: (WorkItem) -> Unit,
     onDeleteItem: (WorkItem) -> Unit,
     onCreateWorkItem: () -> Unit,
+    onContinueToday: ((WorkItem) -> Unit)? = null,
+    onMoveToTomorrow: ((WorkItem) -> Unit)? = null,
+    onResetSession: ((WorkItem) -> Unit)? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
@@ -245,7 +249,10 @@ fun FocusScreen(
                             onAdvancePhase = onAdvancePhase,
                             onCompleteItem = onCompleteItem,
                             onInspectItem = onInspectItem,
-                            onCreateWorkItem = onCreateWorkItem
+                            onCreateWorkItem = onCreateWorkItem,
+                            onContinueToday = onContinueToday,
+                            onMoveToTomorrow = onMoveToTomorrow,
+                            onResetSession = onResetSession
                         )
                     }
                 }
@@ -337,7 +344,10 @@ fun FocusScreen(
                         onAdvancePhase = onAdvancePhase,
                         onCompleteItem = onCompleteItem,
                         onInspectItem = onInspectItem,
-                        onCreateWorkItem = onCreateWorkItem
+                        onCreateWorkItem = onCreateWorkItem,
+                        onContinueToday = onContinueToday,
+                        onMoveToTomorrow = onMoveToTomorrow,
+                        onResetSession = onResetSession
                     )
                 }
 
@@ -408,33 +418,49 @@ private fun FocusHeroSection(
     onAdvancePhase: (WorkItem) -> Unit,
     onCompleteItem: (WorkItem) -> Unit,
     onInspectItem: (WorkItem) -> Unit,
-    onCreateWorkItem: () -> Unit
+    onCreateWorkItem: () -> Unit,
+    onContinueToday: ((WorkItem) -> Unit)? = null,
+    onMoveToTomorrow: ((WorkItem) -> Unit)? = null,
+    onResetSession: ((WorkItem) -> Unit)? = null
 ) {
     val heroItem = activeOrPaused ?: topQueueItem
     val showSwitcherTrigger = !isRunning &&
         (focusCandidates.size > 1 || (currentHeroId != null && focusCandidates.none { it.id == currentHeroId }))
 
     if (heroItem != null) {
-        FocusWalletHeroCard(
-            item = heroItem,
-            project = data.projectFor(heroItem.projectId),
-            focusCandidates = focusCandidates,
-            data = data,
-            nowMillis = nowMillis,
-            isActiveOrPaused = activeOrPaused != null,
-            showSwitcherTrigger = showSwitcherTrigger,
-            hasNotificationPermission = hasNotificationPermission,
-            canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
-            isAndroid16OrAbove = isAndroid16OrAbove,
-            compactMode = compactMode,
-            onTogglePauseResume = { onStartOrPauseItem(heroItem) },
-            onAdvancePhase = { onAdvancePhase(heroItem) },
-            onComplete = { onCompleteItem(heroItem) },
-            onRequestNotificationPermission = onRequestNotificationPermission,
-            onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
-            onInspectItem = { onInspectItem(heroItem) },
-            onOpenSwitcher = onOpenSwitcher
-        )
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FocusWalletHeroCard(
+                item = heroItem,
+                project = data.projectFor(heroItem.projectId),
+                focusCandidates = focusCandidates,
+                data = data,
+                nowMillis = nowMillis,
+                isActiveOrPaused = activeOrPaused != null,
+                showSwitcherTrigger = showSwitcherTrigger,
+                hasNotificationPermission = hasNotificationPermission,
+                canPostPromotedLiveUpdates = canPostPromotedLiveUpdates,
+                isAndroid16OrAbove = isAndroid16OrAbove,
+                compactMode = compactMode,
+                onTogglePauseResume = { onStartOrPauseItem(heroItem) },
+                onAdvancePhase = { onAdvancePhase(heroItem) },
+                onComplete = { onCompleteItem(heroItem) },
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
+                onInspectItem = { onInspectItem(heroItem) },
+                onOpenSwitcher = onOpenSwitcher
+            )
+            if (heroItem.statusEnum == WorkStatus.PAUSED && onResetSession != null) {
+                PausedSessionContinueBar(
+                    onContinueToday = { onContinueToday?.invoke(heroItem) },
+                    onMoveToTomorrow = { onMoveToTomorrow?.invoke(heroItem) },
+                    onResetSession = { onResetSession(heroItem) },
+                    showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                )
+            }
+        }
     } else {
         FocusWalletEmptyCard(
             hasNotificationPermission = hasNotificationPermission,

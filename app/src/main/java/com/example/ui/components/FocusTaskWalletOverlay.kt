@@ -91,7 +91,7 @@ import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.shared.ProjectStatsCalculator
-import com.example.shared.SharedFoilFinish
+import com.example.shared.SharedCardMaterial
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
@@ -556,7 +556,7 @@ private fun WalletTaskCard(
     nowMillis: Long,
     onClick: () -> Unit
 ) {
-    val foilFinish = remember(styleIndex) { SharedFoilFinish.forCardStyleIndex(styleIndex) }
+    val cardMaterial = remember(styleIndex) { SharedCardMaterial.forCardStyleIndex(styleIndex) }
     val cardHeight by animateDpAsState(
         targetValue = if (isExpanded) 200.dp else 58.dp,
         animationSpec = spring(
@@ -590,8 +590,8 @@ private fun WalletTaskCard(
             .fillMaxWidth()
             .height(cardHeight)
             .cardTilt3d(maxDegrees = 3.2f, shape = shape)
-            .iridescentFoilSheen(
-                finish = foilFinish,
+            .cardMaterialFinish(
+                material = cardMaterial,
                 enabled = foilEnabled,
                 tilt = foilTilt,
                 cornerRadius = 28.dp,
@@ -608,18 +608,33 @@ private fun WalletTaskCard(
         ) { expanded ->
             if (expanded) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    val expandedTitleAlpha = when {
+                        foilEnabled && cardMaterial.hasSteelLetters -> (style.expandedTitleAlpha * 1.45f).coerceAtMost(0.40f)
+                        foilEnabled -> style.expandedTitleAlpha * 0.90f
+                        else -> style.expandedTitleAlpha
+                    }
+                    val expandedBaseStyle = TextStyle(
+                        fontFamily = style.fontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = style.expandedFontSizeSp.sp,
+                        lineHeight = (style.expandedFontSizeSp * 1.02f).sp,
+                        letterSpacing = style.expandedLetterSpacingSp.sp
+                    )
                     Text(
                         text = candidate.title,
-                        style = TextStyle(
-                            fontFamily = style.fontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = style.expandedFontSizeSp.sp,
-                            lineHeight = (style.expandedFontSizeSp * 1.02f).sp,
-                            letterSpacing = style.expandedLetterSpacingSp.sp,
-                            color = style.ink.copy(
-                                alpha = if (foilEnabled) style.expandedTitleAlpha * 0.90f else style.expandedTitleAlpha
+                        style = if (foilEnabled && cardMaterial.hasSteelLetters) {
+                            expandedBaseStyle.copy(
+                                brush = buildSteelLetterBrush(
+                                    baseColor = style.ink,
+                                    tilt = foilTilt,
+                                    widthPx = 920f,
+                                    heightPx = 280f
+                                ),
+                                alpha = expandedTitleAlpha
                             )
-                        ),
+                        } else {
+                            expandedBaseStyle.copy(color = style.ink.copy(alpha = expandedTitleAlpha))
+                        },
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Clip,
@@ -704,15 +719,27 @@ private fun WalletTaskCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                    val collapsedBaseStyle = TextStyle(
+                        fontFamily = style.fontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = style.collapsedFontSizeSp.sp,
+                        lineHeight = (style.collapsedFontSizeSp * 1.15f).sp
+                    )
                     Text(
                         text = candidate.title,
-                        style = TextStyle(
-                            fontFamily = style.fontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = style.collapsedFontSizeSp.sp,
-                            lineHeight = (style.collapsedFontSizeSp * 1.15f).sp,
-                            color = style.ink.copy(alpha = 0.90f)
-                        ),
+                        style = if (foilEnabled && cardMaterial.hasSteelLetters) {
+                            collapsedBaseStyle.copy(
+                                brush = buildSteelLetterBrush(
+                                    baseColor = style.ink,
+                                    tilt = foilTilt,
+                                    widthPx = 640f,
+                                    heightPx = 80f
+                                ),
+                                alpha = 0.94f
+                            )
+                        } else {
+                            collapsedBaseStyle.copy(color = style.ink.copy(alpha = 0.90f))
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)

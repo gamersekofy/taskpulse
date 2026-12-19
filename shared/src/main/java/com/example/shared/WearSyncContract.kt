@@ -13,6 +13,9 @@ object WearSyncContract {
     const val PATH_REQUEST_PHONE_AUTH = "/taskpulse/request_phone_auth"
     const val PATH_AUTH_TOKEN = "/taskpulse/auth_token"
     const val PATH_AUTH_ERROR = "/taskpulse/auth_error"
+    const val PATH_LIVE_TIMER = "/taskpulse/live_timer"
+    const val PATH_CLOCK_PING = "/taskpulse/clock_ping"
+    const val PATH_CLOCK_PONG = "/taskpulse/clock_pong"
 
     const val KEY_SNAPSHOT_JSON = "snapshot_json"
     const val KEY_PUBLISHED_AT = "published_at"
@@ -24,6 +27,7 @@ enum class WearCommandType {
     ADVANCE_PHASE,
     REWIND_PHASE,
     COMPLETE_SESSION,
+    RESET_SESSION,
     REOPEN_ITEM,
     POSTPONE_ITEM,
     DUPLICATE_ITEM,
@@ -356,9 +360,182 @@ object WearSyncCodec {
             null
         }
     }
+    fun encodeLiveTimerState(state: WearLiveTimerState): ByteArray =
+        JSONObject().apply {
+            put("itemId", state.itemId)
+            put("status", state.status)
+            put("pomodoroPhase", state.pomodoroPhase)
+            put("currentPeriodIndex", state.currentPeriodIndex)
+            put("elapsedSeconds", state.elapsedSeconds)
+            put("phaseElapsedSeconds", state.phaseElapsedSeconds)
+            put("sessionStartedAtMillis", state.sessionStartedAtMillis)
+            put("eventUpdatedAtMillis", state.eventUpdatedAtMillis)
+            put("senderWallTimeMillis", state.senderWallTimeMillis)
+            put("title", state.title)
+            put("projectName", state.projectName)
+            put("enableDndDuringFocus", state.enableDndDuringFocus)
+            put("pomodoroWorkMinutes", state.pomodoroWorkMinutes)
+            put("pomodoroBreakMinutes", state.pomodoroBreakMinutes)
+            put("pomodoroWorkPeriods", state.pomodoroWorkPeriods)
+            put("pomodoroBreakCount", state.pomodoroBreakCount)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+    fun decodeLiveTimerState(bytes: ByteArray?): WearLiveTimerState? {
+        if (bytes == null || bytes.isEmpty()) return null
+        return try {
+            val obj = JSONObject(String(bytes, Charsets.UTF_8))
+            val status = obj.optString("status")
+            if (status.isBlank()) return null
+            WearLiveTimerState(
+                itemId = obj.optString("itemId"),
+                status = status,
+                pomodoroPhase = obj.optString("pomodoroPhase", "WORK"),
+                currentPeriodIndex = obj.optLong("currentPeriodIndex", 1L),
+                elapsedSeconds = obj.optLong("elapsedSeconds", 0L),
+                phaseElapsedSeconds = obj.optLong("phaseElapsedSeconds", 0L),
+                sessionStartedAtMillis = obj.optLong("sessionStartedAtMillis", 0L),
+                eventUpdatedAtMillis = obj.optLong("eventUpdatedAtMillis", 0L),
+                senderWallTimeMillis = obj.optLong("senderWallTimeMillis", 0L),
+                title = obj.optString("title"),
+                projectName = obj.optString("projectName"),
+                enableDndDuringFocus = obj.optBoolean("enableDndDuringFocus", false),
+                pomodoroWorkMinutes = obj.optLong("pomodoroWorkMinutes", 25L),
+                pomodoroBreakMinutes = obj.optLong("pomodoroBreakMinutes", 5L),
+                pomodoroWorkPeriods = obj.optLong("pomodoroWorkPeriods", 1L),
+                pomodoroBreakCount = obj.optLong("pomodoroBreakCount", 0L)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun encodeClockPing(ping: WearClockPing): ByteArray =
+        JSONObject().apply {
+            put("clientSendMillis", ping.clientSendMillis)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+    fun decodeClockPing(bytes: ByteArray?): WearClockPing? {
+        if (bytes == null || bytes.isEmpty()) return null
+        return try {
+            val obj = JSONObject(String(bytes, Charsets.UTF_8))
+            val send = obj.optLong("clientSendMillis", 0L)
+            if (send <= 0L) null else WearClockPing(send)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun encodeClockPong(pong: WearClockPong): ByteArray =
+        JSONObject().apply {
+            put("clientSendMillis", pong.clientSendMillis)
+            put("serverReceiveMillis", pong.serverReceiveMillis)
+            put("serverSendMillis", pong.serverSendMillis)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+    fun decodeClockPong(bytes: ByteArray?): WearClockPong? {
+        if (bytes == null || bytes.isEmpty()) return null
+        return try {
+            val obj = JSONObject(String(bytes, Charsets.UTF_8))
+            val send = obj.optLong("clientSendMillis", 0L)
+            val rx = obj.optLong("serverReceiveMillis", 0L)
+            val tx = obj.optLong("serverSendMillis", 0L)
+            if (send <= 0L || rx <= 0L || tx <= 0L) null else WearClockPong(send, rx, tx)
+        } catch (_: Exception) {
+            null
+        }
+    }
 }
 
 data class WearAuthTokenPayload(
     val idToken: String,
     val email: String = ""
 )
+
+data class WearLiveTimerState(
+    val itemId: String,
+    val status: String,
+    val pomodoroPhase: String = "WORK",
+    val currentPeriodIndex: Long = 1L,
+    val elapsedSeconds: Long = 0L,
+    val phaseElapsedSeconds: Long = 0L,
+    val sessionStartedAtMillis: Long = 0L,
+    val eventUpdatedAtMillis: Long = 0L,
+    val senderWallTimeMillis: Long = 0L,
+    val title: String = "",
+    val projectName: String = "",
+    val enableDndDuringFocus: Boolean = false,
+    val pomodoroWorkMinutes: Long = 25L,
+    val pomodoroBreakMinutes: Long = 5L,
+    val pomodoroWorkPeriods: Long = 1L,
+    val pomodoroBreakCount: Long = 0L
+) {
+    /**
+     * Converts the sender's `sessionStartedAtMillis` into the receiver's wall-clock basis
+     * using the estimated `(remoteClock - localClock)` offset in milliseconds.
+     */
+    fun adjustedSessionStartMillis(
+        remoteMinusLocalOffsetMillis: Long,
+        localReceiveWallMillis: Long
+    ): Long {
+        if (status != "IN_PROGRESS" || sessionStartedAtMillis <= 0L) return 0L
+        val shifted = sessionStartedAtMillis - remoteMinusLocalOffsetMillis
+        val delta = localReceiveWallMillis - shifted
+        // Guard against impossible jumps (> 24h) due to uncalibrated clocks.
+        return if (delta in -60_000L..86_400_000L) shifted.coerceAtLeast(1L) else localReceiveWallMillis
+    }
+
+    fun applyToWorkItem(
+        item: SharedWorkItem,
+        remoteMinusLocalOffsetMillis: Long,
+        localReceiveWallMillis: Long
+    ): SharedWorkItem = item.copy(
+        status = status,
+        pomodoroPhase = pomodoroPhase,
+        currentPeriodIndex = currentPeriodIndex,
+        elapsedSeconds = elapsedSeconds,
+        phaseElapsedSeconds = phaseElapsedSeconds,
+        sessionStartedAtMillis = adjustedSessionStartMillis(remoteMinusLocalOffsetMillis, localReceiveWallMillis),
+        updatedAtMillis = maxOf(item.updatedAtMillis, eventUpdatedAtMillis)
+    )
+}
+
+data class WearClockPing(
+    val clientSendMillis: Long
+)
+
+data class WearClockPong(
+    val clientSendMillis: Long,
+    val serverReceiveMillis: Long,
+    val serverSendMillis: Long
+)
+
+object WearTimerSyncMath {
+    /**
+     * Computes `(remoteClock - localClock)` in milliseconds using standard 4-timestamp NTP math.
+     * Positive means the remote clock runs ahead of the local clock.
+     */
+    fun estimateRemoteMinusLocalOffsetMillis(
+        clientSendMillis: Long,
+        serverReceiveMillis: Long,
+        serverSendMillis: Long,
+        clientReceiveMillis: Long
+    ): Long {
+        val leg1 = serverReceiveMillis - clientSendMillis
+        val leg2 = serverSendMillis - clientReceiveMillis
+        return (leg1 + leg2) / 2L
+    }
+
+    /**
+     * Returns true if [incomingUpdatedAtMillis] should supersede [localUpdatedAtMillis].
+     * Strictly ignores older packets so delayed Data Layer / Firestore echoes cannot undo
+     * a newer start, pause, complete, or reset action.
+     */
+    fun isIncomingTimerEventNewer(
+        incomingUpdatedAtMillis: Long,
+        localUpdatedAtMillis: Long
+    ): Boolean {
+        if (incomingUpdatedAtMillis <= 0L) return false
+        return incomingUpdatedAtMillis >= localUpdatedAtMillis
+    }
+}
+

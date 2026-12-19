@@ -140,11 +140,8 @@ import com.example.ui.components.NfcRippleOriginPreviewCard
 import com.example.ui.components.RegisterWindowEscapeHandler
 import com.example.ui.components.SpotlightBeamPreviewCard
 import com.example.ui.components.TaskDeletionEffectPreviewCard
-import com.example.ui.components.isLiquidGlassSupported
 import com.example.ui.components.isOpticalShaderSupported
-import com.example.ui.components.isWindowBlurSupported
 import com.example.ui.components.queryHdrDisplayCapability
-import com.example.ui.components.rememberCrossWindowBlurEnabled
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.ExpressiveCloverShape
@@ -238,11 +235,9 @@ fun SettingsScreen(
     onSetSpotlightBeamStyle: (SpotlightBeamStyle) -> Unit = {},
     onSetHdrEffectsEnabled: (Boolean) -> Unit = {},
     onSetNfcRippleOrigin: (NfcRippleOrigin) -> Unit = {},
-    onSetLiquidGlassEdgesEnabled: (Boolean) -> Unit = {},
     onSetIridescentFoilEnabled: (Boolean) -> Unit = {},
     onSetTaskDeletionEffect: (SharedTaskDeletionEffect) -> Unit = {},
     onSetBreathingFocusOrbEnabled: (Boolean) -> Unit = {},
-    onSetWindowBackdropBlurEnabled: (Boolean) -> Unit = {},
     onOpenNfcTags: () -> Unit = {},
     nfcTagCount: Int = 0,
     nfcStatusOverride: NfcHardwareStatus? = null,
@@ -566,14 +561,12 @@ fun SettingsScreen(
                                     haptics.select()
                                     onSetNfcRippleOrigin(it)
                                 },
-                                onSetLiquidGlassEdgesEnabled = onSetLiquidGlassEdgesEnabled,
                                 onSetIridescentFoilEnabled = onSetIridescentFoilEnabled,
                                 onSetTaskDeletionEffect = {
                                     haptics.select()
                                     onSetTaskDeletionEffect(it)
                                 },
                                 onSetBreathingFocusOrbEnabled = onSetBreathingFocusOrbEnabled,
-                                onSetWindowBackdropBlurEnabled = onSetWindowBackdropBlurEnabled,
                                 nfcStatus = nfcStatus,
                                 hdrCapability = hdrCapability,
                                 hasDndPolicyAccess = hasDndPolicyAccess,
@@ -807,14 +800,12 @@ fun SettingsScreen(
                                             haptics.select()
                                             onSetNfcRippleOrigin(it)
                                         },
-                                        onSetLiquidGlassEdgesEnabled = onSetLiquidGlassEdgesEnabled,
                                         onSetIridescentFoilEnabled = onSetIridescentFoilEnabled,
                                         onSetTaskDeletionEffect = {
                                             haptics.select()
                                             onSetTaskDeletionEffect(it)
                                         },
                                         onSetBreathingFocusOrbEnabled = onSetBreathingFocusOrbEnabled,
-                                        onSetWindowBackdropBlurEnabled = onSetWindowBackdropBlurEnabled,
                                         nfcStatus = nfcStatus,
                                         hdrCapability = hdrCapability,
                                         hasDndPolicyAccess = hasDndPolicyAccess,
@@ -1095,11 +1086,9 @@ private fun SettingsCategoryDetailView(
     onSetSpotlightBeamStyle: (SpotlightBeamStyle) -> Unit,
     onSetHdrEffectsEnabled: (Boolean) -> Unit,
     onSetNfcRippleOrigin: (NfcRippleOrigin) -> Unit,
-    onSetLiquidGlassEdgesEnabled: (Boolean) -> Unit,
     onSetIridescentFoilEnabled: (Boolean) -> Unit,
     onSetTaskDeletionEffect: (SharedTaskDeletionEffect) -> Unit,
     onSetBreathingFocusOrbEnabled: (Boolean) -> Unit,
-    onSetWindowBackdropBlurEnabled: (Boolean) -> Unit,
     nfcStatus: NfcHardwareStatus,
     hdrCapability: HdrDisplayCapability,
     hasDndPolicyAccess: Boolean,
@@ -1441,38 +1430,19 @@ private fun SettingsCategoryDetailView(
                     }
                 }
                 item {
-                    val liquidGlassSupported = remember { isLiquidGlassSupported() }
                     val opticalShaderSupported = remember { isOpticalShaderSupported() }
-                    val windowBlurSupported = remember { isWindowBlurSupported() }
-                    val crossWindowBlurLive = rememberCrossWindowBlurEnabled()
 
-                    SettingsGroupSection(title = "Advanced Shaders & Glass") {
+                    SettingsGroupSection(title = "Card Finishes & Shaders") {
                         Column(
                             modifier = Modifier.testTag("settings_advanced_shaders_section"),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             SettingsToggleRow(
-                                title = "Liquid glass edges",
-                                subtitle = if (liquidGlassSupported) {
-                                    "Refractive bevel on floating nav bar, FAB & sheets"
-                                } else {
-                                    "Requires Android 13 or later"
-                                },
-                                icon = Icons.Rounded.AutoFixHigh,
-                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                checked = preferences.liquidGlassEdgesEnabled && liquidGlassSupported,
-                                enabled = liquidGlassSupported,
-                                onCheckedChange = onSetLiquidGlassEdgesEnabled,
-                                position = SegmentPosition.TOP,
-                                switchTag = "settings_liquid_glass_switch"
-                            )
-                            SettingsToggleRow(
-                                title = "Iridescent foil sheen",
+                                title = "Card finishes",
                                 subtitle = if (opticalShaderSupported) {
-                                    "Alternating pearlescent & prismatic sheen on Focus & wallet cards"
+                                    "Steel letters, medallion dome, prism glass & prismatic steel"
                                 } else {
-                                    "Layered gradient sheen on Focus & wallet cards"
+                                    "Auto-assigned metallic & prism finishes on cards"
                                 },
                                 icon = Icons.Rounded.AutoAwesome,
                                 iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1480,7 +1450,7 @@ private fun SettingsCategoryDetailView(
                                 checked = preferences.iridescentFoilEnabled,
                                 enabled = true,
                                 onCheckedChange = onSetIridescentFoilEnabled,
-                                position = SegmentPosition.MIDDLE,
+                                position = SegmentPosition.TOP,
                                 switchTag = "settings_iridescent_foil_switch"
                             )
                             SettingsToggleRow(
@@ -1494,24 +1464,6 @@ private fun SettingsCategoryDetailView(
                                 onCheckedChange = onSetBreathingFocusOrbEnabled,
                                 position = SegmentPosition.MIDDLE,
                                 switchTag = "settings_breathing_orb_switch"
-                            )
-                            val windowBlurEnabled = windowBlurSupported && crossWindowBlurLive
-                            val windowBlurSubtitle = when {
-                                !windowBlurSupported -> "Requires Android 12 or later"
-                                !crossWindowBlurLive -> "Turned off by system settings or Battery Saver"
-                                else -> "True OS blur behind dialogs, sheets & Quick Add"
-                            }
-                            SettingsToggleRow(
-                                title = "Window backdrop blur",
-                                subtitle = windowBlurSubtitle,
-                                icon = Icons.Rounded.BlurOn,
-                                iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                checked = preferences.windowBackdropBlurEnabled && windowBlurEnabled,
-                                enabled = windowBlurEnabled,
-                                onCheckedChange = onSetWindowBackdropBlurEnabled,
-                                position = SegmentPosition.MIDDLE,
-                                switchTag = "settings_window_blur_switch"
                             )
                             Surface(
                                 shape = segmentShape(SegmentPosition.BOTTOM),
@@ -1576,7 +1528,7 @@ private fun SettingsCategoryDetailView(
                                             selected = effectiveDeletion == SharedTaskDeletionEffect.EMBER_DISSOLVE,
                                             enabled = emberEnabled,
                                             subtitle = if (opticalShaderSupported) {
-                                                "Molten ash burn"
+                                                "Swirling flames"
                                             } else {
                                                 "Android 13+"
                                             },

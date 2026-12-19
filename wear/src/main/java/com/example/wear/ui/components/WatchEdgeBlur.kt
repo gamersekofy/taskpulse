@@ -61,9 +61,7 @@ fun WatchTopEdgeBlurHost(
     bandHeight: Dp = 36.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val effects = LocalWatchVisualEffectsConfig.current
-    val useLiquidGlass = effects.liquidGlassEdges && !effects.isAmbient && isWatchOpticalShaderSupported()
-    val active = (LocalWatchEdgeBlurEnabled.current || useLiquidGlass) && showTopBlur && isWatchEdgeBlurSupported()
+    val active = LocalWatchEdgeBlurEnabled.current && showTopBlur && isWatchEdgeBlurSupported()
     val backdropLayer = rememberGraphicsLayer()
     val backdropColor = MaterialTheme.colorScheme.background
 
@@ -115,9 +113,7 @@ fun BoxScope.WatchBottomEdgeBlurBox(
     bandHeight: Dp = 34.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val effects = LocalWatchVisualEffectsConfig.current
-    val useLiquidGlass = effects.liquidGlassEdges && !effects.isAmbient && isWatchOpticalShaderSupported()
-    val active = (LocalWatchEdgeBlurEnabled.current || useLiquidGlass) && isWatchEdgeBlurSupported()
+    val active = LocalWatchEdgeBlurEnabled.current && isWatchEdgeBlurSupported()
     val backdropLayer = rememberGraphicsLayer()
     val backdropColor = MaterialTheme.colorScheme.background
     var containerHeightPx by remember { mutableIntStateOf(0) }
@@ -262,8 +258,6 @@ private fun WatchFeatheredBlurBand(
         }
     }
 
-    val effects = LocalWatchVisualEffectsConfig.current
-    val useLiquidGlass = effects.liquidGlassEdges && !effects.isAmbient && isWatchOpticalShaderSupported()
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -283,7 +277,6 @@ private fun WatchFeatheredBlurBand(
                     .matchParentSize()
                     .clipToBounds()
                     .blur(radius = WatchBlurRadius, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                    .watchLiquidGlassBandRefraction(enabled = useLiquidGlass)
                     .drawWithContent {
                         drawRect(color = backdropColor)
                         translate(top = -offsetYPx) {

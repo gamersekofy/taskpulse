@@ -7,15 +7,21 @@ import com.example.shared.ScopedEditValidationResult
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.shared.SharedWorkspaceFilter
+import com.example.shared.WearClockPing
+import com.example.shared.WearClockPong
 import com.example.shared.applySessionUpdate
 import com.example.shared.WearCommand
 import com.example.shared.WearCommandType
+import com.example.shared.WearLiveTimerState
 import com.example.shared.WearSyncCodec
 import com.example.shared.WearSyncContract
 import com.example.shared.WearSyncSnapshot
+import com.example.shared.WearTimerSyncMath
 import com.example.wear.auth.WatchAuthHelper
+import com.example.wear.liveupdates.WatchPomodoroForegroundService
 import com.example.wear.surfaces.WatchSurfaceUpdater
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -71,6 +77,10 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     private var messageListener: MessageClient.OnMessageReceivedListener? = null
     @Volatile
     private var initialCacheLoaded: Boolean = false
+    @Volatile
+    private var remoteMinusLocalOffsetMillis: Long = 0L
+    @Volatile
+    private var lastLiveTimerUpdatedAtMillis: Long = 0L
 
     /**
      * Cached pending-command count. Reading the queue parses a JSON array from SharedPreferences;
@@ -173,6 +183,14 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     val msg = messageEvent.data.toString(Charsets.UTF_8)
                     onPhoneAuthError(msg)
                 }
+                WearSyncContract.PATH_LIVE_TIMER -> {
+                    val state = WearSyncCodec.decodeLiveTimerState(messageEvent.data) ?: return@OnMessageReceivedListener
+                    onLiveTimerStateReceived(state)
+                }
+                WearSyncContract.PATH_CLOCK_PONG -> {
+                    val pong = WearSyncCodec.decodeClockPong(messageEvent.data) ?: return@OnMessageReceivedListener
+                    onClockPongReceived(pong)
+                }
             }
         }
         Wearable.getMessageClient(appContext).addListener(msgListener)
@@ -182,7 +200,132 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             refreshPhoneNodes()
             fetchInitialPhoneDataItem()
             flushPendingQueue()
+            requestClockSync()
         }
+    }
+
+    private suspend fun requestClockSync() {
+        if (!isWearApiAvailable() || phoneNodeIds.isEmpty()) return
+        val ping = WearClockPing(clientSendMillis = System.currentTimeMillis())
+        sendMessageToPhone(WearSyncContract.PATH_CLOCK_PING, WearSyncCodec.encodeClockPing(ping))
+    }
+
+    fun onClockPongReceived(pong: WearClockPong) {
+        val rx = System.currentTimeMillis()
+        remoteMinusLocalOffsetMillis = WearTimerSyncMath.estimateRemoteMinusLocalOffsetMillis(
+            clientSendMillis = pong.clientSendMillis,
+            serverReceiveMillis = pong.serverReceiveMillis,
+            serverSendMillis = pong.serverSendMillis,
+            clientReceiveMillis = rx
+        )
+    }
+
+    fun onLiveTimerStateReceived(state: WearLiveTimerState) {
+        if (!WearTimerSyncMath.isIncomingTimerEventNewer(state.eventUpdatedAtMillis, lastLiveTimerUpdatedAtMillis)) {
+            return
+        }
+        lastLiveTimerUpdatedAtMillis = state.eventUpdatedAtMillis
+        val rxNow = System.currentTimeMillis()
+        val updatedItem = run {
+            val apply: (WearSyncSnapshot) -> WearSyncSnapshot = { snap ->
+                val matched = snap.workItems.firstOrNull { it.id == state.itemId }
+                if (matched == null) {
+                    snap
+                } else {
+                    snap.copy(
+                        workItems = snap.workItems.map { item ->
+                            when {
+                                item.id == state.itemId -> state.applyToWorkItem(item, remoteMinusLocalOffsetMillis, rxNow)
+                                state.status == WatchWorkStatus.IN_PROGRESS.name &&
+                                    item.status == WatchWorkStatus.IN_PROGRESS.name ->
+                                    item.applySessionUpdate(item.pausedAt(rxNow))
+                                else -> item
+                            }
+                        }
+                    )
+                }
+            }
+            if (isDirectCloudActive && lastCloudSnapshot != null) {
+                lastCloudSnapshot = apply(lastCloudSnapshot!!)
+                lastCloudSnapshot!!
+            } else {
+                lastPhoneSnapshot = apply(lastPhoneSnapshot)
+                lastPhoneSnapshot
+            }
+        }
+        localStore.saveSnapshot(updatedItem)
+        recomputeDashboard()
+
+        if (state.status == WatchWorkStatus.IN_PROGRESS.name && state.itemId.isNotBlank() && state.sessionStartedAtMillis > 0L) {
+            val adjustedStart = state.adjustedSessionStartMillis(remoteMinusLocalOffsetMillis, rxNow)
+            val resolvedItem = updatedItem.workItems.firstOrNull { it.id == state.itemId } ?: SharedWorkItem(
+                id = state.itemId,
+                userId = updatedItem.userId,
+                title = state.title,
+                status = WatchWorkStatus.IN_PROGRESS.name,
+                projectedDurationMinutes = (state.pomodoroWorkPeriods * state.pomodoroWorkMinutes).coerceAtLeast(1L),
+                elapsedSeconds = state.elapsedSeconds,
+                sessionStartedAtMillis = adjustedStart,
+                pomodoroWorkMinutes = state.pomodoroWorkMinutes,
+                pomodoroBreakMinutes = state.pomodoroBreakMinutes,
+                pomodoroWorkPeriods = state.pomodoroWorkPeriods,
+                pomodoroBreakCount = state.pomodoroBreakCount,
+                pomodoroPhase = state.pomodoroPhase,
+                currentPeriodIndex = state.currentPeriodIndex,
+                phaseElapsedSeconds = state.phaseElapsedSeconds
+            )
+            val projName = state.projectName.ifBlank {
+                updatedItem.projects.firstOrNull { it.id == resolvedItem.projectId }?.name.orEmpty()
+            }
+            WatchPomodoroForegroundService.syncActiveSession(appContext, resolvedItem, projName)
+        } else {
+            WatchPomodoroForegroundService.stop(appContext)
+        }
+    }
+
+    private suspend fun publishLiveTimerToPhone(
+        item: SharedWorkItem?,
+        eventUpdatedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        if (eventUpdatedAtMillis > lastLiveTimerUpdatedAtMillis) {
+            lastLiveTimerUpdatedAtMillis = eventUpdatedAtMillis
+        }
+        val now = System.currentTimeMillis()
+        val projectName = item?.let { w -> _dashboardData.value.projectFor(w.projectId)?.name.orEmpty() }.orEmpty()
+        val state = if (item != null && item.status == WatchWorkStatus.IN_PROGRESS.name && item.sessionStartedAtMillis > 0L) {
+            WearLiveTimerState(
+                itemId = item.id,
+                status = item.status,
+                pomodoroPhase = item.pomodoroPhase,
+                currentPeriodIndex = item.currentPeriodIndex,
+                elapsedSeconds = item.elapsedSeconds,
+                phaseElapsedSeconds = item.phaseElapsedSeconds,
+                sessionStartedAtMillis = item.sessionStartedAtMillis,
+                eventUpdatedAtMillis = eventUpdatedAtMillis,
+                senderWallTimeMillis = now,
+                title = item.title,
+                projectName = projectName,
+                pomodoroWorkMinutes = item.effectiveWorkMinutes,
+                pomodoroBreakMinutes = item.effectiveBreakMinutes,
+                pomodoroWorkPeriods = item.effectiveWorkPeriods,
+                pomodoroBreakCount = item.effectiveBreakCount
+            )
+        } else {
+            WearLiveTimerState(
+                itemId = item?.id.orEmpty(),
+                status = item?.status ?: WatchWorkStatus.TODO.name,
+                pomodoroPhase = item?.pomodoroPhase ?: "WORK",
+                currentPeriodIndex = item?.currentPeriodIndex ?: 1L,
+                elapsedSeconds = item?.elapsedSeconds ?: 0L,
+                phaseElapsedSeconds = item?.phaseElapsedSeconds ?: 0L,
+                sessionStartedAtMillis = 0L,
+                eventUpdatedAtMillis = eventUpdatedAtMillis,
+                senderWallTimeMillis = now,
+                title = item?.title.orEmpty(),
+                projectName = projectName
+            )
+        }
+        sendMessageToPhone(WearSyncContract.PATH_LIVE_TIMER, WearSyncCodec.encodeLiveTimerState(state))
     }
 
     private suspend fun refreshPhoneNodes() {
@@ -531,6 +674,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     suspend fun startSessionAwait(target: SharedWorkItem) {
         val currentRunning = _dashboardData.value.activeRunningItem
         val now = System.currentTimeMillis()
+        val optimisticStarted = target.applySessionUpdate(target.startedAt(now))
+        publishLiveTimerToPhone(optimisticStarted, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.startWorkSession(target, currentRunning, now)
                 .onFailure { enqueueOrWarn(makeStartCommand(target.id), it.message) }
@@ -546,6 +691,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     suspend fun pauseSessionAwait(item: SharedWorkItem) {
         val now = System.currentTimeMillis()
+        val optimisticPaused = item.applySessionUpdate(item.pausedAt(now))
+        publishLiveTimerToPhone(optimisticPaused, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.pauseWorkSession(item, now)
                 .onFailure { enqueueOrWarn(makePauseCommand(item.id), it.message) }
@@ -568,8 +715,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             expectedPhase = item.pomodoroPhase,
             expectedPeriodIndex = item.currentPeriodIndex
         )
+        val previewNext = item.computePomodoroSnapshot(now).nextSlot
+        val keepRunning = item.status == WatchWorkStatus.IN_PROGRESS.name
+        val previewItem = item.applySessionUpdate(item.advancedAt(now, previewNext, keepRunning))
+        publishLiveTimerToPhone(if (previewNext != null && keepRunning) previewItem else null, now)
         if (getOrInitAuth().currentUser != null) {
-            firestoreRepo.advancePomodoroPhase(item, autoContinue = item.status == WatchWorkStatus.IN_PROGRESS.name, nowMillis = now)
+            firestoreRepo.advancePomodoroPhase(item, autoContinue = keepRunning, nowMillis = now)
                 .onSuccess { next ->
                     val msg = next?.let { "Moved to ${it.label}" } ?: if (item.isRecurring) {
                         "Rolled to next occurrence"
@@ -604,10 +755,15 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             expectedPhase = item.pomodoroPhase,
             expectedPeriodIndex = item.currentPeriodIndex
         )
+        val previewPrev = item.computePomodoroSnapshot(now).previousSlot
+        val keepRunning = item.status == WatchWorkStatus.IN_PROGRESS.name
+        if (previewPrev != null && keepRunning) {
+            publishLiveTimerToPhone(item.applySessionUpdate(item.rewoundAt(now, previewPrev, true)), now)
+        }
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.rewindPomodoroPhase(
                 item = item,
-                autoContinue = item.status == WatchWorkStatus.IN_PROGRESS.name,
+                autoContinue = keepRunning,
                 nowMillis = now
             )
                 .onSuccess { prev ->
@@ -634,6 +790,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             type = WearCommandType.COMPLETE_SESSION,
             itemId = item.id
         )
+        publishLiveTimerToPhone(null, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.completeWorkSession(item, now)
                 .onSuccess { rolledOver ->
@@ -644,6 +801,97 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             val rolledOver = applyOptimisticComplete(item.id, now)
             sendOrQueueCommand(cmd)
             _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
+        }
+    }
+
+    fun resetSession(item: SharedWorkItem) {
+        scope.launch { resetSessionAwait(item) }
+    }
+
+    suspend fun resetSessionAwait(item: SharedWorkItem) {
+        val now = System.currentTimeMillis()
+        val cmd = WearCommand(
+            commandId = UUID.randomUUID().toString(),
+            type = WearCommandType.RESET_SESSION,
+            itemId = item.id
+        )
+        if (item.status == WatchWorkStatus.IN_PROGRESS.name) {
+            publishLiveTimerToPhone(null, now)
+        }
+        if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.resetWorkSession(item)
+                .onSuccess { _events.tryEmit("Session reset") }
+                .onFailure { enqueueOrWarn(cmd, it.message) }
+        } else {
+            updateLocalSnapshot { snap ->
+                snap.copy(workItems = snap.workItems.map {
+                    if (it.id == item.id) it.applySessionUpdate(it.reopenedAt()) else it
+                })
+            }
+            sendOrQueueCommand(cmd)
+            _events.tryEmit("Session reset")
+        }
+    }
+
+    private fun resolveTargetDayAnchor(item: SharedWorkItem, offsetDays: Int, nowMillis: Long): Long {
+        val targetDayStart = SharedTimeFormatting.startOfDayOffsetMillis(offsetDays, nowMillis)
+        if (!item.scheduleHasTime || item.scheduledStartMillis <= 0L) return targetDayStart
+        val srcCal = java.util.Calendar.getInstance().apply { timeInMillis = item.scheduledStartMillis }
+        return java.util.Calendar.getInstance().apply {
+            timeInMillis = targetDayStart
+            set(java.util.Calendar.HOUR_OF_DAY, srcCal.get(java.util.Calendar.HOUR_OF_DAY))
+            set(java.util.Calendar.MINUTE, srcCal.get(java.util.Calendar.MINUTE))
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun continueToday(item: SharedWorkItem) {
+        scope.launch { rescheduleItemToDayOffset(item, 0, "Moved to Today") }
+    }
+
+    fun moveToTomorrow(item: SharedWorkItem) {
+        scope.launch { rescheduleItemToDayOffset(item, 1, "Moved to Tomorrow") }
+    }
+
+    private suspend fun rescheduleItemToDayOffset(item: SharedWorkItem, offsetDays: Int, successMsg: String) {
+        val now = System.currentTimeMillis()
+        val newStart = resolveTargetDayAnchor(item, offsetDays, now)
+        val cmd = WearCommand(
+            commandId = UUID.randomUUID().toString(),
+            type = WearCommandType.UPDATE_WORK_ITEM,
+            itemId = item.id,
+            projectId = item.projectId,
+            title = item.title,
+            notes = item.notes,
+            priority = item.priority,
+            scheduledStartMillis = newStart,
+            scheduleHasTime = item.scheduleHasTime,
+            deadlineMillis = item.deadlineMillis,
+            deadlineHasTime = item.deadlineHasTime,
+            pomodoroWorkMinutes = item.effectiveWorkMinutes,
+            pomodoroBreakMinutes = item.effectiveBreakMinutes,
+            pomodoroWorkPeriods = item.effectiveWorkPeriods,
+            pomodoroBreakCount = item.effectiveBreakCount,
+            recurrenceType = item.recurrenceType,
+            recurrenceDaysMask = item.recurrenceDaysMask,
+            recurrenceIntervalDays = item.recurrenceIntervalDays,
+            recurrenceMaxCount = item.recurrenceMaxCount,
+            recurrenceEndAfterDays = item.recurrenceEndAfterDays,
+            recurrenceEndAnchorMillis = item.recurrenceEndAnchorMillis
+        )
+        if (getOrInitAuth().currentUser != null) {
+            firestoreRepo.rescheduleWorkItemDate(item, newStart, item.scheduleHasTime)
+                .onSuccess { _events.tryEmit(successMsg) }
+                .onFailure { enqueueOrWarn(cmd, it.message) }
+        } else {
+            updateLocalSnapshot { snap ->
+                snap.copy(workItems = snap.workItems.map {
+                    if (it.id == item.id) it.copy(scheduledStartMillis = newStart) else it
+                })
+            }
+            sendOrQueueCommand(cmd)
+            _events.tryEmit(successMsg)
         }
     }
 

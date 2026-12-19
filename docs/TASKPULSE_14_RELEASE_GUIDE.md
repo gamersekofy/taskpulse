@@ -13,7 +13,9 @@ This guide documents **everything shipped in Phase 1 (`14.0`)** and **everything
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 1** — `:app` (Phone & Tablet) | **`14.0.1` → `14.1`** | `32` | **Implemented — Fixes Complete** | Portrait `Soft` corner anchor fix, NFC rotation replay fix, matching top-edge ripple wave speed, plus all earlier `14.0` / `14.0.1` features |
 | **Phase 2** — `:app` (Phone & Tablet) | **`14.1`** | `32` | **Implemented — Ready to Test** | 5 opt-in AGSL shader & optical glass effects (all default Off); zero new permissions, dependencies, or Firestore changes |
-| **Wear OS** — `:wear` | **`5.8-wear`** | `360010027` | **Implemented — Ready to Test** | Reverted watch haptics to gentle `select()`/`confirm()` taps + 4 adapted SDR Phase 2 effects (Liquid Glass bands/rim, alternating Foil, Ember dissolve, Breathing orb; OS cross-window blur mobile-only) |
+| **Wear OS** — `:wear` | **`5.8-wear`** | `360010027` | Superseded by `5.9-wear` | Reverted watch haptics to gentle `select()`/`confirm()` taps + adapted SDR Phase 2 effects |
+| **TaskPulse `14.2`** — `:app` (Phone & Tablet) | **`14.2`** | `33` | **Implemented — Ready to Test** | Liquid Glass & window blur removed; 4-card material deck + swirling ember flames + prism accents; instant background timer sync; honest **`Date`** / collapsed **`More options`** (**`Due by`**, Repeat, Focus DND) + compact paused continuation pill |
+| **Wear OS `5.9-wear`** — `:wear` | **`5.9-wear`** | `360010028` | **Implemented — Ready to Test** | Fixed wallet crown scrolling & Focus switch clipping; instant NTP-offset live timer sync; Liquid Glass removed; 4-card material deck + swirling SDR flames + prism accents; honest **`Date`** / **`More options`** (**`Due by`**, Repeat; Focus DND mobile-only) |
 
 ---
 
@@ -372,6 +374,17 @@ What changed:
 | **Window backdrop blur** | SurfaceFlinger + inline blur* | SurfaceFlinger + inline blur* | Disabled (*Requires Android 12+*) | **Skipped (mobile-only)** | Auto-off when OS disables blur |
 
 *\*Subject to live `WindowManager.isCrossWindowBlurEnabled` support on the device.*
+
+---
+
+## 2.7 TaskPulse `14.2` & Wear OS `5.9-wear` Summary
+
+- **Wear OS critical fixes (`5.9-wear`):** Fixed stalled crown scrolling inside the wallet switcher by removing the conflicting overscroll wrapper, and fixed Focus top-left clipping after switching or shuffling tasks by stabilizing hero keys, removing duplicate container transforms, resetting scroll to item 0, and restoring rotary focus.
+- **Instant Phone ↔ Watch live timer sync:** Added direct `MessageClient` live timer updates (`/taskpulse/live_timer`), 4-timestamp NTP clock offset calibration (`/taskpulse/clock_ping`, `/taskpulse/clock_pong`), and monotonic stale-event guards.
+- **Removed Liquid Glass & OS window backdrop blur:** Removed Liquid Glass and window backdrop blur across mobile and Wear OS. Mobile **Floating bar blur** and Wear **Edge blur** remain intact.
+- **4-Card Material Deck & Prism accents:** Single **`Card finishes`** toggle (default Off) cycles `STEEL_LETTERS`, `MEDALLION_DOME`, `PRISM_GLASS`, and `PRISMATIC_STEEL` on both mobile and Wear. Added subtle prism phase-shift halos, hero rim catchlights, and refresh sweep shimmer (NFC ripple untouched).
+- **Upgraded Ember Dissolve:** Replaced with realistic swirling upward-advecting flames (`1450ms` mobile with optional `2.4×` HDR crest, `1750ms` SDR Wear using the deleted card color).
+- **Simplified, Honest Date System (Mobile + Wear):** Renamed **"When I Want to Work"** → **`Date`** and **"Deadline"** → **`Due by`**. Collapsed **`Due by`**, **Repeat** (*"Only Date repeats"*), and *(mobile-only)* **Focus DND** inside a **`More options`** toggle (auto-expands when editing items with those fields set). Future-dated `PAUSED` tasks stay out of Today's list and Today's progress and surface under Schedule's **`In progress`** shelf with a compact single-row **`Today` / `Tomorrow` (`Tmrw`) / `Reset`** continuation pill.
 
 ---
 ---

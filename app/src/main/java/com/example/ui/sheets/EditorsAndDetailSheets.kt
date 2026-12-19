@@ -1,6 +1,7 @@
 package com.example.ui.sheets
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -112,6 +113,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -145,6 +147,7 @@ import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.ui.TimeFormatting
 import com.example.ui.components.DeadlineBadge
+import com.example.ui.components.PausedSessionContinueBar
 import com.example.ui.components.InboxAccentBadge
 import com.example.ui.components.MetaPill
 import com.example.ui.components.PomodoroTimelineStrip
@@ -512,7 +515,7 @@ fun ProjectEditorSheet(
             }
 
             val is24Hour = TimeFormatting.is24Hour(LocalContext.current)
-            Text("Target Project Deadline", style = MaterialTheme.typography.titleSmall)
+            Text("Due by", style = MaterialTheme.typography.titleSmall)
             if (deadlineMillis > 0L) {
                 Text(
                     text = TimeFormatting.formatDateTime(
@@ -711,7 +714,7 @@ fun WorkItemEditorSheet(
         mutableLongStateOf(
             existingItem?.deadlineMillis
                 ?: initialDraft?.deadlineMillis
-                ?: endOfDayPlusDays(0)
+                ?: 0L
         )
     }
     var deadlineHasTime by remember(existingItem, initialDraft) {
@@ -730,7 +733,7 @@ fun WorkItemEditorSheet(
                 initialDraft != null -> {
                     if (initialDraft.deadlineMillis <= 0L) TaskDeadlinePreset.NONE else TaskDeadlinePreset.CUSTOM
                 }
-                else -> TaskDeadlinePreset.TODAY_END
+                else -> TaskDeadlinePreset.NONE
             }
         )
     }
@@ -852,6 +855,14 @@ fun WorkItemEditorSheet(
     var pickingSchedule by remember { mutableStateOf(false) }
     var pickingDeadline by remember { mutableStateOf(false) }
     var showRecurrenceInfoDialog by remember { mutableStateOf(false) }
+    var moreOptionsExpanded by remember(existingItem, initialDraft) {
+        val hasDeadline = (existingItem?.deadlineMillis ?: initialDraft?.deadlineMillis ?: 0L) > 0L
+        val hasRepeat = SharedRecurrenceEngine.sanitizeType(
+            existingItem?.recurrenceType ?: initialDraft?.recurrenceType ?: SharedRecurrenceEngine.RECURRENCE_NONE
+        ) != SharedRecurrenceEngine.RECURRENCE_NONE
+        val hasDnd = existingItem?.enableDndDuringFocus ?: false
+        mutableStateOf(hasDeadline || hasRepeat || hasDnd)
+    }
 
     // Ensure breakCount never exceeds workPeriods
     LaunchedEffect(workPeriods) {
@@ -1099,15 +1110,168 @@ fun WorkItemEditorSheet(
                 }
             }
 
-            // 1. Deadline (swaps dynamically to End Recurrence when "Every N days" is selected)
+            // 1. Date (supports Day-Only 11:59 PM anchor, Unscheduled, or exact clock)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Date", style = MaterialTheme.typography.titleSmall)
+                    val scheduleSummary = when {
+                        scheduledStartMillis <= 0L -> "Optional — not tied to a specific day or time"
+                        !scheduleHasTime -> "${TimeFormatting.formatRelativeDay(scheduledStartMillis, System.currentTimeMillis())} • Anytime (until 11:59 PM)"
+                        else -> TimeFormatting.formatDateTime(scheduledStartMillis, hasTime = true, is24Hour = is24Hour)
+                    }
+                    Text(
+                        text = scheduleSummary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    val scheduleRows = remember {
+                        listOf(
+                            listOf(SchedulePreset.TODAY_ANYTIME, SchedulePreset.TOMORROW_ANYTIME, SchedulePreset.UNSCHEDULED),
+                            listOf(SchedulePreset.RIGHT_NOW, SchedulePreset.IN_1_HOUR, SchedulePreset.CUSTOM)
+                        )
+                    }
+                    scheduleRows.forEach { rowPresets ->
+                        ButtonGroup(
+                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            rowPresets.forEachIndexed { idx, preset ->
+                                val interaction = remember(preset) { MutableInteractionSource() }
+                                val shapes = when (idx) {
+                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                    rowPresets.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                }
+                                TonalToggleButton(
+                                    checked = schedulePreset == preset,
+                                    onCheckedChange = {
+                                        haptics.select()
+                                        when (preset) {
+                                            SchedulePreset.UNSCHEDULED -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = 0L
+                                                scheduleHasTime = false
+                                            }
+                                            SchedulePreset.TODAY_ANYTIME -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = endOfDayPlusDays(0)
+                                                scheduleHasTime = false
+                                            }
+                                            SchedulePreset.TOMORROW_ANYTIME -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = endOfDayPlusDays(1)
+                                                scheduleHasTime = false
+                                            }
+                                            SchedulePreset.RIGHT_NOW -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = System.currentTimeMillis()
+                                                scheduleHasTime = true
+                                            }
+                                            SchedulePreset.IN_1_HOUR -> {
+                                                schedulePreset = preset
+                                                scheduledStartMillis = System.currentTimeMillis() + 3600_000L
+                                                scheduleHasTime = true
+                                            }
+                                            SchedulePreset.CUSTOM -> {
+                                                pickingSchedule = true
+                                            }
+                                        }
+                                    },
+                                    shapes = shapes,
+                                    interactionSource = interaction,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .animateWidth(interaction)
+                                ) {
+                                    Text(
+                                        preset.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Collapsed-by-default More options (Due by, Repeat, Focus DND)
+            val moreOptionsSummary = buildList {
+                if (deadlineMillis > 0L) add("Due by set")
+                if (recurrenceType != SharedRecurrenceEngine.RECURRENCE_NONE) add("Repeats")
+                if (enableDndDuringFocus) add("Focus DND")
+            }.joinToString(" · ").ifEmpty { "Due by, Repeat, Focus DND" }
+
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_more_options_card")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable {
+                                haptics.select()
+                                moreOptionsExpanded = !moreOptionsExpanded
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("editor_more_options_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "More options",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = moreOptionsSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (moreOptionsExpanded) "Collapse more options" else "Expand more options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer { rotationZ = if (moreOptionsExpanded) 180f else 0f }
+                        )
+                    }
+
+                    AnimatedVisibility(visible = moreOptionsExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+            // 2a. Due by (swaps dynamically to End Recurrence when "Every N days" is selected)
             AnimatedContent(
                 targetState = recurrenceType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS,
                 label = "deadline_or_end_recurrence_card"
             ) { isIntervalMode ->
                 if (!isIntervalMode) {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("editor_deadline_card")
@@ -1116,12 +1280,12 @@ fun WorkItemEditorSheet(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Deadline", style = MaterialTheme.typography.titleSmall)
+                            Text("Due by", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = if (deadlineMillis > 0L) {
                                     TimeFormatting.formatDateTime(deadlineMillis, hasTime = deadlineHasTime, is24Hour = is24Hour)
                                 } else {
-                                    "No deadline"
+                                    "No due date"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.tertiary
@@ -1260,105 +1424,10 @@ fun WorkItemEditorSheet(
                 }
             }
 
-            // 2. When I want to work on it (supports Day-Only 11:59 PM anchor, Unscheduled, or exact clock)
+            // 2b. Repeat / Recurrence Section (Only Date repeats)
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("When I Want to Work", style = MaterialTheme.typography.titleSmall)
-                    val scheduleSummary = when {
-                        scheduledStartMillis <= 0L -> "Optional — not tied to a specific day or time"
-                        !scheduleHasTime -> "${TimeFormatting.formatRelativeDay(scheduledStartMillis, System.currentTimeMillis())} • Anytime (until 11:59 PM)"
-                        else -> TimeFormatting.formatDateTime(scheduledStartMillis, hasTime = true, is24Hour = is24Hour)
-                    }
-                    Text(
-                        text = scheduleSummary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
-                    val scheduleRows = remember {
-                        listOf(
-                            listOf(SchedulePreset.TODAY_ANYTIME, SchedulePreset.TOMORROW_ANYTIME, SchedulePreset.UNSCHEDULED),
-                            listOf(SchedulePreset.RIGHT_NOW, SchedulePreset.IN_1_HOUR, SchedulePreset.CUSTOM)
-                        )
-                    }
-                    scheduleRows.forEach { rowPresets ->
-                        ButtonGroup(
-                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            rowPresets.forEachIndexed { idx, preset ->
-                                val interaction = remember(preset) { MutableInteractionSource() }
-                                val shapes = when (idx) {
-                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                    rowPresets.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                                }
-                                TonalToggleButton(
-                                    checked = schedulePreset == preset,
-                                    onCheckedChange = {
-                                        haptics.select()
-                                        when (preset) {
-                                            SchedulePreset.UNSCHEDULED -> {
-                                                schedulePreset = preset
-                                                scheduledStartMillis = 0L
-                                                scheduleHasTime = false
-                                            }
-                                            SchedulePreset.TODAY_ANYTIME -> {
-                                                schedulePreset = preset
-                                                scheduledStartMillis = endOfDayPlusDays(0)
-                                                scheduleHasTime = false
-                                            }
-                                            SchedulePreset.TOMORROW_ANYTIME -> {
-                                                schedulePreset = preset
-                                                scheduledStartMillis = endOfDayPlusDays(1)
-                                                scheduleHasTime = false
-                                            }
-                                            SchedulePreset.RIGHT_NOW -> {
-                                                schedulePreset = preset
-                                                scheduledStartMillis = System.currentTimeMillis()
-                                                scheduleHasTime = true
-                                            }
-                                            SchedulePreset.IN_1_HOUR -> {
-                                                schedulePreset = preset
-                                                scheduledStartMillis = System.currentTimeMillis() + 3600_000L
-                                                scheduleHasTime = true
-                                            }
-                                            SchedulePreset.CUSTOM -> {
-                                                pickingSchedule = true
-                                            }
-                                        }
-                                    },
-                                    shapes = shapes,
-                                    interactionSource = interaction,
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .animateWidth(interaction)
-                                ) {
-                                    Text(
-                                        preset.label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Repeat / Recurrence Section
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1566,6 +1635,101 @@ fun WorkItemEditorSheet(
                 }
             }
 
+            // 2c. Focus DND (inside More options; mobile-only)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable {
+                                val next = !enableDndDuringFocus
+                                haptics.toggle(next)
+                                enableDndDuringFocus = next
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DoNotDisturbOn,
+                            contentDescription = null,
+                            tint = if (enableDndDuringFocus) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Silence notifications while working",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Only during work periods — breaks stay unmuted",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = enableDndDuringFocus,
+                            onCheckedChange = { next ->
+                                haptics.toggle(next)
+                                enableDndDuringFocus = next
+                            },
+                            modifier = Modifier.testTag("editor_enable_dnd_switch")
+                        )
+                    }
+                    if (enableDndDuringFocus && !hasDndPolicyAccess) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_dnd_permission_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Allow Do Not Disturb access so TaskPulse can mute alerts automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.select()
+                                        runCatching {
+                                            context.startActivity(
+                                                com.example.liveupdates.FocusDndController.createPolicyAccessSettingsIntent()
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("editor_dnd_allow_button")
+                                ) {
+                                    Text("Allow")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+                        }
+                    }
+                }
+            }
+
             // Customizable Pomodoro Timer Section
 
             Surface(
@@ -1729,95 +1893,7 @@ fun WorkItemEditorSheet(
                 }
             }
 
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable {
-                                val next = !enableDndDuringFocus
-                                haptics.toggle(next)
-                                enableDndDuringFocus = next
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DoNotDisturbOn,
-                            contentDescription = null,
-                            tint = if (enableDndDuringFocus) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Silence notifications while working",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                text = "Only during work periods — breaks stay unmuted",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = enableDndDuringFocus,
-                            onCheckedChange = { next ->
-                                haptics.toggle(next)
-                                enableDndDuringFocus = next
-                            },
-                            modifier = Modifier.testTag("editor_enable_dnd_switch")
-                        )
-                    }
-                    if (enableDndDuringFocus && !hasDndPolicyAccess) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("editor_dnd_permission_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = "Allow Do Not Disturb access so TaskPulse can mute alerts automatically.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                FilledTonalButton(
-                                    onClick = {
-                                        haptics.select()
-                                        runCatching {
-                                            context.startActivity(
-                                                com.example.liveupdates.FocusDndController.createPolicyAccessSettingsIntent()
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("editor_dnd_allow_button")
-                                ) {
-                                    Text("Allow")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+
 
             if (deadlineWarning != null) {
                 EditorWarningBanner(
@@ -1952,10 +2028,10 @@ fun WorkItemEditorSheet(
     if (showRecurrenceInfoDialog) {
         AlertDialog(
             onDismissRequest = { showRecurrenceInfoDialog = false },
-            title = { Text("Repeat & Deadlines", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("Repeat & Due by", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    text = "Repeat advances only \"When I Want to Work\". Deadlines stay fixed and stop future repeats once passed.",
+                    text = "Only Date repeats. Due by stays fixed and stops future repeats once passed.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -2438,6 +2514,9 @@ fun WorkItemDetailSheet(
     onOpenProject: (() -> Unit)? = null,
     onPinToHomeScreen: (() -> Unit)? = null,
     onWriteNfcTag: (() -> Unit)? = null,
+    onContinueToday: (() -> Unit)? = null,
+    onMoveToTomorrow: (() -> Unit)? = null,
+    onResetSession: (() -> Unit)? = null,
     readOnly: Boolean = false,
     mediaPlayerDetailView: Boolean = false,
     walletCandidates: List<WorkItem> = emptyList()
@@ -2754,6 +2833,15 @@ fun WorkItemDetailSheet(
                         valueRange = 0f..100f
                     )
                 }
+            }
+
+            if (item.statusEnum == WorkStatus.PAUSED && !readOnly && onResetSession != null) {
+                PausedSessionContinueBar(
+                    onContinueToday = { onContinueToday?.invoke() },
+                    onMoveToTomorrow = { onMoveToTomorrow?.invoke() },
+                    onResetSession = onResetSession,
+                    showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                )
             }
 
             if (readOnly) {

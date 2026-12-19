@@ -378,7 +378,7 @@ fun WatchProjectEditorScreen(
 
             item(key = "pe_deadline_label") {
                 Text(
-                    text = "TARGET DEADLINE",
+                    text = "DUE BY",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 8.dp)
@@ -562,6 +562,13 @@ fun WatchWorkItemEditorScreen(
     var showProjectPicker by remember(draftKey) { mutableStateOf(false) }
     var showRecurrenceScreen by remember(draftKey) { mutableStateOf(false) }
     var showRecurrenceInfoDialog by remember(draftKey) { mutableStateOf(false) }
+    var moreOptionsExpanded by remember(draftKey) {
+        val hasDeadline = (existingItem?.deadlineMillis ?: draft?.deadlineMillis ?: 0L) > 0L
+        val hasRepeat = SharedRecurrenceEngine.sanitizeType(
+            existingItem?.recurrenceType ?: draft?.recurrenceType ?: SharedRecurrenceEngine.RECURRENCE_NONE
+        ) != SharedRecurrenceEngine.RECURRENCE_NONE
+        mutableStateOf(hasDeadline || hasRepeat)
+    }
     val deadlinePickerState = rememberWatchDateTimePickerState(initialMillis = deadlineMillis)
     val schedulePickerState = rememberWatchDateTimePickerState(initialMillis = scheduledStartMillis)
 
@@ -1004,11 +1011,122 @@ fun WatchWorkItemEditorScreen(
                 }
             }
 
+            item(key = "wi_start_label") {
+                Text(
+                    text = "DATE",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+
+            item(key = "wi_start_presets") {
+                val now = remember { System.currentTimeMillis() }
+                val todayAnytime = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(0, now) }
+                val tmrwAnytime = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(1, now) }
+                val isNone = scheduledStartMillis <= 0L
+                val isNow = scheduledStartMillis > 0L && scheduleHasTime &&
+                    kotlin.math.abs(scheduledStartMillis - now) < 600_000L
+                val isToday = scheduledStartMillis > 0L && !scheduleHasTime &&
+                    SharedTimeFormatting.isSameDay(scheduledStartMillis, todayAnytime)
+                val isTmrw = scheduledStartMillis > 0L && !scheduleHasTime &&
+                    SharedTimeFormatting.isSameDay(scheduledStartMillis, tmrwAnytime)
+                val isCustom = scheduledStartMillis > 0L && !isNow && !isToday && !isTmrw
+
+                WatchPresetRow(
+                    options = listOf(
+                        WatchPresetItem(WatchPresetOption.Label("None"), selected = isNone),
+                        WatchPresetItem(WatchPresetOption.Label("Now"), selected = isNow),
+                        WatchPresetItem(WatchPresetOption.Label("Today"), selected = isToday),
+                        WatchPresetItem(WatchPresetOption.Label("Tmrw"), selected = isTmrw),
+                        WatchPresetItem(
+                            WatchPresetOption.Glyph(
+                                WatchTimerAndNotificationIcons.Schedule,
+                                "Pick custom date and time"
+                            ),
+                            selected = isCustom
+                        )
+                    ),
+                    onSelect = { index ->
+                        haptics.select()
+                        when (index) {
+                            0 -> {
+                                scheduledStartMillis = 0L
+                                scheduleHasTime = true
+                            }
+                            1 -> {
+                                scheduledStartMillis = System.currentTimeMillis()
+                                scheduleHasTime = true
+                            }
+                            2 -> {
+                                scheduledStartMillis = todayAnytime
+                                scheduleHasTime = false
+                            }
+                            3 -> {
+                                scheduledStartMillis = tmrwAnytime
+                                scheduleHasTime = false
+                            }
+                            else -> {
+                                schedulePickerState.resetStep()
+                                showSchedulePicker = true
+                            }
+                        }
+                    }
+                )
+            }
+
+            if (scheduledStartMillis > 0L) {
+                item(key = "wi_start_value") {
+                    Text(
+                        text = SharedTimeFormatting.formatDateTime(
+                            millis = scheduledStartMillis,
+                            hasTime = scheduleHasTime,
+                            is24Hour = is24Hour
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
+            }
+
+            item(key = "wi_more_options_toggle") {
+                val summary = buildList {
+                    if (deadlineMillis > 0L) add("Due by set")
+                    if (recurrenceType != SharedRecurrenceEngine.RECURRENCE_NONE) add("Repeats")
+                }.joinToString(" · ").ifEmpty { "Due by, Repeat" }
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        moreOptionsExpanded = !moreOptionsExpanded
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_editor_more_options_toggle"),
+                    label = {
+                        Text(
+                            text = if (moreOptionsExpanded) "Hide options" else "More options",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = summary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+
             val isIntervalMode = recurrenceType == SharedRecurrenceEngine.RECURRENCE_INTERVAL_DAYS
-            if (!isIntervalMode) {
+            if (moreOptionsExpanded && !isIntervalMode) {
                 item(key = "wi_deadline_label") {
                     Text(
-                        text = "DEADLINE",
+                        text = "DUE BY",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 8.dp)
@@ -1066,7 +1184,7 @@ fun WatchWorkItemEditorScreen(
                         )
                     }
                 }
-            } else {
+            } else if (moreOptionsExpanded) {
                 item(key = "wi_end_rec_label") {
                     Row(
                         modifier = Modifier
@@ -1192,85 +1310,7 @@ fun WatchWorkItemEditorScreen(
                 }
             }
 
-            item(key = "wi_start_label") {
-                Text(
-                    text = "WHEN TO WORK",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-            }
-
-            item(key = "wi_start_presets") {
-                val now = remember { System.currentTimeMillis() }
-                val todayAnytime = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(0, now) }
-                val tmrwAnytime = remember(now) { SharedTimeFormatting.endOfDayOffsetMillis(1, now) }
-                val isNone = scheduledStartMillis <= 0L
-                val isNow = scheduledStartMillis > 0L && scheduleHasTime &&
-                    kotlin.math.abs(scheduledStartMillis - now) < 600_000L
-                val isToday = scheduledStartMillis > 0L && !scheduleHasTime &&
-                    SharedTimeFormatting.isSameDay(scheduledStartMillis, todayAnytime)
-                val isTmrw = scheduledStartMillis > 0L && !scheduleHasTime &&
-                    SharedTimeFormatting.isSameDay(scheduledStartMillis, tmrwAnytime)
-                val isCustom = scheduledStartMillis > 0L && !isNow && !isToday && !isTmrw
-
-                WatchPresetRow(
-                    options = listOf(
-                        WatchPresetItem(WatchPresetOption.Label("None"), selected = isNone),
-                        WatchPresetItem(WatchPresetOption.Label("Now"), selected = isNow),
-                        WatchPresetItem(WatchPresetOption.Label("Today"), selected = isToday),
-                        WatchPresetItem(WatchPresetOption.Label("Tmrw"), selected = isTmrw),
-                        WatchPresetItem(
-                            WatchPresetOption.Glyph(
-                                WatchTimerAndNotificationIcons.Schedule,
-                                "Pick custom date and time"
-                            ),
-                            selected = isCustom
-                        )
-                    ),
-                    onSelect = { index ->
-                        haptics.select()
-                        when (index) {
-                            0 -> {
-                                scheduledStartMillis = 0L
-                                scheduleHasTime = true
-                            }
-                            1 -> {
-                                scheduledStartMillis = System.currentTimeMillis()
-                                scheduleHasTime = true
-                            }
-                            2 -> {
-                                scheduledStartMillis = todayAnytime
-                                scheduleHasTime = false
-                            }
-                            3 -> {
-                                scheduledStartMillis = tmrwAnytime
-                                scheduleHasTime = false
-                            }
-                            else -> {
-                                schedulePickerState.resetStep()
-                                showSchedulePicker = true
-                            }
-                        }
-                    }
-                )
-            }
-
-            if (scheduledStartMillis > 0L) {
-                item(key = "wi_start_value") {
-                    Text(
-                        text = SharedTimeFormatting.formatDateTime(
-                            millis = scheduledStartMillis,
-                            hasTime = scheduleHasTime,
-                            is24Hour = is24Hour
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    )
-                }
-            }
-
+            if (moreOptionsExpanded) {
             item(key = "wi_repeat_label") {
                 Row(
                     modifier = Modifier
@@ -1350,6 +1390,7 @@ fun WatchWorkItemEditorScreen(
                     }
                 )
             }
+            }
 
             if (deadlineWarning != null) {
                 item(key = "wi_deadline_warning") {
@@ -1388,10 +1429,10 @@ fun WatchWorkItemEditorScreen(
                 modifier = Modifier.size(26.dp)
             )
         },
-        title = { Text("Repeat & Deadlines", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        title = { Text("Repeat & Due by", maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Text(
-                text = "Repeat advances only 'When to Work'. Deadlines stay fixed and end the series once passed.",
+                text = "Only Date repeats. Due by stays fixed and ends the series once passed.",
                 style = MaterialTheme.typography.bodySmall
             )
         },

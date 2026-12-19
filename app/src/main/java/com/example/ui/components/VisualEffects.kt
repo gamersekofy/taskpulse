@@ -94,11 +94,9 @@ data class VisualEffectsConfig(
     val spotlightBeamStyle: SpotlightBeamStyle = SpotlightBeamStyle.BLINDING,
     val hdrEffectsEnabled: Boolean = true,
     val nfcRippleOrigin: NfcRippleOrigin = NfcRippleOrigin.TOP_EDGE,
-    val liquidGlassEdges: Boolean = false,
     val iridescentFoil: Boolean = false,
     val taskDeletionEffect: SharedTaskDeletionEffect = SharedTaskDeletionEffect.SPARKS,
-    val breathingFocusOrb: Boolean = false,
-    val windowBackdropBlur: Boolean = false
+    val breathingFocusOrb: Boolean = false
 )
 
 val LocalVisualEffectsConfig = compositionLocalOf { VisualEffectsConfig() }

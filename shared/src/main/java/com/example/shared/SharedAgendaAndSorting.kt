@@ -181,8 +181,7 @@ object SharedWorkspaceFilter {
                     SharedTimeFormatting.isSameDay(item.scheduledStartMillis, nowMillis)
                 val dueToday = item.deadlineMillis > 0L &&
                     SharedTimeFormatting.isSameDay(item.deadlineMillis, nowMillis)
-                val activeSession = item.status == "IN_PROGRESS" || item.status == "PAUSED"
-                if (scheduledToday || dueToday || activeSession) {
+                if (scheduledToday || dueToday) {
                     today += item
                 }
             }
@@ -205,6 +204,45 @@ object SharedWorkspaceFilter {
         return TodayAgendaBreakdown(
             overdueItems = sortedOverdue,
             todayItems = sortedToday
+        )
+    }
+
+    /**
+     * Returns true for a paused item whose Date (and Due by, if any) are strictly after today.
+     * Keeps multi-day paused projects out of Today's main list while remaining resumable in Focus/Schedule.
+     */
+    fun isPausedFutureTask(
+        item: SharedWorkItem,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (item.status != "PAUSED") return false
+        if (isWorkItemOverdue(item, nowMillis)) return false
+        val scheduledToday = item.scheduledStartMillis > 0L &&
+            SharedTimeFormatting.isSameDay(item.scheduledStartMillis, nowMillis)
+        val dueToday = item.deadlineMillis > 0L &&
+            SharedTimeFormatting.isSameDay(item.deadlineMillis, nowMillis)
+        return !scheduledToday && !dueToday
+    }
+
+    fun buildInProgressOutsideToday(
+        activeWorkItems: List<SharedWorkItem>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<SharedWorkItem> {
+        return activeWorkItems.filter { item ->
+            if (item.status != "PAUSED" && item.status != "IN_PROGRESS") return@filter false
+            if (isWorkItemOverdue(item, nowMillis)) return@filter false
+            val scheduledToday = item.scheduledStartMillis > 0L &&
+                SharedTimeFormatting.isSameDay(item.scheduledStartMillis, nowMillis)
+            val dueToday = item.deadlineMillis > 0L &&
+                SharedTimeFormatting.isSameDay(item.deadlineMillis, nowMillis)
+            !scheduledToday && !dueToday
+        }.sortedWith(
+            compareBy<SharedWorkItem>(
+                { if (it.status == "IN_PROGRESS") 0 else 1 },
+                { if (it.deadlineMillis > 0L) it.deadlineMillis else Long.MAX_VALUE },
+                { if (it.scheduledStartMillis > 0L) it.scheduledStartMillis else Long.MAX_VALUE },
+                { -priorityRank(it.priority) }
+            )
         )
     }
 

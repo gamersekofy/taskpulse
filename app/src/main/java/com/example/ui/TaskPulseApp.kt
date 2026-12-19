@@ -106,6 +106,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -203,14 +204,13 @@ import com.example.ui.components.NfcRippleOverlay
 import com.example.ui.components.nfcRippleContentRefraction
 import com.example.ui.components.NormalizedRect
 import com.example.ui.components.ParticleOverlay
+import com.example.ui.components.PrismHaloOverlay
 import com.example.ui.components.PulseFloatingNavBar
 import com.example.ui.components.RandomTaskSpotlightOverlay
 import com.example.ui.components.TaskPulseLoadingSkeleton
 import com.example.ui.components.VisualEffectsConfig
 import com.example.ui.components.WorkItemBoundsRegistry
 import com.example.ui.components.bouncyPressScale
-import com.example.ui.components.isLiquidGlassSupported
-import com.example.ui.components.liquidGlassRim
 import com.example.ui.components.rememberCookieFabRotation
 import com.example.ui.components.rememberEmberDissolveController
 import com.example.ui.components.rememberExpressiveHaptics
@@ -382,11 +382,9 @@ private fun AuthenticatedTaskPulse(
         userPrefs.spotlightBeamStyle,
         userPrefs.hdrEffectsEnabled,
         userPrefs.nfcRippleOrigin,
-        userPrefs.liquidGlassEdgesEnabled,
         userPrefs.iridescentFoilEnabled,
         userPrefs.taskDeletionEffect,
         userPrefs.breathingFocusOrbEnabled,
-        userPrefs.windowBackdropBlurEnabled,
         reducedMotion
     ) {
         VisualEffectsConfig(
@@ -399,11 +397,9 @@ private fun AuthenticatedTaskPulse(
             spotlightBeamStyle = userPrefs.spotlightBeamStyle,
             hdrEffectsEnabled = userPrefs.hdrEffectsEnabled,
             nfcRippleOrigin = userPrefs.nfcRippleOrigin,
-            liquidGlassEdges = userPrefs.liquidGlassEdgesEnabled,
             iridescentFoil = userPrefs.iridescentFoilEnabled,
             taskDeletionEffect = userPrefs.taskDeletionEffect,
-            breathingFocusOrb = userPrefs.breathingFocusOrbEnabled,
-            windowBackdropBlur = userPrefs.windowBackdropBlurEnabled
+            breathingFocusOrb = userPrefs.breathingFocusOrbEnabled
         )
     }
     val boundsRegistry = remember { WorkItemBoundsRegistry() }
@@ -424,7 +420,6 @@ private fun AuthenticatedTaskPulse(
     var nfcInitialProject by remember { mutableStateOf<Project?>(null) }
     var activeNfcRipple by remember { mutableStateOf<NfcRippleEvent?>(null) }
     var activeNfcRippleProgress by remember { mutableFloatStateOf(0f) }
-    var quickCaptureBlurProgress by remember { mutableFloatStateOf(0f) }
     val pendingEditorDndEnabled = remember { mutableStateOf(false) }
 
     LaunchedEffect(nfcRepository, user.uid) {
@@ -629,6 +624,19 @@ private fun AuthenticatedTaskPulse(
     }
 
     val runningItem = successData?.activeRunningItem
+    var lastPublishedRunningKey by remember { mutableStateOf<String?>(null) }
+    var lastPublishedPhaseKey by remember { mutableStateOf<String?>(null) }
+    var prismPhaseTrigger by remember { mutableLongStateOf(0L) }
+    var prismRefreshTrigger by remember { mutableLongStateOf(0L) }
+    var wasRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRefreshing) {
+        if (wasRefreshing && !isRefreshing) {
+            prismRefreshTrigger = System.nanoTime()
+        }
+        wasRefreshing = isRefreshing
+    }
+
     LaunchedEffect(
         runningItem?.id,
         runningItem?.title,
@@ -647,6 +655,26 @@ private fun AuthenticatedTaskPulse(
         hasDndPolicyAccess
     ) {
         if (runningItem != null && runningItem.statusEnum == WorkStatus.IN_PROGRESS) {
+            val phaseKey = "${runningItem.id}|${runningItem.pomodoroPhase}|${runningItem.currentPeriodIndex}"
+            if (lastPublishedPhaseKey != null && lastPublishedPhaseKey != phaseKey &&
+                lastPublishedPhaseKey?.startsWith("${runningItem.id}|") == true
+            ) {
+                prismPhaseTrigger = System.nanoTime()
+            }
+            lastPublishedPhaseKey = phaseKey
+            val runKey = "$phaseKey|${runningItem.sessionStartedAtMillis}|${runningItem.elapsedSeconds}|${runningItem.phaseElapsedSeconds}|${runningItem.enableDndDuringFocus}"
+            val projName = successData.projectNameFor(runningItem.projectId)
+            if (lastPublishedRunningKey != runKey) {
+                lastPublishedRunningKey = runKey
+                withContext(Dispatchers.IO) {
+                    PhoneWearSyncManager.publishLiveTimerFromWorkItem(
+                        context = context,
+                        item = runningItem,
+                        projectName = projName,
+                        eventUpdatedAtMillis = runningItem.updatedAt?.toDate()?.time ?: 0L
+                    )
+                }
+            }
             FocusDndController.syncForSession(
                 context = context,
                 isRunning = true,
@@ -654,10 +682,25 @@ private fun AuthenticatedTaskPulse(
                 enableDndForTask = runningItem.enableDndDuringFocus
             )
             if (hasNotificationPermission) {
-                val projName = successData.projectNameFor(runningItem.projectId)
                 WorkSessionForegroundService.syncActiveSession(context, runningItem, projName)
             }
         } else {
+            if (lastPublishedRunningKey != null) {
+                val stoppedId = lastPublishedPhaseKey?.substringBefore("|")
+                val stoppedItem = stoppedId?.let { id ->
+                    successData?.allWorkItemsForSync?.firstOrNull { it.id == id }
+                }
+                lastPublishedRunningKey = null
+                lastPublishedPhaseKey = null
+                withContext(Dispatchers.IO) {
+                    PhoneWearSyncManager.publishLiveTimerFromWorkItem(
+                        context = context,
+                        item = stoppedItem,
+                        projectName = stoppedItem?.let { successData?.projectNameFor(it.projectId) }.orEmpty(),
+                        eventUpdatedAtMillis = stoppedItem?.updatedAt?.toDate()?.time ?: 0L
+                    )
+                }
+            }
             WorkSessionForegroundService.stop(context)
             FocusDndController.clear(context)
         }
@@ -1220,19 +1263,13 @@ private fun AuthenticatedTaskPulse(
                                     )
                                     .testTag("main_fab")
                             ) {
-                                val railLiquidGlass = visualEffects.liquidGlassEdges && isLiquidGlassSupported()
                                 Surface(
                                     shape = ExpressiveCookieShape,
-                                    color = if (railLiquidGlass) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                    shadowElevation = if (railLiquidGlass) 2.dp else 6.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shadowElevation = 6.dp,
                                     modifier = Modifier
                                         .size(58.dp)
                                         .graphicsLayer { rotationZ = shellRotation }
-                                        .liquidGlassRim(cornerRadius = 26.dp, enabled = railLiquidGlass, intensity = 1.15f)
                                 ) {}
                                 Icon(
                                     imageVector = actionIcon,
@@ -1358,6 +1395,9 @@ private fun AuthenticatedTaskPulse(
                                         defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                         showWorkItemEditor = true
                                     },
+                                    onContinueToday = { viewModel.continueToday(it) },
+                                    onMoveToTomorrow = { viewModel.moveToTomorrow(it) },
+                                    onResetSession = { viewModel.resetWorkSession(it) },
                                     isRefreshing = isRefreshing,
                                     onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
@@ -1428,6 +1468,9 @@ private fun AuthenticatedTaskPulse(
                                         defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                         showWorkItemEditor = true
                                     },
+                                    onContinueToday = { viewModel.continueToday(it) },
+                                    onMoveToTomorrow = { viewModel.moveToTomorrow(it) },
+                                    onResetSession = { viewModel.resetWorkSession(it) },
                                     isRefreshing = isRefreshing,
                                     onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
@@ -1580,13 +1623,6 @@ private fun AuthenticatedTaskPulse(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(
-                if (quickCaptureBlurProgress > 0.01f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    Modifier.blur(radius = (18f * quickCaptureBlurProgress).dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                } else {
-                    Modifier
-                }
-            )
             .nfcRippleContentRefraction(
                 event = activeNfcRipple,
                 progress = activeNfcRippleProgress,
@@ -1674,8 +1710,7 @@ private fun AuthenticatedTaskPulse(
         )
     } else {
         val navBackdropLayer = rememberGraphicsLayer()
-        val liquidGlassNavActive = visualEffects.liquidGlassEdges && isLiquidGlassSupported()
-        val canBlurBackdrop = userPrefs.floatingNavBarBlur && !liquidGlassNavActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !showFocusWallet
+        val canBlurBackdrop = userPrefs.floatingNavBarBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !showFocusWallet
         var rootHeightPx by remember { mutableIntStateOf(0) }
         var navOverlayHeightPx by remember { mutableIntStateOf(0) }
         val surfaceTint = MaterialTheme.colorScheme.background
@@ -1924,6 +1959,9 @@ private fun AuthenticatedTaskPulse(
                     showNfcManager = true
                 }
             } else null,
+            onContinueToday = { viewModel.continueToday(inspectedItem) },
+            onMoveToTomorrow = { viewModel.moveToTomorrow(inspectedItem) },
+            onResetSession = { viewModel.resetWorkSession(inspectedItem) },
             readOnly = inspectedProject?.archived == true,
             mediaPlayerDetailView = userPrefs.mediaPlayerDetailView,
             walletCandidates = cachedWalletCandidates
@@ -2022,8 +2060,7 @@ private fun AuthenticatedTaskPulse(
                 pendingWorkItemDraft = draft
                 defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
                 showWorkItemEditor = true
-            },
-            onBackdropBlurProgress = { quickCaptureBlurProgress = it }
+            }
         )
     }
 
@@ -2097,11 +2134,9 @@ private fun AuthenticatedTaskPulse(
             onSetSpotlightBeamStyle = { style -> scope.launch { prefsStore.setSpotlightBeamStyle(style) } },
             onSetHdrEffectsEnabled = { enabled -> scope.launch { prefsStore.setHdrEffectsEnabled(enabled) } },
             onSetNfcRippleOrigin = { origin -> scope.launch { prefsStore.setNfcRippleOrigin(origin) } },
-            onSetLiquidGlassEdgesEnabled = { enabled -> scope.launch { prefsStore.setLiquidGlassEdgesEnabled(enabled) } },
             onSetIridescentFoilEnabled = { enabled -> scope.launch { prefsStore.setIridescentFoilEnabled(enabled) } },
             onSetTaskDeletionEffect = { effect -> scope.launch { prefsStore.setTaskDeletionEffect(effect) } },
             onSetBreathingFocusOrbEnabled = { enabled -> scope.launch { prefsStore.setBreathingFocusOrbEnabled(enabled) } },
-            onSetWindowBackdropBlurEnabled = { enabled -> scope.launch { prefsStore.setWindowBackdropBlurEnabled(enabled) } },
             onOpenNfcTags = {
                 if (deviceHasNfc) {
                     nfcInitialItem = null
@@ -2196,6 +2231,16 @@ private fun AuthenticatedTaskPulse(
     )
     }
 
+    PrismHaloOverlay(
+        triggerKey = prismPhaseTrigger,
+        mode = 0f,
+        modifier = Modifier.fillMaxSize()
+    )
+    PrismHaloOverlay(
+        triggerKey = prismRefreshTrigger,
+        mode = 1f,
+        modifier = Modifier.fillMaxSize()
+    )
     NfcRippleOverlay(
         event = activeNfcRipple,
         reducedMotion = reducedMotion,

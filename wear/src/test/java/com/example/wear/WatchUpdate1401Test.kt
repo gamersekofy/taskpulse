@@ -40,18 +40,15 @@ class WatchUpdate1401Test {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = WatchPreferencesStore(context)
 
-        assertFalse(store.preferences.value.liquidGlassEdgesEnabled)
         assertFalse(store.preferences.value.iridescentFoilEnabled)
         assertEquals(SharedTaskDeletionEffect.SPARKS, store.preferences.value.taskDeletionEffect)
         assertFalse(store.preferences.value.breathingFocusOrbEnabled)
 
-        store.setLiquidGlassEdgesEnabled(true)
         store.setIridescentFoilEnabled(true)
         store.setTaskDeletionEffect(SharedTaskDeletionEffect.EMBER_DISSOLVE)
         store.setBreathingFocusOrbEnabled(true)
 
         val reloaded = WatchPreferencesStore(context)
-        assertTrue(reloaded.preferences.value.liquidGlassEdgesEnabled)
         assertTrue(reloaded.preferences.value.iridescentFoilEnabled)
         assertEquals(SharedTaskDeletionEffect.EMBER_DISSOLVE, reloaded.preferences.value.taskDeletionEffect)
         assertTrue(reloaded.preferences.value.breathingFocusOrbEnabled)

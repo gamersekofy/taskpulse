@@ -90,10 +90,8 @@ class TaskPulse141Test {
     @Test
     fun appPreferencesStore_defaultsAllPhase2EffectsOffAndSparks() {
         val mapped = AppPreferencesStore.mapPreferences(emptyPreferences())
-        assertFalse(mapped.liquidGlassEdgesEnabled)
         assertFalse(mapped.iridescentFoilEnabled)
         assertFalse(mapped.breathingFocusOrbEnabled)
-        assertFalse(mapped.windowBackdropBlurEnabled)
         assertEquals(SharedTaskDeletionEffect.SPARKS, mapped.taskDeletionEffect)
     }
 
@@ -130,11 +128,9 @@ class TaskPulse141Test {
             hasTestTag("settings_advanced_shaders_section") or
                 hasAnyDescendant(hasTestTag("settings_advanced_shaders_section"))
         )
-        composeRule.onNodeWithText("Advanced Shaders & Glass").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_liquid_glass_switch").assertIsDisplayed()
+        composeRule.onNodeWithText("Card Finishes & Shaders").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_iridescent_foil_switch").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_breathing_orb_switch").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_window_blur_switch").assertIsDisplayed()
         composeRule.onNodeWithTag("deletion_effect_option_sparks").assertIsDisplayed()
         composeRule.onNodeWithTag("deletion_effect_option_ember_dissolve").assertIsDisplayed()
     }

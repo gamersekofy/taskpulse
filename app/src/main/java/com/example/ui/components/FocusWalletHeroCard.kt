@@ -81,7 +81,7 @@ import com.example.data.Project
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.data.toShared
-import com.example.shared.SharedFoilFinish
+import com.example.shared.SharedCardMaterial
 import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.theme.CountdownCondensedLargeStyle
@@ -151,8 +151,8 @@ fun FocusWalletHeroCard(
         walletCardStyleIndexFor(focusCandidates, item)
     }
     val baseStyle = WalletCardStyles[baseStyleIdx]
-    val heroFoilFinish = remember(baseStyleIdx) {
-        SharedFoilFinish.forCardStyleIndex(baseStyleIdx)
+    val heroMaterial = remember(baseStyleIdx) {
+        SharedCardMaterial.forCardStyleIndex(baseStyleIdx)
     }
     val targetBg = if (isBreak) {
         lerp(baseStyle.background, if (darkTheme) WalletBreakTintDark else WalletBreakTintLight, 0.34f)
@@ -208,12 +208,13 @@ fun FocusWalletHeroCard(
                 .fillMaxWidth()
                 .zIndex(3f)
                 .cardTilt3d(maxDegrees = 3.6f, shape = cardShape)
-                .iridescentFoilSheen(
-                    finish = heroFoilFinish,
+                .cardMaterialFinish(
+                    material = heroMaterial,
                     enabled = foilEnabled,
                     tilt = foilTilt,
                     cornerRadius = 28.dp,
-                    strength = if (isActiveOrPaused) 0.90f else 1.0f
+                    strength = if (isActiveOrPaused) 0.90f else 1.0f,
+                    addHeroRimCatchlight = true
                 )
                 .clip(cardShape)
                 .clickable(onClick = onInspectItem)
@@ -231,23 +232,36 @@ fun FocusWalletHeroCard(
             ) {
                 // Decorative cut-off display typography watermark matching FocusTaskWalletOverlay.
                 // Cleared from semantics so TalkBack and onNodeWithText read the crisp title once.
+                val watermarkAlpha = when {
+                    foilEnabled && heroMaterial.hasSteelLetters && isActiveOrPaused -> 0.14f
+                    foilEnabled && heroMaterial.hasSteelLetters -> 0.19f
+                    foilEnabled && isActiveOrPaused -> 0.058f
+                    foilEnabled -> 0.082f
+                    isActiveOrPaused -> 0.065f
+                    else -> 0.095f
+                }
+                val watermarkBaseStyle = TextStyle(
+                    fontFamily = baseStyle.fontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (baseStyle.expandedFontSizeSp * if (isActiveOrPaused) 0.92f else 1.0f).sp,
+                    lineHeight = (baseStyle.expandedFontSizeSp * 0.98f).sp,
+                    letterSpacing = baseStyle.expandedLetterSpacingSp.sp
+                )
                 Text(
                     text = item.title,
-                    style = TextStyle(
-                        fontFamily = baseStyle.fontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (baseStyle.expandedFontSizeSp * if (isActiveOrPaused) 0.92f else 1.0f).sp,
-                        lineHeight = (baseStyle.expandedFontSizeSp * 0.98f).sp,
-                        letterSpacing = baseStyle.expandedLetterSpacingSp.sp,
-                        color = cardInk.copy(
-                            alpha = when {
-                                foilEnabled && isActiveOrPaused -> 0.058f
-                                foilEnabled -> 0.082f
-                                isActiveOrPaused -> 0.065f
-                                else -> 0.095f
-                            }
+                    style = if (foilEnabled && heroMaterial.hasSteelLetters) {
+                        watermarkBaseStyle.copy(
+                            brush = buildSteelLetterBrush(
+                                baseColor = cardInk,
+                                tilt = foilTilt,
+                                widthPx = 920f,
+                                heightPx = 260f
+                            ),
+                            alpha = watermarkAlpha
                         )
-                    ),
+                    } else {
+                        watermarkBaseStyle.copy(color = cardInk.copy(alpha = watermarkAlpha))
+                    },
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -759,8 +773,8 @@ fun FocusWalletHeroCard(
                             .graphicsLayer {
                                 translationY = hoverPeekFactor * 4.dp.toPx()
                             }
-                            .iridescentFoilSheen(
-                                finish = SharedFoilFinish.forCardStyleIndex(backStyleIdx),
+                            .cardMaterialFinish(
+                                material = SharedCardMaterial.forCardStyleIndex(backStyleIdx),
                                 enabled = foilEnabled,
                                 tilt = foilTilt,
                                 cornerRadius = 24.dp,
@@ -783,8 +797,8 @@ fun FocusWalletHeroCard(
                         .graphicsLayer {
                             translationY = hoverPeekFactor * 2.5.dp.toPx()
                         }
-                        .iridescentFoilSheen(
-                            finish = SharedFoilFinish.forCardStyleIndex(frontStyleIdx),
+                        .cardMaterialFinish(
+                            material = SharedCardMaterial.forCardStyleIndex(frontStyleIdx),
                             enabled = foilEnabled,
                             tilt = foilTilt,
                             cornerRadius = 26.dp,

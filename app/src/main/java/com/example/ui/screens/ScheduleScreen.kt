@@ -88,6 +88,7 @@ import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PausedSessionContinueBar
 import com.example.ui.components.PulseModalBottomSheet
 import com.example.ui.components.PulsePullToRefreshBox
 import com.example.ui.components.WorkItemExpressiveCard
@@ -154,6 +155,9 @@ fun ScheduleScreen(
     onDuplicateItem: (WorkItem) -> Unit,
     onDeleteItem: (WorkItem) -> Unit,
     onAddWorkItem: () -> Unit,
+    onContinueToday: ((WorkItem) -> Unit)? = null,
+    onMoveToTomorrow: ((WorkItem) -> Unit)? = null,
+    onResetSession: ((WorkItem) -> Unit)? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onFabExpandedChange: (Boolean) -> Unit = {},
@@ -233,13 +237,20 @@ fun ScheduleScreen(
     val unscheduledAndLaterItems = remember(unscheduledItems, beyondHorizonItems) {
         unscheduledItems + beyondHorizonItems
     }
-    val attentionCount = overdueItems.size + unscheduledAndLaterItems.size
-    val attentionSubtitle = remember(overdueItems.size, unscheduledAndLaterItems.size, keepOverdueOnOriginalDate) {
+    val inProgressItems = remember(sharedWorkItems, nowMillis, itemById) {
+        SharedWorkspaceFilter.buildInProgressOutsideToday(
+            activeWorkItems = sharedWorkItems,
+            nowMillis = nowMillis
+        ).mapNotNull { itemById[it.id] }
+    }
+    val attentionCount = overdueItems.size + inProgressItems.size + unscheduledAndLaterItems.size
+    val attentionSubtitle = remember(overdueItems.size, inProgressItems.size, unscheduledAndLaterItems.size, keepOverdueOnOriginalDate) {
         when {
-            overdueItems.isEmpty() && unscheduledAndLaterItems.isEmpty() ->
+            attentionCount == 0 ->
                 if (keepOverdueOnOriginalDate) "No unscheduled tasks" else "Nothing overdue"
             else -> buildList {
                 if (overdueItems.isNotEmpty()) add("${overdueItems.size} overdue")
+                if (inProgressItems.isNotEmpty()) add("${inProgressItems.size} in progress")
                 if (unscheduledAndLaterItems.isNotEmpty()) add("${unscheduledAndLaterItems.size} unscheduled")
             }.joinToString(" • ")
         }
@@ -474,6 +485,42 @@ fun ScheduleScreen(
                                     onDelete = { onDeleteItem(item) },
                                     cardPosition = CardGroupPosition.forIndex(idx, overdueItems.size)
                                 )
+                            }
+                        }
+                    }
+
+                    if (inProgressItems.isNotEmpty()) {
+                        Text(
+                            text = "In progress (${inProgressItems.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            inProgressItems.forEachIndexed { idx, item ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    WorkItemExpressiveCard(
+                                        item = item,
+                                        project = data.projectFor(item.projectId),
+                                        nowMillis = nowMillis,
+                                        onStartOrPause = { onStartOrPauseItem(item) },
+                                        onToggleComplete = { onCompleteItem(item) },
+                                        onClick = { onInspectItem(item) },
+                                        onEdit = { onEditItem(item) },
+                                        onAdvancePhase = { onAdvancePhase(item) },
+                                        onPostpone = { onPostponeItem(item) },
+                                        onDuplicate = { onDuplicateItem(item) },
+                                        onDelete = { onDeleteItem(item) },
+                                        cardPosition = CardGroupPosition.forIndex(idx, inProgressItems.size)
+                                    )
+                                    if (onResetSession != null) {
+                                        PausedSessionContinueBar(
+                                            onContinueToday = { onContinueToday?.invoke(item) },
+                                            onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
+                                            onResetSession = { onResetSession(item) },
+                                            showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -859,6 +906,50 @@ fun ScheduleScreen(
                                     onDeleteItem(item)
                                 }
                             )
+                        }
+                    }
+
+                    if (inProgressItems.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "In progress (${inProgressItems.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        items(inProgressItems, key = { "sheet_in_progress_${it.id}" }) { item ->
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                WorkItemExpressiveCard(
+                                    item = item,
+                                    project = data.projectFor(item.projectId),
+                                    nowMillis = nowMillis,
+                                    onStartOrPause = { onStartOrPauseItem(item) },
+                                    onToggleComplete = { onCompleteItem(item) },
+                                    onClick = {
+                                        showUnscheduledSheet = false
+                                        onInspectItem(item)
+                                    },
+                                    onEdit = {
+                                        showUnscheduledSheet = false
+                                        onEditItem(item)
+                                    },
+                                    onAdvancePhase = { onAdvancePhase(item) },
+                                    onPostpone = { onPostponeItem(item) },
+                                    onDuplicate = { onDuplicateItem(item) },
+                                    onDelete = {
+                                        showUnscheduledSheet = false
+                                        onDeleteItem(item)
+                                    }
+                                )
+                                if (onResetSession != null) {
+                                    PausedSessionContinueBar(
+                                        onContinueToday = { onContinueToday?.invoke(item) },
+                                        onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
+                                        onResetSession = { onResetSession(item) },
+                                        showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                                    )
+                                }
+                            }
                         }
                     }
 

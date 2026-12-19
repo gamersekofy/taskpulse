@@ -117,11 +117,9 @@ data class UserPreferences(
     val spotlightBeamStyle: SpotlightBeamStyle = SpotlightBeamStyle.BLINDING,
     val hdrEffectsEnabled: Boolean = true,
     val nfcRippleOrigin: NfcRippleOrigin = NfcRippleOrigin.TOP_EDGE,
-    val liquidGlassEdgesEnabled: Boolean = false,
     val iridescentFoilEnabled: Boolean = false,
     val taskDeletionEffect: SharedTaskDeletionEffect = SharedTaskDeletionEffect.SPARKS,
-    val breathingFocusOrbEnabled: Boolean = false,
-    val windowBackdropBlurEnabled: Boolean = false
+    val breathingFocusOrbEnabled: Boolean = false
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -156,11 +154,9 @@ class AppPreferencesStore(private val context: Context) {
         val SPOTLIGHT_BEAM_STYLE = stringPreferencesKey("spotlight_beam_style")
         val HDR_EFFECTS_ENABLED = booleanPreferencesKey("hdr_effects_enabled")
         val NFC_RIPPLE_ORIGIN = stringPreferencesKey("nfc_ripple_origin")
-        val LIQUID_GLASS_EDGES_ENABLED = booleanPreferencesKey("liquid_glass_edges_enabled")
         val IRIDESCENT_FOIL_ENABLED = booleanPreferencesKey("iridescent_foil_enabled")
         val TASK_DELETION_EFFECT = stringPreferencesKey("task_deletion_effect")
         val BREATHING_FOCUS_ORB_ENABLED = booleanPreferencesKey("breathing_focus_orb_enabled")
-        val WINDOW_BACKDROP_BLUR_ENABLED = booleanPreferencesKey("window_backdrop_blur_enabled")
     }
 
     val preferences: Flow<UserPreferences> = context.taskPulseDataStore.data
@@ -312,10 +308,6 @@ class AppPreferencesStore(private val context: Context) {
         context.taskPulseDataStore.edit { it[Keys.NFC_RIPPLE_ORIGIN] = origin.name }
     }
 
-    suspend fun setLiquidGlassEdgesEnabled(enabled: Boolean) {
-        context.taskPulseDataStore.edit { it[Keys.LIQUID_GLASS_EDGES_ENABLED] = enabled }
-    }
-
     suspend fun setIridescentFoilEnabled(enabled: Boolean) {
         context.taskPulseDataStore.edit { it[Keys.IRIDESCENT_FOIL_ENABLED] = enabled }
     }
@@ -326,10 +318,6 @@ class AppPreferencesStore(private val context: Context) {
 
     suspend fun setBreathingFocusOrbEnabled(enabled: Boolean) {
         context.taskPulseDataStore.edit { it[Keys.BREATHING_FOCUS_ORB_ENABLED] = enabled }
-    }
-
-    suspend fun setWindowBackdropBlurEnabled(enabled: Boolean) {
-        context.taskPulseDataStore.edit { it[Keys.WINDOW_BACKDROP_BLUR_ENABLED] = enabled }
     }
 
     suspend fun setWorkloadSuggestionsEnabled(enabled: Boolean) {
@@ -380,11 +368,9 @@ class AppPreferencesStore(private val context: Context) {
                 spotlightBeamStyle = SpotlightBeamStyle.safeValueOf(prefs[Keys.SPOTLIGHT_BEAM_STYLE]),
                 hdrEffectsEnabled = prefs[Keys.HDR_EFFECTS_ENABLED] ?: true,
                 nfcRippleOrigin = NfcRippleOrigin.safeValueOf(prefs[Keys.NFC_RIPPLE_ORIGIN]),
-                liquidGlassEdgesEnabled = prefs[Keys.LIQUID_GLASS_EDGES_ENABLED] ?: false,
                 iridescentFoilEnabled = prefs[Keys.IRIDESCENT_FOIL_ENABLED] ?: false,
                 taskDeletionEffect = SharedTaskDeletionEffect.safeValueOf(prefs[Keys.TASK_DELETION_EFFECT]),
-                breathingFocusOrbEnabled = prefs[Keys.BREATHING_FOCUS_ORB_ENABLED] ?: false,
-                windowBackdropBlurEnabled = prefs[Keys.WINDOW_BACKDROP_BLUR_ENABLED] ?: false
+                breathingFocusOrbEnabled = prefs[Keys.BREATHING_FOCUS_ORB_ENABLED] ?: false
             )
         }
     }

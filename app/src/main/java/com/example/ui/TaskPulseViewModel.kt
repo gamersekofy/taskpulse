@@ -840,6 +840,45 @@ class TaskPulseViewModel(
         }
     }
 
+    fun resetWorkSession(item: WorkItem) {
+        viewModelScope.launch {
+            repository.resetWorkSession(item)
+                .onSuccess { emitMessage("Reset progress for \"${item.title}\"") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not reset session") }
+        }
+    }
+
+    private fun resolveTargetDayAnchor(item: WorkItem, offsetDays: Int, nowMillis: Long): Long {
+        val targetDayStart = SharedTimeFormatting.startOfDayOffsetMillis(offsetDays, nowMillis)
+        if (!item.scheduleHasTime || item.scheduledStartMillis <= 0L) return targetDayStart
+        val srcCal = java.util.Calendar.getInstance().apply { timeInMillis = item.scheduledStartMillis }
+        return java.util.Calendar.getInstance().apply {
+            timeInMillis = targetDayStart
+            set(java.util.Calendar.HOUR_OF_DAY, srcCal.get(java.util.Calendar.HOUR_OF_DAY))
+            set(java.util.Calendar.MINUTE, srcCal.get(java.util.Calendar.MINUTE))
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun continueToday(item: WorkItem) {
+        viewModelScope.launch {
+            val newStart = resolveTargetDayAnchor(item, 0, System.currentTimeMillis())
+            repository.rescheduleWorkItemDate(item, newStart, item.scheduleHasTime)
+                .onSuccess { emitMessage("Moved \"${item.title}\" to Today") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not move task to Today") }
+        }
+    }
+
+    fun moveToTomorrow(item: WorkItem) {
+        viewModelScope.launch {
+            val newStart = resolveTargetDayAnchor(item, 1, System.currentTimeMillis())
+            repository.rescheduleWorkItemDate(item, newStart, item.scheduleHasTime)
+                .onSuccess { emitMessage("Moved \"${item.title}\" to Tomorrow") }
+                .onFailure { e -> emitMessage(e.message ?: "Could not move task to Tomorrow") }
+        }
+    }
+
     fun updateProgress(item: WorkItem, newPercent: Long) {
         viewModelScope.launch {
             val nowMillis = System.currentTimeMillis()

@@ -81,6 +81,7 @@ import com.example.wear.ui.components.WatchDateTimePicker
 import com.example.wear.ui.components.WatchEmberDissolveOverlay
 import com.example.wear.ui.components.WatchParticleKind
 import com.example.wear.ui.components.WatchParticleOverlay
+import com.example.wear.ui.components.WatchPrismHaloOverlay
 import com.example.wear.ui.components.WatchRandomTaskSpotlightOverlay
 import com.example.wear.ui.components.WatchTopEdgeBlurHost
 import com.example.wear.ui.components.WatchVisualEffectsConfig
@@ -404,7 +405,6 @@ private fun WatchAppRoot(
         userPreferences.glowProgressRingsEnabled,
         userPreferences.shimmerLoadingEnabled,
         userPreferences.cardTilt3dEnabled,
-        userPreferences.liquidGlassEdgesEnabled,
         userPreferences.iridescentFoilEnabled,
         userPreferences.taskDeletionEffect,
         userPreferences.breathingFocusOrbEnabled,
@@ -420,7 +420,6 @@ private fun WatchAppRoot(
             cardTilt3d = userPreferences.cardTilt3dEnabled,
             reducedMotion = reducedMotion,
             isAmbient = isAmbient,
-            liquidGlassEdges = userPreferences.liquidGlassEdgesEnabled,
             iridescentFoil = userPreferences.iridescentFoilEnabled,
             taskDeletionEffect = userPreferences.taskDeletionEffect,
             breathingFocusOrb = userPreferences.breathingFocusOrbEnabled
@@ -429,7 +428,40 @@ private fun WatchAppRoot(
     var spotlightPick by remember { mutableStateOf<Pair<SharedWorkItem, List<SharedWorkItem>>?>(null) }
     val particleController = rememberWatchParticleController()
     val emberDissolveController = rememberWatchEmberDissolveController()
+    val lastDeletedCardColor by watchViewModel.lastDeletedCardColor.collectAsStateWithLifecycle()
     val emberFallbackColor = Color(0xFF2B2A30)
+
+    var lastPrismPhaseKey by remember { mutableStateOf<String?>(null) }
+    var prismPhaseTrigger by remember { mutableLongStateOf(0L) }
+    var prismRefreshTrigger by remember { mutableLongStateOf(0L) }
+    var wasRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRefreshing) {
+        if (wasRefreshing && !isRefreshing && !isAmbient) {
+            prismRefreshTrigger = System.nanoTime()
+        }
+        wasRefreshing = isRefreshing
+    }
+
+    LaunchedEffect(
+        activeItem?.id,
+        activeItem?.pomodoroPhase,
+        activeItem?.currentPeriodIndex,
+        isAmbient
+    ) {
+        if (activeItem != null && activeItem.statusEnum() == WatchWorkStatus.IN_PROGRESS) {
+            val phaseKey = "${activeItem.id}|${activeItem.pomodoroPhase}|${activeItem.currentPeriodIndex}"
+            if (!isAmbient && lastPrismPhaseKey != null && lastPrismPhaseKey != phaseKey &&
+                lastPrismPhaseKey?.startsWith("${activeItem.id}|") == true
+            ) {
+                prismPhaseTrigger = System.nanoTime()
+            }
+            lastPrismPhaseKey = phaseKey
+        } else {
+            lastPrismPhaseKey = null
+        }
+    }
+
     LaunchedEffect(
         watchViewModel,
         visualEffects.confettiAndSparks,
@@ -444,7 +476,8 @@ private fun WatchAppRoot(
                     visualEffects.taskDeletionEffect == SharedTaskDeletionEffect.EMBER_DISSOLVE
                 if (useEmber) {
                     haptics.confirm()
-                    emberDissolveController.trigger(emberFallbackColor)
+                    val dissolveColor = lastDeletedCardColor?.let { Color(it.toInt()) } ?: emberFallbackColor
+                    emberDissolveController.trigger(dissolveColor)
                 } else if (visualEffects.confettiAndSparks && !reducedMotion) {
                     launch {
                         delay(WATCH_SPARK_DELAY_MS)
@@ -526,6 +559,9 @@ private fun WatchAppRoot(
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) },
                                                 onOpenFocusSwitcher = { navController.navigate(WatchRoutes.FOCUS_SWITCHER) },
+                                                onContinueToday = { watchViewModel.continueToday(it) },
+                                                onMoveToTomorrow = { watchViewModel.moveToTomorrow(it) },
+                                                onResetSession = { watchViewModel.resetSession(it) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
@@ -556,6 +592,9 @@ private fun WatchAppRoot(
                                                 },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onToggleFocus = toggleFocusWithPermission,
+                                                onContinueToday = { watchViewModel.continueToday(it) },
+                                                onMoveToTomorrow = { watchViewModel.moveToTomorrow(it) },
+                                                onResetSession = { watchViewModel.resetSession(it) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
@@ -674,6 +713,9 @@ private fun WatchAppRoot(
                             onOpenProject = { projId ->
                                 navController.navigate(WatchRoutes.projectDetail(projId))
                             },
+                            onContinueToday = { watchViewModel.continueToday(it) },
+                            onMoveToTomorrow = { watchViewModel.moveToTomorrow(it) },
+                            onResetSession = { watchViewModel.resetSession(it) },
                             mediaPlayerDetailView = userPreferences.mediaPlayerDetailView
                         )
                     }
@@ -867,7 +909,6 @@ private fun WatchAppRoot(
                             shimmerLoadingEnabled = userPreferences.shimmerLoadingEnabled,
                             cardTilt3dEnabled = userPreferences.cardTilt3dEnabled,
                             spotlightBeamStyle = userPreferences.spotlightBeamStyle,
-                            liquidGlassEdgesEnabled = userPreferences.liquidGlassEdgesEnabled,
                             iridescentFoilEnabled = userPreferences.iridescentFoilEnabled,
                             taskDeletionEffect = userPreferences.taskDeletionEffect,
                             breathingFocusOrbEnabled = userPreferences.breathingFocusOrbEnabled,
@@ -882,7 +923,6 @@ private fun WatchAppRoot(
                             onSetShimmerLoadingEnabled = { watchViewModel.setShimmerLoadingEnabled(it) },
                             onSetCardTilt3dEnabled = { watchViewModel.setCardTilt3dEnabled(it) },
                             onSetSpotlightBeamStyle = { watchViewModel.setSpotlightBeamStyle(it) },
-                            onSetLiquidGlassEdgesEnabled = { watchViewModel.setLiquidGlassEdgesEnabled(it) },
                             onSetIridescentFoilEnabled = { watchViewModel.setIridescentFoilEnabled(it) },
                             onSetTaskDeletionEffect = { watchViewModel.setTaskDeletionEffect(it) },
                             onSetBreathingFocusOrbEnabled = { watchViewModel.setBreathingFocusOrbEnabled(it) }
@@ -994,6 +1034,16 @@ private fun WatchAppRoot(
                     controller = emberDissolveController,
                     enabled = visualEffects.confettiAndSparks &&
                         visualEffects.taskDeletionEffect == SharedTaskDeletionEffect.EMBER_DISSOLVE,
+                    modifier = Modifier.fillMaxSize()
+                )
+                WatchPrismHaloOverlay(
+                    triggerKey = prismPhaseTrigger,
+                    mode = 0f,
+                    modifier = Modifier.fillMaxSize()
+                )
+                WatchPrismHaloOverlay(
+                    triggerKey = prismRefreshTrigger,
+                    mode = 1f,
                     modifier = Modifier.fillMaxSize()
                 )
             }

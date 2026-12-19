@@ -43,6 +43,14 @@ class WatchWearListenerService : WearableListenerService() {
                 val msg = messageEvent.data.toString(Charsets.UTF_8)
                 coordinator.onPhoneAuthError(msg)
             }
+            WearSyncContract.PATH_LIVE_TIMER -> {
+                val state = WearSyncCodec.decodeLiveTimerState(messageEvent.data) ?: return
+                coordinator.onLiveTimerStateReceived(state)
+            }
+            WearSyncContract.PATH_CLOCK_PONG -> {
+                val pong = WearSyncCodec.decodeClockPong(messageEvent.data) ?: return
+                coordinator.onClockPongReceived(pong)
+            }
         }
     }
 }

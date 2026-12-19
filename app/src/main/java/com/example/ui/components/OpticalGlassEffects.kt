@@ -4,9 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.hardware.Sensor
@@ -38,7 +38,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,8 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -66,234 +65,30 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.shared.SharedCardMaterial
 import com.example.shared.SharedFocusOrbState
-import com.example.shared.SharedFoilFinish
 import com.example.shared.SharedOpticalShaders
 import com.example.shared.SharedOpticalSpecs
 import com.example.ui.theme.LocalIsDarkTheme
-import java.util.function.Consumer
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-fun isLiquidGlassSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-
-fun isWindowBlurSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
 fun isOpticalShaderSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
 /**
- * Observes OS cross-window blur availability on Android 12+ and disables gracefully under
- * Battery Saver or when the OEM/system turns cross-window blur off.
- */
-@Composable
-fun rememberCrossWindowBlurEnabled(): Boolean {
-    val context = LocalContext.current
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-
-    val windowManager = remember(context) {
-        context.getSystemService(WindowManager::class.java)
-    }
-    val powerManager = remember(context) {
-        context.getSystemService(PowerManager::class.java)
-    }
-    var enabled by remember(context) {
-        mutableStateOf(
-            runCatching {
-                (windowManager?.isCrossWindowBlurEnabled == true) &&
-                    (powerManager?.isPowerSaveMode != true)
-            }.getOrDefault(false)
-        )
-    }
-
-    DisposableEffect(windowManager, powerManager) {
-        if (windowManager == null) {
-            return@DisposableEffect onDispose {}
-        }
-        val listener = Consumer<Boolean> { available ->
-            enabled = available && (powerManager?.isPowerSaveMode != true)
-        }
-        val registered = runCatching {
-            windowManager.addCrossWindowBlurEnabledListener(listener)
-            true
-        }.getOrDefault(false)
-        onDispose {
-            if (registered) {
-                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
-            }
-        }
-    }
-    return enabled
-}
-
-/**
- * Applies native SurfaceFlinger cross-window backdrop blur (`FLAG_BLUR_BEHIND` +
- * `blurBehindRadius`) to a modal bottom sheet or dialog window when supported and enabled.
- * Restores previous window flags and radius cleanly on disposal.
- */
-@Composable
-fun WindowBackdropBlurEffect(
-    enabled: Boolean,
-    blurRadiusDp: Dp = 28.dp
-) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    val liveSupported = rememberCrossWindowBlurEnabled()
-    val view = LocalView.current
-    val density = LocalDensity.current
-    val radiusPx = with(density) { blurRadiusDp.roundToPx() }.coerceIn(0, 120)
-
-    DisposableEffect(view, enabled, liveSupported, radiusPx) {
-        val window = (view.parent as? DialogWindowProvider)?.window
-        if (window == null || !enabled || !liveSupported || radiusPx <= 0) {
-            return@DisposableEffect onDispose {}
-        }
-        val originalFlags = window.attributes.flags
-        val originalBlurBehind = window.attributes.blurBehindRadius
-        runCatching {
-            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            window.attributes = window.attributes.apply {
-                blurBehindRadius = radiusPx
-            }
-            window.setBackgroundBlurRadius(radiusPx)
-        }
-        onDispose {
-            runCatching {
-                window.setBackgroundBlurRadius(0)
-                val nextAttrs = window.attributes
-                nextAttrs.blurBehindRadius = originalBlurBehind
-                if ((originalFlags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) == 0) {
-                    nextAttrs.flags = nextAttrs.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-                }
-                window.attributes = nextAttrs
-            }
-        }
-    }
-}
-
-/**
- * Applies the Liquid Glass edge-refraction AGSL shader to a **background backing layer only**
- * so foreground text and icons remain 100% razor sharp.
- */
-@Composable
-fun Modifier.liquidGlassBackingLayer(
-    cornerRadius: Dp,
-    enabled: Boolean,
-    blurRadius: Dp = 0.dp,
-    rimWidth: Dp = 14.dp,
-    refraction: Dp = 4.5.dp
-): Modifier {
-    if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
-    val shader = remember {
-        runCatching { RuntimeShader(SharedOpticalShaders.LIQUID_GLASS_EDGE_AGSL) }.getOrNull()
-    } ?: return this
-    val density = LocalDensity.current
-    return this.graphicsLayer {
-        val w = size.width.coerceAtLeast(1f)
-        val h = size.height.coerceAtLeast(1f)
-        val cornerPx = with(density) { cornerRadius.toPx() }.coerceAtLeast(1f)
-        val rimPx = with(density) { rimWidth.toPx() }.coerceAtLeast(2f)
-        val refractPx = with(density) { refraction.toPx() }.coerceAtLeast(0f)
-        shader.setFloatUniform("iResolution", w, h)
-        shader.setFloatUniform("uCornerRadiusPx", cornerPx)
-        shader.setFloatUniform("uRimWidthPx", rimPx)
-        shader.setFloatUniform("uRefractionPx", refractPx)
-        val refractionEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
-        val blurPx = with(density) { blurRadius.toPx() }
-        val finalEffect = if (blurPx > 0.5f) {
-            val blurEffect = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-            RenderEffect.createChainEffect(refractionEffect, blurEffect)
-        } else {
-            refractionEffect
-        }
-        renderEffect = finalEffect.asComposeRenderEffect()
-        clip = true
-    }
-}
-
-/**
- * Crisp Fresnel top-edge catchlight and specular bevel overlay for Liquid Glass pills, FABs,
- * and sheets. Draws cleanly without touching foreground legibility.
- */
-@Composable
-fun Modifier.liquidGlassRim(
-    cornerRadius: Dp,
-    enabled: Boolean,
-    topOnly: Boolean = false,
-    intensity: Float = 1f
-): Modifier {
-    if (!enabled) return this
-    val isDark = LocalIsDarkTheme.current
-    val strength = intensity.coerceIn(0f, 1.4f)
-    return this.drawWithContent {
-        drawContent()
-        val w = size.width
-        val h = size.height
-        if (w <= 2f || h <= 2f) return@drawWithContent
-        val r = cornerRadius.toPx().coerceAtMost(min(w, h) * 0.5f)
-        val strokePx = 1.15.dp.toPx()
-        val topHighlight = if (isDark) Color.White.copy(alpha = 0.34f * strength) else Color.White.copy(alpha = 0.68f * strength)
-        val midRim = if (isDark) Color.White.copy(alpha = 0.08f * strength) else Color.White.copy(alpha = 0.22f * strength)
-        val botRim = if (isDark) Color.Black.copy(alpha = 0.16f * strength) else Color.Black.copy(alpha = 0.06f * strength)
-
-        if (topOnly) {
-            val topBrush = Brush.horizontalGradient(
-                0f to Color.Transparent,
-                0.2f to topHighlight,
-                0.5f to topHighlight.copy(alpha = topHighlight.alpha * 1.15f),
-                0.8f to topHighlight,
-                1f to Color.Transparent
-            )
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    0f to topHighlight,
-                    0.06f to midRim,
-                    0.18f to Color.Transparent
-                ),
-                topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                size = Size(w - strokePx, h - strokePx),
-                cornerRadius = CornerRadius(r, r),
-                style = Stroke(width = strokePx)
-            )
-            drawLine(
-                brush = topBrush,
-                start = Offset(r * 0.8f, strokePx),
-                end = Offset(w - r * 0.8f, strokePx),
-                strokeWidth = strokePx * 1.1f
-            )
-        } else {
-            // Subtle inner glass edge shine around full contour.
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    0.0f to topHighlight,
-                    0.35f to midRim,
-                    0.78f to Color.Transparent,
-                    1.0f to botRim
-                ),
-                topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                size = Size(w - strokePx, h - strokePx),
-                cornerRadius = CornerRadius(r, r),
-                style = Stroke(width = strokePx)
-            )
-        }
-    }
-}
-
-/**
  * Permissionless gyroscope / game rotation vector tilt state normalized to [-1, 1] for driving
- * thin-film metallic foil sheen. Auto-recenters neutral posture and pauses cleanly in background
- * or Battery Saver.
+ * the 4-card material deck finishes. Auto-recenters neutral posture and pauses cleanly in
+ * background or Battery Saver.
  */
 @Composable
 fun rememberFoilTiltState(
@@ -351,13 +146,12 @@ fun rememberFoilTiltState(
                     baseRoll = roll
                     hasBaseline = true
                 } else {
-                    // Gently recenter so prolonged tilted holding stays responsive.
                     basePitch += (pitch - basePitch) * 0.008f
                     baseRoll += (roll - baseRoll) * 0.008f
                 }
 
-                var dx = (roll - baseRoll) / 0.42f
-                var dy = (pitch - basePitch) / 0.42f
+                val dx = (roll - baseRoll) / 0.42f
+                val dy = (pitch - basePitch) / 0.42f
                 val displayRot = runCatching {
                     @Suppress("DEPRECATION")
                     val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -422,18 +216,48 @@ fun rememberFoilTiltState(
 }
 
 /**
- * Dual alternating thin-film iridescent foil sheen for Focus hero and wallet task cards.
- * - `PEARLESCENT` (cards 0 & 2): subtle Apple Card–style champagne/pearl/ice-mint gleam.
- * - `PRISMATIC` (cards 1 & 3): expressive cosine spectrum lavender/rose-gold/mint ribbon.
- * Combines live gyroscope tilt with mouse hover / touch press spring offset.
+ * Brushed stainless-steel metallic sheen brush for background typography on cards where
+ * [SharedCardMaterial.hasSteelLetters] is true (Cards 0 & 3).
+ */
+fun buildSteelLetterBrush(
+    baseColor: Color,
+    tilt: Offset,
+    widthPx: Float = 800f,
+    heightPx: Float = 260f
+): Brush {
+    val shift = (tilt.x * 0.42f + tilt.y * 0.24f).coerceIn(-0.45f, 0.45f)
+    val w = widthPx.coerceAtLeast(120f)
+    val h = heightPx.coerceAtLeast(60f)
+    val shadow = lerp(baseColor, Color(0xFF1F242C), 0.34f)
+    val mid = lerp(baseColor, Color(0xFFDDE3EC), 0.42f)
+    val glint = lerp(baseColor, Color.White, 0.84f)
+    val cool = lerp(baseColor, Color(0xFFC5D5EA), 0.48f)
+    return Brush.linearGradient(
+        0.0f to shadow,
+        (0.24f + shift * 0.5f).coerceIn(0.05f, 0.50f) to mid,
+        (0.46f + shift * 0.7f).coerceIn(0.18f, 0.72f) to glint,
+        (0.62f + shift * 0.6f).coerceIn(0.32f, 0.85f) to cool,
+        1.0f to shadow,
+        start = Offset(0f, h * 0.1f),
+        end = Offset(w, h * 0.9f)
+    )
+}
+
+/**
+ * 4-card auto-assigned optical material deck driven by the single `Card finishes` toggle:
+ * - Card 0: [SharedCardMaterial.STEEL_LETTERS] — satin anodized metal sheen (paired with steel letters)
+ * - Card 1: [SharedCardMaterial.MEDALLION_DOME] — Apple Cash–inspired concentric disc dome with micro-arrows
+ * - Card 2: [SharedCardMaterial.PRISM_GLASS] — crisp white core beam + restrained rainbow dispersion fringes
+ * - Card 3: [SharedCardMaterial.PRISMATIC_STEEL] — vivid prismatic sheen (paired with steel letters)
  */
 @Composable
-fun Modifier.iridescentFoilSheen(
-    finish: SharedFoilFinish,
+fun Modifier.cardMaterialFinish(
+    material: SharedCardMaterial,
     enabled: Boolean,
     tilt: Offset,
     cornerRadius: Dp = 28.dp,
-    strength: Float = 1f
+    strength: Float = 1f,
+    addHeroRimCatchlight: Boolean = false
 ): Modifier {
     if (!enabled) return this
     val isDark = LocalIsDarkTheme.current
@@ -441,19 +265,25 @@ fun Modifier.iridescentFoilSheen(
     val pointerX by animateFloatAsState(
         targetValue = pointerTarget.x,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
-        label = "foil_ptr_x"
+        label = "mat_ptr_x"
     )
     val pointerY by animateFloatAsState(
         targetValue = pointerTarget.y,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
-        label = "foil_ptr_y"
+        label = "mat_ptr_y"
     )
 
     val combinedX = (tilt.x + pointerX * 0.55f).coerceIn(-1f, 1f)
     val combinedY = (tilt.y + pointerY * 0.55f).coerceIn(-1f, 1f)
-    val shader = remember {
+
+    val shaderSource = when (material) {
+        SharedCardMaterial.MEDALLION_DOME -> SharedOpticalShaders.MEDALLION_DOME_AGSL
+        SharedCardMaterial.PRISM_GLASS -> SharedOpticalShaders.PRISM_GLASS_AGSL
+        SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.PRISMATIC_STEEL -> SharedOpticalShaders.IRIDESCENT_FOIL_AGSL
+    }
+    val shader = remember(material) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(SharedOpticalShaders.IRIDESCENT_FOIL_AGSL) }.getOrNull()
+            runCatching { RuntimeShader(shaderSource) }.getOrNull()
         } else {
             null
         }
@@ -496,49 +326,108 @@ fun Modifier.iridescentFoilSheen(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null) {
                 shader.setFloatUniform("iResolution", w, h)
                 shader.setFloatUniform("iTilt", combinedX, combinedY)
-                shader.setFloatUniform("uFinishMix", finish.mixFactor)
                 shader.setFloatUniform("uStrength", strength.coerceIn(0f, 1.3f))
                 shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+                if (material == SharedCardMaterial.STEEL_LETTERS) {
+                    shader.setFloatUniform("uFinishMix", 0.0f)
+                } else if (material == SharedCardMaterial.PRISMATIC_STEEL) {
+                    shader.setFloatUniform("uFinishMix", 1.0f)
+                }
                 drawRoundRect(brush = brush, cornerRadius = corner)
             } else {
-                // Smooth multi-stop gradient fallback for API 24–32.
                 val shift = (combinedX * 0.35f + combinedY * 0.25f)
-                val colors = if (finish == SharedFoilFinish.PEARLESCENT) {
-                    listOf(
-                        Color.Transparent,
-                        Color(0xFFFDF7EC).copy(alpha = 0.22f * strength),
-                        Color(0xFFDCEFF8).copy(alpha = 0.26f * strength),
-                        Color(0xFFF2E6F7).copy(alpha = 0.16f * strength),
-                        Color.Transparent
-                    )
-                } else {
-                    listOf(
-                        Color.Transparent,
-                        Color(0xFFB39DFF).copy(alpha = 0.28f * strength),
-                        Color(0xFFFFB2CF).copy(alpha = 0.26f * strength),
-                        Color(0xFFA0F0DF).copy(alpha = 0.26f * strength),
-                        Color(0xFF9EC7FF).copy(alpha = 0.22f * strength),
-                        Color.Transparent
-                    )
+                when (material) {
+                    SharedCardMaterial.STEEL_LETTERS -> {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color(0xFFFDF7EC).copy(alpha = 0.24f * strength),
+                                    Color(0xFFDCEFF8).copy(alpha = 0.28f * strength),
+                                    Color(0xFFF2E6F7).copy(alpha = 0.16f * strength),
+                                    Color.Transparent
+                                ),
+                                start = Offset(w * (0.05f + shift), 0f),
+                                end = Offset(w * (0.95f + shift), h)
+                            ),
+                            cornerRadius = corner
+                        )
+                    }
+                    SharedCardMaterial.MEDALLION_DOME -> {
+                        val cx = w * (0.68f + combinedX * 0.06f)
+                        val cy = h * (0.52f + combinedY * 0.06f)
+                        val maxR = min(w, h) * 0.85f
+                        val ringStep = (maxR / 6f).coerceAtLeast(10f)
+                        for (ring in 1..6) {
+                            val rr = ring * ringStep
+                            val count = (floor(2f * PI.toFloat() * ring * 1.4f).toInt()).coerceAtLeast(6)
+                            for (i in 0 until count) {
+                                val a = (i.toFloat() / count) * 2f * PI.toFloat()
+                                val dx = cx + cos(a) * rr
+                                val dy = cy + sin(a) * rr
+                                if (dx in -6f..(w + 6f) && dy in -6f..(h + 6f)) {
+                                    val hue = ((ring * 32f + i * 14f + combinedX * 60f) % 360f + 360f) % 360f
+                                    val col = Color.hsv(hue, 0.34f, 0.96f).copy(alpha = 0.20f * strength)
+                                    drawCircle(color = col, radius = ringStep * 0.24f, center = Offset(dx, dy))
+                                }
+                            }
+                        }
+                    }
+                    SharedCardMaterial.PRISM_GLASS -> {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color(0xFF90D5FF).copy(alpha = 0.18f * strength),
+                                    Color.White.copy(alpha = 0.34f * strength),
+                                    Color(0xFFFFB8A2).copy(alpha = 0.18f * strength),
+                                    Color.Transparent
+                                ),
+                                start = Offset(w * (0.12f + shift), h * 0.08f),
+                                end = Offset(w * (0.88f + shift), h * 0.92f)
+                            ),
+                            cornerRadius = corner
+                        )
+                    }
+                    SharedCardMaterial.PRISMATIC_STEEL -> {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color(0xFFB39DFF).copy(alpha = 0.28f * strength),
+                                    Color(0xFFFFB2CF).copy(alpha = 0.26f * strength),
+                                    Color(0xFFA0F0DF).copy(alpha = 0.26f * strength),
+                                    Color(0xFF9EC7FF).copy(alpha = 0.22f * strength),
+                                    Color.Transparent
+                                ),
+                                start = Offset(w * (0.05f + shift), 0f),
+                                end = Offset(w * (0.95f + shift), h)
+                            ),
+                            cornerRadius = corner
+                        )
+                    }
                 }
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = colors,
-                        start = Offset(w * (0.05f + shift), 0f),
-                        end = Offset(w * (0.95f + shift), h)
-                    ),
-                    cornerRadius = corner
-                )
             }
 
-            // Hairline metallic inner bevel ring.
+            // Hairline metallic inner bevel ring (subtly prismatic on Focus hero).
+            val bevelColors = if (addHeroRimCatchlight || material == SharedCardMaterial.PRISM_GLASS) {
+                listOf(
+                    Color(0xFF9CD8FF).copy(alpha = 0.42f),
+                    Color.White.copy(alpha = 0.48f),
+                    Color(0xFFFFC1B0).copy(alpha = 0.30f),
+                    Color.White.copy(alpha = 0.08f),
+                    Color.Black.copy(alpha = 0.08f)
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = if (material == SharedCardMaterial.PRISMATIC_STEEL) 0.44f else 0.36f),
+                    Color.White.copy(alpha = 0.06f),
+                    Color.Black.copy(alpha = 0.08f)
+                )
+            }
             drawRoundRect(
                 brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (finish == SharedFoilFinish.PRISMATIC) 0.44f else 0.36f),
-                        Color.White.copy(alpha = 0.06f),
-                        Color.Black.copy(alpha = 0.08f)
-                    ),
+                    colors = bevelColors,
                     start = Offset(0f, 0f),
                     end = Offset(w, h)
                 ),
@@ -546,6 +435,87 @@ fun Modifier.iridescentFoilSheen(
                 style = Stroke(width = 1.dp.toPx())
             )
         }
+}
+
+/**
+ * Subtle app-wide non-distorting prism accent overlay echoing the NFC ripple aesthetic:
+ * - `mode = 0f`: Focus timer phase-shift halo expanding cleanly from center.
+ * - `mode = 1f`: Top-edge sync/refresh completion shimmer sweep.
+ */
+@Composable
+fun PrismHaloOverlay(
+    triggerKey: Long,
+    mode: Float,
+    modifier: Modifier = Modifier,
+    durationMs: Int = if (mode > 0.5f) 850 else 950,
+    strength: Float = 0.85f
+) {
+    if (triggerKey <= 0L) return
+    val effects = LocalVisualEffectsConfig.current
+    if (effects.reducedMotion) return
+
+    val progress = remember(triggerKey) { Animatable(0f) }
+    LaunchedEffect(triggerKey) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val p = progress.value
+    if (p <= 0.001f || p >= 0.999f) return
+
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(SharedOpticalShaders.PRISM_HALO_AGSL) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val brush = remember(shader) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) ShaderBrush(shader) else null
+    }
+
+    Canvas(modifier = modifier.fillMaxSize().testTag("prism_halo_overlay")) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null) {
+            shader.setFloatUniform("iResolution", w, h)
+            shader.setFloatUniform("uProgress", p)
+            shader.setFloatUniform("uStrength", strength.coerceIn(0f, 1.2f))
+            shader.setFloatUniform("uMode", mode)
+            drawRect(brush = brush)
+        } else {
+            val fade = sin(p * PI).toFloat().coerceIn(0f, 1f)
+            if (mode > 0.5f) {
+                val sx = w * (-0.2f + 1.4f * p)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFF94D7FF).copy(alpha = 0.22f * fade * strength),
+                            Color.White.copy(alpha = 0.34f * fade * strength),
+                            Color(0xFFFFBDB0).copy(alpha = 0.20f * fade * strength),
+                            Color.Transparent
+                        ),
+                        startX = sx - w * 0.22f,
+                        endX = sx + w * 0.22f
+                    ),
+                    size = Size(w, 24.dp.toPx())
+                )
+            } else {
+                val radius = min(w, h) * (0.14f + 0.72f * p)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.22f * fade * strength),
+                    radius = radius,
+                    center = Offset(w * 0.5f, h * 0.5f),
+                    style = Stroke(width = 8.dp.toPx())
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -710,22 +680,33 @@ val LocalEmberDissolveController = staticCompositionLocalOf<EmberDissolveControl
 @Composable
 fun rememberEmberDissolveController(): EmberDissolveController = remember { EmberDissolveController() }
 
-private fun buildSilhouetteBitmap(
+private fun buildPaddedSilhouetteBitmap(
     widthPx: Int,
     heightPx: Int,
+    topHeadroomPx: Int,
     cornerRadiusPx: Float,
     fillColorArgb: Int
 ): Bitmap {
     val w = widthPx.coerceIn(16, 1024)
-    val h = heightPx.coerceIn(16, 512)
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val cardH = heightPx.coerceIn(16, 512)
+    val head = topHeadroomPx.coerceIn(0, 384)
+    val bmp = Bitmap.createBitmap(w, cardH + head, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = fillColorArgb
         style = Paint.Style.FILL
     }
-    val r = cornerRadiusPx.coerceAtMost(min(w, h) * 0.5f)
-    canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, paint)
+    val r = cornerRadiusPx.coerceAtMost(min(w, cardH) * 0.5f)
+    canvas.drawRoundRect(RectF(0f, head.toFloat(), w.toFloat(), (head + cardH).toFloat()), r, r, paint)
+    return bmp
+}
+
+private fun padSnapshotWithTopHeadroom(snapshot: Bitmap, topHeadroomPx: Int): Bitmap {
+    val head = topHeadroomPx.coerceAtLeast(0)
+    if (head == 0) return snapshot
+    val bmp = Bitmap.createBitmap(snapshot.width.coerceAtLeast(1), snapshot.height + head, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    canvas.drawBitmap(snapshot, 0f, head.toFloat(), null)
     return bmp
 }
 
@@ -779,13 +760,13 @@ private fun SingleEmberDissolve(
     val progress = remember(event.id) { Animatable(0f) }
     val motes = remember(event.id) {
         val rng = Random(event.id.hashCode())
-        List(26) {
+        List(30) {
             EmberMote(
                 xFrac = rng.nextFloat(),
-                yFrac = 0.15f + rng.nextFloat() * 0.78f,
-                driftX = (rng.nextFloat() - 0.5f) * 90f,
-                risePx = 65f + rng.nextFloat() * 140f,
-                radiusDp = 1.6f + rng.nextFloat() * 2.8f,
+                yFrac = 0.08f + rng.nextFloat() * 0.86f,
+                driftX = (rng.nextFloat() - 0.5f) * 105f,
+                risePx = 85f + rng.nextFloat() * 175f,
+                radiusDp = 1.6f + rng.nextFloat() * 2.9f,
                 delay = rng.nextFloat() * 0.45f
             )
         }
@@ -808,34 +789,54 @@ private fun SingleEmberDissolve(
     val rect = event.boundsInRoot
     val w = rect.width.coerceAtLeast(1f)
     val h = rect.height.coerceAtLeast(1f)
+    val headroomPx = (h * SharedOpticalSpecs.EMBER_DISSOLVE_FLAME_HEADROOM_RATIO).coerceAtLeast(48f)
+    val totalH = h + headroomPx
+    val cardTopUv = headroomPx / totalH
 
     if (!reducedMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val shader = remember(event.id) {
             runCatching { RuntimeShader(SharedOpticalShaders.EMBER_DISSOLVE_AGSL) }.getOrNull()
         }
         val contentBitmap = remember(event.id) {
-            event.snapshot?.asAndroidBitmap() ?: buildSilhouetteBitmap(
-                widthPx = w.toInt(),
-                heightPx = h.toInt(),
-                cornerRadiusPx = event.cornerRadiusPx,
-                fillColorArgb = event.cardColor.toArgb()
-            )
+            val snap = event.snapshot?.asAndroidBitmap()
+            if (snap != null) {
+                val snapHead = (snap.height * SharedOpticalSpecs.EMBER_DISSOLVE_FLAME_HEADROOM_RATIO).toInt()
+                padSnapshotWithTopHeadroom(snap, snapHead)
+            } else {
+                buildPaddedSilhouetteBitmap(
+                    widthPx = w.toInt(),
+                    heightPx = h.toInt(),
+                    topHeadroomPx = headroomPx.toInt(),
+                    cornerRadiusPx = event.cornerRadiusPx,
+                    fillColorArgb = event.cardColor.toArgb()
+                )
+            }
         }
         val cardShader = remember(contentBitmap) {
             BitmapShader(contentBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         }
+        val localMatrix = remember { Matrix() }
         val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
 
         Canvas(modifier = Modifier.fillMaxSize().testTag("ember_dissolve_overlay")) {
             if (shader != null && brush != null) {
+                localMatrix.reset()
+                localMatrix.setScale(
+                    w / contentBitmap.width.toFloat().coerceAtLeast(1f),
+                    totalH / contentBitmap.height.toFloat().coerceAtLeast(1f)
+                )
+                cardShader.setLocalMatrix(localMatrix)
                 shader.setInputShader("cardContent", cardShader)
-                shader.setFloatUniform("iResolution", w, h)
+                shader.setFloatUniform("iResolution", w, totalH)
                 shader.setFloatUniform("uProgress", p)
                 shader.setFloatUniform("uSeed", event.seed)
                 shader.setFloatUniform("uHdrGain", hdrGain)
+                shader.setFloatUniform("uCardTopUv", cardTopUv)
                 drawContext.canvas.save()
-                drawContext.canvas.translate(rect.left, rect.top)
-                drawRect(brush = brush, topLeft = Offset.Zero, size = Size(w, h))
+                drawContext.canvas.translate(rect.left, rect.top - headroomPx)
+                clipRect(0f, 0f, w, totalH) {
+                    drawRect(brush = brush, topLeft = Offset.Zero, size = Size(w, totalH))
+                }
                 drawContext.canvas.restore()
             }
             motes.forEach { m ->

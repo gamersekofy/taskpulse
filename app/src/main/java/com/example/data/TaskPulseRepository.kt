@@ -681,6 +681,35 @@ class TaskPulseRepository(
         }
     }
 
+    suspend fun resetWorkSession(item: WorkItem): Result<Unit> = reopenWorkItem(item)
+
+    suspend fun rescheduleWorkItemDate(
+        item: WorkItem,
+        scheduledStartMillis: Long,
+        scheduleHasTime: Boolean = item.scheduleHasTime
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${item.id}"
+        return try {
+            val uid = requireUserId()
+            require(item.id.isNotBlank()) { "Work item ID is required." }
+            val docRef = db.collection("users").document(uid).collection("workItems").document(item.id)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "scheduledStartMillis" to scheduledStartMillis.coerceAtLeast(0L),
+                    "scheduleHasTime" to scheduleHasTime,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun restoreWorkItemSnapshot(previousItem: WorkItem): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${previousItem.id}"
         return try {

@@ -616,6 +616,9 @@ fun WatchWorkItemDetailScreen(
     onEditItem: (SharedWorkItem) -> Unit,
     onDeleteItem: (SharedWorkItem) -> Unit,
     onOpenProject: ((String) -> Unit)? = null,
+    onContinueToday: ((SharedWorkItem) -> Unit)? = null,
+    onMoveToTomorrow: ((SharedWorkItem) -> Unit)? = null,
+    onResetSession: ((SharedWorkItem) -> Unit)? = null,
     mediaPlayerDetailView: Boolean = false
 ) {
     val item = (data.workItems + data.archivedWorkItems).firstOrNull { it.id == itemId }
@@ -949,6 +952,16 @@ fun WatchWorkItemDetailScreen(
                     }
                 }
             } else {
+                if (!isDone && item.statusEnum() == WatchWorkStatus.PAUSED && onResetSession != null) {
+                    item(key = "item_paused_continue") {
+                        com.example.wear.ui.components.WatchPausedContinueRow(
+                            onContinueToday = { onContinueToday?.invoke(item) },
+                            onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
+                            onResetSession = { onResetSession(item) },
+                            showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                        )
+                    }
+                }
                 if (!isDone) {
                     val prevSlot = snap.previousSlot
                     if (!showMediaPlayer && prevSlot != null && onRewindPhase != null) {
@@ -1698,7 +1711,6 @@ fun WatchAppearanceScreen(
     shimmerLoadingEnabled: Boolean = true,
     cardTilt3dEnabled: Boolean = false,
     spotlightBeamStyle: com.example.wear.data.WatchSpotlightBeamStyle = com.example.wear.data.WatchSpotlightBeamStyle.BLINDING,
-    liquidGlassEdgesEnabled: Boolean = false,
     iridescentFoilEnabled: Boolean = false,
     taskDeletionEffect: com.example.shared.SharedTaskDeletionEffect = com.example.shared.SharedTaskDeletionEffect.SPARKS,
     breathingFocusOrbEnabled: Boolean = false,
@@ -1713,7 +1725,6 @@ fun WatchAppearanceScreen(
     onSetShimmerLoadingEnabled: (Boolean) -> Unit = {},
     onSetCardTilt3dEnabled: (Boolean) -> Unit = {},
     onSetSpotlightBeamStyle: (com.example.wear.data.WatchSpotlightBeamStyle) -> Unit = {},
-    onSetLiquidGlassEdgesEnabled: (Boolean) -> Unit = {},
     onSetIridescentFoilEnabled: (Boolean) -> Unit = {},
     onSetTaskDeletionEffect: (com.example.shared.SharedTaskDeletionEffect) -> Unit = {},
     onSetBreathingFocusOrbEnabled: (Boolean) -> Unit = {}
@@ -2054,35 +2065,10 @@ fun WatchAppearanceScreen(
 
             item(key = "app_phase2_header") {
                 Text(
-                    text = "ADVANCED SHADERS",
+                    text = "CARD FINISHES",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-                )
-            }
-
-            item(key = "app_liquid_glass_toggle") {
-                val supported = com.example.wear.ui.components.isWatchOpticalShaderSupported()
-                SwitchButton(
-                    checked = liquidGlassEdgesEnabled && supported,
-                    enabled = supported,
-                    onCheckedChange = { checked ->
-                        haptics.select()
-                        onSetLiquidGlassEdgesEnabled(checked)
-                    },
-                    transformation = rememberSurfaceTransformation(transformationSpec),
-                    modifier = Modifier
-                        .transformedHeight(this, transformationSpec)
-                        .fillMaxWidth()
-                        .testTag("watch_settings_liquid_glass"),
-                    label = { Text("Liquid glass edges", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
-                        Text(
-                            text = if (supported) "Edge refraction & rim" else "Needs Wear OS 4+",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 )
             }
 
@@ -2098,8 +2084,8 @@ fun WatchAppearanceScreen(
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_settings_iridescent_foil"),
-                    label = { Text("Iridescent foil", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text("Wrist-tilt metallic sheen", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    label = { Text("Card finishes", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Metal, dome & prism", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
             }
 
@@ -2122,7 +2108,7 @@ fun WatchAppearanceScreen(
                     label = { Text("Ember dissolve", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (isEmber) "Card burn on delete" else "Sparks on delete",
+                            text = if (isEmber) "Swirling flames" else "Sparks on delete",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
