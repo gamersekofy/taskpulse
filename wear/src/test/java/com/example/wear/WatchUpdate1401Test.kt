@@ -4,11 +4,13 @@ import android.content.Context
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.test.core.app.ApplicationProvider
+import com.example.shared.SharedTaskDeletionEffect
 import com.example.wear.data.WatchPreferencesStore
 import com.example.wear.data.WatchSpotlightBeamStyle
 import com.example.wear.ui.components.watchSpotlightBeamUniformsFor
 import com.example.wear.ui.theme.WatchHaptics
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +36,28 @@ class WatchUpdate1401Test {
     }
 
     @Test
+    fun watchPreferencesStore_defaultsPhase2EffectsOffAndPersistsChanges() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = WatchPreferencesStore(context)
+
+        assertFalse(store.preferences.value.liquidGlassEdgesEnabled)
+        assertFalse(store.preferences.value.iridescentFoilEnabled)
+        assertEquals(SharedTaskDeletionEffect.SPARKS, store.preferences.value.taskDeletionEffect)
+        assertFalse(store.preferences.value.breathingFocusOrbEnabled)
+
+        store.setLiquidGlassEdgesEnabled(true)
+        store.setIridescentFoilEnabled(true)
+        store.setTaskDeletionEffect(SharedTaskDeletionEffect.EMBER_DISSOLVE)
+        store.setBreathingFocusOrbEnabled(true)
+
+        val reloaded = WatchPreferencesStore(context)
+        assertTrue(reloaded.preferences.value.liquidGlassEdgesEnabled)
+        assertTrue(reloaded.preferences.value.iridescentFoilEnabled)
+        assertEquals(SharedTaskDeletionEffect.EMBER_DISSOLVE, reloaded.preferences.value.taskDeletionEffect)
+        assertTrue(reloaded.preferences.value.breathingFocusOrbEnabled)
+    }
+
+    @Test
     fun watchSpotlightBeamUniformsFor_matchesBlindingAndSoftStyles() {
         val blinding = watchSpotlightBeamUniformsFor(WatchSpotlightBeamStyle.BLINDING)
         val soft = watchSpotlightBeamUniformsFor(WatchSpotlightBeamStyle.SOFT)
@@ -46,18 +70,21 @@ class WatchUpdate1401Test {
     }
 
     @Test
-    fun watchHaptics_allEnvelopeMethodsExecuteSafelyWithoutCrashing() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val noopFeedback = object : HapticFeedback {
-            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+    fun watchHaptics_usesOriginalGentleSelectAndConfirmFeedback() {
+        val recorded = mutableListOf<HapticFeedbackType>()
+        val feedback = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                recorded.add(hapticFeedbackType)
+            }
         }
-        val haptics = WatchHaptics(feedback = noopFeedback, context = context)
+        val haptics = WatchHaptics(feedback = feedback)
 
-        haptics.spotlightSwell()
-        haptics.spotlightReveal()
-        haptics.focusStart()
-        haptics.focusPause()
-        haptics.celebration()
-        haptics.deleteSparks()
+        haptics.select()
+        haptics.confirm()
+
+        assertEquals(
+            listOf(HapticFeedbackType.TextHandleMove, HapticFeedbackType.LongPress),
+            recorded
+        )
     }
 }

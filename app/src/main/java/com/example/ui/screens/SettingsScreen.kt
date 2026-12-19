@@ -133,12 +133,18 @@ import com.example.settings.NfcRippleOrigin
 import com.example.settings.SpotlightBeamStyle
 import com.example.settings.UiDensityMode
 import com.example.settings.UserPreferences
+import com.example.shared.SharedTaskDeletionEffect
 import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.HdrDisplayCapability
 import com.example.ui.components.NfcRippleOriginPreviewCard
 import com.example.ui.components.RegisterWindowEscapeHandler
 import com.example.ui.components.SpotlightBeamPreviewCard
+import com.example.ui.components.TaskDeletionEffectPreviewCard
+import com.example.ui.components.isLiquidGlassSupported
+import com.example.ui.components.isOpticalShaderSupported
+import com.example.ui.components.isWindowBlurSupported
 import com.example.ui.components.queryHdrDisplayCapability
+import com.example.ui.components.rememberCrossWindowBlurEnabled
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.ExpressiveCloverShape
@@ -232,6 +238,11 @@ fun SettingsScreen(
     onSetSpotlightBeamStyle: (SpotlightBeamStyle) -> Unit = {},
     onSetHdrEffectsEnabled: (Boolean) -> Unit = {},
     onSetNfcRippleOrigin: (NfcRippleOrigin) -> Unit = {},
+    onSetLiquidGlassEdgesEnabled: (Boolean) -> Unit = {},
+    onSetIridescentFoilEnabled: (Boolean) -> Unit = {},
+    onSetTaskDeletionEffect: (SharedTaskDeletionEffect) -> Unit = {},
+    onSetBreathingFocusOrbEnabled: (Boolean) -> Unit = {},
+    onSetWindowBackdropBlurEnabled: (Boolean) -> Unit = {},
     onOpenNfcTags: () -> Unit = {},
     nfcTagCount: Int = 0,
     nfcStatusOverride: NfcHardwareStatus? = null,
@@ -555,6 +566,14 @@ fun SettingsScreen(
                                     haptics.select()
                                     onSetNfcRippleOrigin(it)
                                 },
+                                onSetLiquidGlassEdgesEnabled = onSetLiquidGlassEdgesEnabled,
+                                onSetIridescentFoilEnabled = onSetIridescentFoilEnabled,
+                                onSetTaskDeletionEffect = {
+                                    haptics.select()
+                                    onSetTaskDeletionEffect(it)
+                                },
+                                onSetBreathingFocusOrbEnabled = onSetBreathingFocusOrbEnabled,
+                                onSetWindowBackdropBlurEnabled = onSetWindowBackdropBlurEnabled,
                                 nfcStatus = nfcStatus,
                                 hdrCapability = hdrCapability,
                                 hasDndPolicyAccess = hasDndPolicyAccess,
@@ -788,6 +807,14 @@ fun SettingsScreen(
                                             haptics.select()
                                             onSetNfcRippleOrigin(it)
                                         },
+                                        onSetLiquidGlassEdgesEnabled = onSetLiquidGlassEdgesEnabled,
+                                        onSetIridescentFoilEnabled = onSetIridescentFoilEnabled,
+                                        onSetTaskDeletionEffect = {
+                                            haptics.select()
+                                            onSetTaskDeletionEffect(it)
+                                        },
+                                        onSetBreathingFocusOrbEnabled = onSetBreathingFocusOrbEnabled,
+                                        onSetWindowBackdropBlurEnabled = onSetWindowBackdropBlurEnabled,
                                         nfcStatus = nfcStatus,
                                         hdrCapability = hdrCapability,
                                         hasDndPolicyAccess = hasDndPolicyAccess,
@@ -1068,6 +1095,11 @@ private fun SettingsCategoryDetailView(
     onSetSpotlightBeamStyle: (SpotlightBeamStyle) -> Unit,
     onSetHdrEffectsEnabled: (Boolean) -> Unit,
     onSetNfcRippleOrigin: (NfcRippleOrigin) -> Unit,
+    onSetLiquidGlassEdgesEnabled: (Boolean) -> Unit,
+    onSetIridescentFoilEnabled: (Boolean) -> Unit,
+    onSetTaskDeletionEffect: (SharedTaskDeletionEffect) -> Unit,
+    onSetBreathingFocusOrbEnabled: (Boolean) -> Unit,
+    onSetWindowBackdropBlurEnabled: (Boolean) -> Unit,
     nfcStatus: NfcHardwareStatus,
     hdrCapability: HdrDisplayCapability,
     hasDndPolicyAccess: Boolean,
@@ -1400,6 +1432,156 @@ private fun SettingsCategoryDetailView(
                                                 else -> "From your NFC coil"
                                             },
                                             onClick = { onSetNfcRippleOrigin(NfcRippleOrigin.NFC_COIL) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    val liquidGlassSupported = remember { isLiquidGlassSupported() }
+                    val opticalShaderSupported = remember { isOpticalShaderSupported() }
+                    val windowBlurSupported = remember { isWindowBlurSupported() }
+                    val crossWindowBlurLive = rememberCrossWindowBlurEnabled()
+
+                    SettingsGroupSection(title = "Advanced Shaders & Glass") {
+                        Column(
+                            modifier = Modifier.testTag("settings_advanced_shaders_section"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            SettingsToggleRow(
+                                title = "Liquid glass edges",
+                                subtitle = if (liquidGlassSupported) {
+                                    "Refractive bevel on floating nav bar, FAB & sheets"
+                                } else {
+                                    "Requires Android 13 or later"
+                                },
+                                icon = Icons.Rounded.AutoFixHigh,
+                                iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                checked = preferences.liquidGlassEdgesEnabled && liquidGlassSupported,
+                                enabled = liquidGlassSupported,
+                                onCheckedChange = onSetLiquidGlassEdgesEnabled,
+                                position = SegmentPosition.TOP,
+                                switchTag = "settings_liquid_glass_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "Iridescent foil sheen",
+                                subtitle = if (opticalShaderSupported) {
+                                    "Alternating pearlescent & prismatic sheen on Focus & wallet cards"
+                                } else {
+                                    "Layered gradient sheen on Focus & wallet cards"
+                                },
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                checked = preferences.iridescentFoilEnabled,
+                                enabled = true,
+                                onCheckedChange = onSetIridescentFoilEnabled,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_iridescent_foil_switch"
+                            )
+                            SettingsToggleRow(
+                                title = "Breathing focus orb",
+                                subtitle = "Full-screen ambient SDR glow behind Focus timer",
+                                icon = Icons.Rounded.Gradient,
+                                iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                checked = preferences.breathingFocusOrbEnabled,
+                                enabled = true,
+                                onCheckedChange = onSetBreathingFocusOrbEnabled,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_breathing_orb_switch"
+                            )
+                            val windowBlurEnabled = windowBlurSupported && crossWindowBlurLive
+                            val windowBlurSubtitle = when {
+                                !windowBlurSupported -> "Requires Android 12 or later"
+                                !crossWindowBlurLive -> "Turned off by system settings or Battery Saver"
+                                else -> "True OS blur behind dialogs, sheets & Quick Add"
+                            }
+                            SettingsToggleRow(
+                                title = "Window backdrop blur",
+                                subtitle = windowBlurSubtitle,
+                                icon = Icons.Rounded.BlurOn,
+                                iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                checked = preferences.windowBackdropBlurEnabled && windowBlurEnabled,
+                                enabled = windowBlurEnabled,
+                                onCheckedChange = onSetWindowBackdropBlurEnabled,
+                                position = SegmentPosition.MIDDLE,
+                                switchTag = "settings_window_blur_switch"
+                            )
+                            Surface(
+                                shape = segmentShape(SegmentPosition.BOTTOM),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_task_deletion_effect_section")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Task deletion effect",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(
+                                                alpha = if (preferences.confettiAndSparksEnabled) 1f else 0.55f
+                                            )
+                                        )
+                                        Text(
+                                            text = when {
+                                                !preferences.confettiAndSparksEnabled ->
+                                                    "Turn on Confetti & sparks above to enable deletion effects"
+                                                !opticalShaderSupported ->
+                                                    "Ember dissolve requires Android 13 or later"
+                                                else ->
+                                                    "Choose how deleted task cards vanish"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    val sparksEnabled = preferences.confettiAndSparksEnabled
+                                    val emberEnabled = sparksEnabled && opticalShaderSupported
+                                    val effectiveDeletion = if (
+                                        preferences.taskDeletionEffect == SharedTaskDeletionEffect.EMBER_DISSOLVE &&
+                                        opticalShaderSupported
+                                    ) {
+                                        SharedTaskDeletionEffect.EMBER_DISSOLVE
+                                    } else {
+                                        SharedTaskDeletionEffect.SPARKS
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        TaskDeletionEffectPreviewCard(
+                                            effect = SharedTaskDeletionEffect.SPARKS,
+                                            selected = effectiveDeletion == SharedTaskDeletionEffect.SPARKS,
+                                            enabled = sparksEnabled,
+                                            subtitle = "Crisp radial burst",
+                                            reducedMotion = reducedMotion,
+                                            onClick = { onSetTaskDeletionEffect(SharedTaskDeletionEffect.SPARKS) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TaskDeletionEffectPreviewCard(
+                                            effect = SharedTaskDeletionEffect.EMBER_DISSOLVE,
+                                            selected = effectiveDeletion == SharedTaskDeletionEffect.EMBER_DISSOLVE,
+                                            enabled = emberEnabled,
+                                            subtitle = if (opticalShaderSupported) {
+                                                "Molten ash burn"
+                                            } else {
+                                                "Android 13+"
+                                            },
+                                            reducedMotion = reducedMotion,
+                                            onClick = { onSetTaskDeletionEffect(SharedTaskDeletionEffect.EMBER_DISSOLVE) },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }

@@ -241,7 +241,7 @@ internal fun WatchRandomTaskSpotlightOverlay(
                 }
             }
         }
-        if (reducedMotion) haptics.select() else haptics.spotlightSwell()
+        haptics.select()
         val totalMs = if (reducedMotion) WATCH_SPOTLIGHT_REDUCED_TOTAL_MS else WATCH_SPOTLIGHT_HOLD_TOTAL_MS
         launch { stageAlpha.animateTo(1f, tween(if (reducedMotion) 120 else 280)) }
         delay(if (reducedMotion) 40L else 210L)
@@ -258,7 +258,7 @@ internal fun WatchRandomTaskSpotlightOverlay(
         }
         if (!reducedMotion) {
             delay(170L)
-            haptics.spotlightReveal()
+            haptics.confirm()
             launch {
                 gleamProgress.animateTo(
                     1.6f,

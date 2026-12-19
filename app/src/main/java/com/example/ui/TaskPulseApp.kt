@@ -183,12 +183,17 @@ import com.example.nfc.resolveNfcRippleOrigin
 import com.example.settings.AppPreferencesStore
 import com.example.settings.UserPreferences
 import com.example.system.ShortcutCoordinator
+import com.example.shared.SharedOpticalSpecs
+import com.example.shared.SharedTaskDeletionEffect
 import com.example.ui.components.AuroraBackdropHost
+import com.example.ui.components.BreathingFocusOrbBackdrop
 import com.example.ui.components.CollapsingTitleTopBar
+import com.example.ui.components.EmberDissolveOverlay
 import com.example.ui.components.FocusTaskWalletOverlay
 import com.example.ui.components.GoogleProfileAvatar
 import com.example.ui.components.InstallWindowEscapeHost
 import com.example.ui.components.LocalCollapsingTopBarScrollBehavior
+import com.example.ui.components.LocalEmberDissolveController
 import com.example.ui.components.LocalHapticsEnabled
 import com.example.ui.components.LocalVisualEffectsConfig
 import com.example.ui.components.LocalWindowEscapeRegistry
@@ -204,13 +209,17 @@ import com.example.ui.components.TaskPulseLoadingSkeleton
 import com.example.ui.components.VisualEffectsConfig
 import com.example.ui.components.WorkItemBoundsRegistry
 import com.example.ui.components.bouncyPressScale
+import com.example.ui.components.isLiquidGlassSupported
+import com.example.ui.components.liquidGlassRim
 import com.example.ui.components.rememberCookieFabRotation
+import com.example.ui.components.rememberEmberDissolveController
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.components.rememberParticleBurstController
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.components.rememberWindowEscapeRegistry
 import com.example.ui.theme.ExpressiveCookieShape
 import com.example.ui.theme.FrauncesDisplayFamily
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.NfcTagManagerScreen
 import com.example.ui.screens.ProjectsScreen
@@ -373,6 +382,11 @@ private fun AuthenticatedTaskPulse(
         userPrefs.spotlightBeamStyle,
         userPrefs.hdrEffectsEnabled,
         userPrefs.nfcRippleOrigin,
+        userPrefs.liquidGlassEdgesEnabled,
+        userPrefs.iridescentFoilEnabled,
+        userPrefs.taskDeletionEffect,
+        userPrefs.breathingFocusOrbEnabled,
+        userPrefs.windowBackdropBlurEnabled,
         reducedMotion
     ) {
         VisualEffectsConfig(
@@ -384,11 +398,17 @@ private fun AuthenticatedTaskPulse(
             reducedMotion = reducedMotion,
             spotlightBeamStyle = userPrefs.spotlightBeamStyle,
             hdrEffectsEnabled = userPrefs.hdrEffectsEnabled,
-            nfcRippleOrigin = userPrefs.nfcRippleOrigin
+            nfcRippleOrigin = userPrefs.nfcRippleOrigin,
+            liquidGlassEdges = userPrefs.liquidGlassEdgesEnabled,
+            iridescentFoil = userPrefs.iridescentFoilEnabled,
+            taskDeletionEffect = userPrefs.taskDeletionEffect,
+            breathingFocusOrb = userPrefs.breathingFocusOrbEnabled,
+            windowBackdropBlur = userPrefs.windowBackdropBlurEnabled
         )
     }
     val boundsRegistry = remember { WorkItemBoundsRegistry() }
     val particleController = rememberParticleBurstController()
+    val emberDissolveController = rememberEmberDissolveController()
     val windowEscapeRegistry = rememberWindowEscapeRegistry()
     var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
     var spotlightPick by remember { mutableStateOf<Pair<WorkItem, List<WorkItem>>?>(null) }
@@ -404,6 +424,7 @@ private fun AuthenticatedTaskPulse(
     var nfcInitialProject by remember { mutableStateOf<Project?>(null) }
     var activeNfcRipple by remember { mutableStateOf<NfcRippleEvent?>(null) }
     var activeNfcRippleProgress by remember { mutableFloatStateOf(0f) }
+    var quickCaptureBlurProgress by remember { mutableFloatStateOf(0f) }
     val pendingEditorDndEnabled = remember { mutableStateOf(false) }
 
     LaunchedEffect(nfcRepository, user.uid) {
@@ -420,6 +441,7 @@ private fun AuthenticatedTaskPulse(
         LocalHapticsEnabled provides userPrefs.hapticsEnabled,
         LocalVisualEffectsConfig provides visualEffects,
         LocalWorkItemBoundsRegistry provides boundsRegistry,
+        LocalEmberDissolveController provides emberDissolveController,
         LocalWindowEscapeRegistry provides windowEscapeRegistry
     ) {
         val haptics = rememberExpressiveHaptics()
@@ -1198,13 +1220,19 @@ private fun AuthenticatedTaskPulse(
                                     )
                                     .testTag("main_fab")
                             ) {
+                                val railLiquidGlass = visualEffects.liquidGlassEdges && isLiquidGlassSupported()
                                 Surface(
                                     shape = ExpressiveCookieShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shadowElevation = 6.dp,
+                                    color = if (railLiquidGlass) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    shadowElevation = if (railLiquidGlass) 2.dp else 6.dp,
                                     modifier = Modifier
                                         .size(58.dp)
                                         .graphicsLayer { rotationZ = shellRotation }
+                                        .liquidGlassRim(cornerRadius = 26.dp, enabled = railLiquidGlass, intensity = 1.15f)
                                 ) {}
                                 Icon(
                                     imageVector = actionIcon,
@@ -1552,6 +1580,13 @@ private fun AuthenticatedTaskPulse(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(
+                if (quickCaptureBlurProgress > 0.01f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Modifier.blur(radius = (18f * quickCaptureBlurProgress).dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                } else {
+                    Modifier
+                }
+            )
             .nfcRippleContentRefraction(
                 event = activeNfcRipple,
                 progress = activeNfcRippleProgress,
@@ -1560,6 +1595,25 @@ private fun AuthenticatedTaskPulse(
     ) {
     AuroraBackdropHost(
         enabled = visualEffects.auroraBackdrop,
+        reducedMotion = reducedMotion,
+        modifier = Modifier.fillMaxSize()
+    )
+    val orbItem = runningItem ?: successData?.workItems?.firstOrNull {
+        it.statusEnum == WorkStatus.PAUSED && it.id == selectedFocusItemId
+    } ?: successData?.workItems?.firstOrNull { it.statusEnum == WorkStatus.PAUSED }
+    val orbSnap = orbItem?.computePomodoroSnapshot(nowMillis)
+    val orbState = SharedOpticalSpecs.resolveOrbState(
+        hasActiveOrPaused = orbItem != null,
+        isRunning = orbItem?.statusEnum == WorkStatus.IN_PROGRESS,
+        isBreakPhase = orbSnap?.currentPhase == PomodoroPhase.BREAK,
+        isOvertime = (orbSnap?.overtimeSeconds ?: 0L) > 0L
+    )
+    val orbAccent = orbItem?.let { successData?.projectFor(it.projectId)?.accent?.vibrantColor(LocalIsDarkTheme.current) }
+    BreathingFocusOrbBackdrop(
+        orbState = orbState,
+        visible = currentDestination == PulseDestination.FOCUS && !showSettings && !showFocusWallet && !isSearchActive,
+        enabled = visualEffects.breathingFocusOrb,
+        projectAccent = orbAccent,
         reducedMotion = reducedMotion,
         modifier = Modifier.fillMaxSize()
     )
@@ -1620,7 +1674,8 @@ private fun AuthenticatedTaskPulse(
         )
     } else {
         val navBackdropLayer = rememberGraphicsLayer()
-        val canBlurBackdrop = userPrefs.floatingNavBarBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !showFocusWallet
+        val liquidGlassNavActive = visualEffects.liquidGlassEdges && isLiquidGlassSupported()
+        val canBlurBackdrop = userPrefs.floatingNavBarBlur && !liquidGlassNavActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !showFocusWallet
         var rootHeightPx by remember { mutableIntStateOf(0) }
         var navOverlayHeightPx by remember { mutableIntStateOf(0) }
         val surfaceTint = MaterialTheme.colorScheme.background
@@ -1877,23 +1932,45 @@ private fun AuthenticatedTaskPulse(
 
     pendingDeleteWorkItem?.let { itemToDelete ->
         val projectName = successData?.projectNameFor(itemToDelete.projectId).orEmpty()
+        val dissolveCardColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        val dissolveCornerPx = with(LocalDensity.current) { 24.dp.toPx() }
         DeleteWorkItemExpressiveDialog(
             item = itemToDelete,
             projectName = projectName,
             onDismiss = { pendingDeleteWorkItem = null },
             onConfirmDelete = {
-                haptics.deleteSparks()
-                val sparkOrigin = if (visualEffects.confettiAndSparks && !reducedMotion) {
-                    val rect = boundsRegistry.get(itemToDelete.id)
-                    if (rect != null && rootSizePx.width > 0 && rootSizePx.height > 0) {
+                val useEmber = visualEffects.confettiAndSparks &&
+                    visualEffects.taskDeletionEffect == SharedTaskDeletionEffect.EMBER_DISSOLVE
+                if (useEmber) {
+                    haptics.emberDissolve()
+                } else {
+                    haptics.deleteSparks()
+                }
+                val itemRect = boundsRegistry.get(itemToDelete.id)
+                val sparkOrigin = if (visualEffects.confettiAndSparks && !reducedMotion && !useEmber) {
+                    if (itemRect != null && rootSizePx.width > 0 && rootSizePx.height > 0) {
                         NormalizedRect(
-                            left = rect.left / rootSizePx.width,
-                            top = rect.top / rootSizePx.height,
-                            right = rect.right / rootSizePx.width,
-                            bottom = rect.bottom / rootSizePx.height
+                            left = itemRect.left / rootSizePx.width,
+                            top = itemRect.top / rootSizePx.height,
+                            right = itemRect.right / rootSizePx.width,
+                            bottom = itemRect.bottom / rootSizePx.height
                         )
                     } else {
                         NormalizedRect.CenterCard
+                    }
+                } else {
+                    null
+                }
+                val emberRect = if (useEmber) {
+                    itemRect ?: if (rootSizePx.width > 0 && rootSizePx.height > 0) {
+                        androidx.compose.ui.geometry.Rect(
+                            left = rootSizePx.width * 0.12f,
+                            top = rootSizePx.height * 0.38f,
+                            right = rootSizePx.width * 0.88f,
+                            bottom = rootSizePx.height * 0.56f
+                        )
+                    } else {
+                        null
                     }
                 } else {
                     null
@@ -1903,7 +1980,16 @@ private fun AuthenticatedTaskPulse(
                     inspectingWorkItemId = null
                 }
                 pendingDeleteWorkItem = null
-                if (sparkOrigin != null) {
+                if (emberRect != null) {
+                    scope.launch {
+                        delay(40L)
+                        emberDissolveController.trigger(
+                            boundsInRoot = emberRect,
+                            cardColor = dissolveCardColor,
+                            cornerRadiusPx = dissolveCornerPx
+                        )
+                    }
+                } else if (sparkOrigin != null) {
                     scope.launch {
                         delay(90L)
                         particleController.emitDeleteSparks(sparkOrigin)
@@ -1936,7 +2022,8 @@ private fun AuthenticatedTaskPulse(
                 pendingWorkItemDraft = draft
                 defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
                 showWorkItemEditor = true
-            }
+            },
+            onBackdropBlurProgress = { quickCaptureBlurProgress = it }
         )
     }
 
@@ -2010,6 +2097,11 @@ private fun AuthenticatedTaskPulse(
             onSetSpotlightBeamStyle = { style -> scope.launch { prefsStore.setSpotlightBeamStyle(style) } },
             onSetHdrEffectsEnabled = { enabled -> scope.launch { prefsStore.setHdrEffectsEnabled(enabled) } },
             onSetNfcRippleOrigin = { origin -> scope.launch { prefsStore.setNfcRippleOrigin(origin) } },
+            onSetLiquidGlassEdgesEnabled = { enabled -> scope.launch { prefsStore.setLiquidGlassEdgesEnabled(enabled) } },
+            onSetIridescentFoilEnabled = { enabled -> scope.launch { prefsStore.setIridescentFoilEnabled(enabled) } },
+            onSetTaskDeletionEffect = { effect -> scope.launch { prefsStore.setTaskDeletionEffect(effect) } },
+            onSetBreathingFocusOrbEnabled = { enabled -> scope.launch { prefsStore.setBreathingFocusOrbEnabled(enabled) } },
+            onSetWindowBackdropBlurEnabled = { enabled -> scope.launch { prefsStore.setWindowBackdropBlurEnabled(enabled) } },
             onOpenNfcTags = {
                 if (deviceHasNfc) {
                     nfcInitialItem = null
@@ -2096,6 +2188,10 @@ private fun AuthenticatedTaskPulse(
     ParticleOverlay(
         controller = particleController,
         enabled = visualEffects.confettiAndSparks && !reducedMotion,
+        modifier = Modifier.fillMaxSize()
+    )
+    EmberDissolveOverlay(
+        controller = emberDissolveController,
         modifier = Modifier.fillMaxSize()
     )
     }

@@ -55,6 +55,7 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.minimumInteractiveComponentSize
 import androidx.wear.compose.material3.ripple
+import com.example.shared.SharedFoilFinish
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
@@ -75,14 +76,18 @@ internal val WatchWalletBreakTint = Color(0xFFB5EBD5)
 internal val WatchWalletBreakInk = Color(0xFF0A6847)
 internal val WatchWalletOvertimeInk = Color(0xFF9E1B1B)
 
+internal fun watchWalletCardStyleIndexFor(
+    candidates: List<SharedWorkItem>,
+    item: SharedWorkItem
+): Int {
+    val idx = candidates.indexOfFirst { it.id == item.id }
+    return if (idx >= 0) watchWalletCardStyleIndex(idx) else watchWalletCardStyleIndex(item.id.hashCode())
+}
+
 internal fun watchWalletCardStyleFor(
     candidates: List<SharedWorkItem>,
     item: SharedWorkItem
-): WatchWalletCardStyle {
-    val idx = candidates.indexOfFirst { it.id == item.id }
-    val styleIdx = if (idx >= 0) watchWalletCardStyleIndex(idx) else watchWalletCardStyleIndex(item.id.hashCode())
-    return WatchWalletCardStyles[styleIdx]
-}
+): WatchWalletCardStyle = WatchWalletCardStyles[watchWalletCardStyleIndexFor(candidates, item)]
 
 /**
  * Unified compact wallet-styled Focus hero card for Wear OS covering idle, running, and paused
@@ -112,9 +117,17 @@ internal fun WatchWalletHeroCard(
     val staticSnap = remember(item) { item.snapshot(0L) }
     val isBreak = isActiveOrPaused && staticSnap.currentPhase == "BREAK"
 
-    val baseStyle = remember(focusCandidates, item.id) {
-        watchWalletCardStyleFor(focusCandidates, item)
+    val effects = LocalWatchVisualEffectsConfig.current
+    val foilTilt by rememberWatchFoilTiltState(
+        enabled = effects.iridescentFoil,
+        reducedMotion = effects.reducedMotion,
+        isAmbient = effects.isAmbient
+    )
+    val baseStyleIdx = remember(focusCandidates, item.id) {
+        watchWalletCardStyleIndexFor(focusCandidates, item)
     }
+    val baseStyle = WatchWalletCardStyles[baseStyleIdx]
+    val foilFinish = remember(baseStyleIdx) { SharedFoilFinish.forCardStyleIndex(baseStyleIdx) }
     val cardBg by animateColorAsState(
         targetValue = if (isBreak) lerp(baseStyle.background, WatchWalletBreakTint, 0.34f) else baseStyle.background,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -158,6 +171,7 @@ internal fun WatchWalletHeroCard(
                 .fillMaxWidth()
                 .zIndex(2f)
                 .watchCardTilt3d(maxDegrees = 3.2f, shape = cardShape)
+                .watchIridescentFoilSheen(finish = foilFinish, tilt = foilTilt, cornerRadius = 24.dp)
                 .testTag(if (isActiveOrPaused) "watch_active_wallet_card" else "watch_idle_hero_card")
         ) {
             Box(
@@ -172,7 +186,14 @@ internal fun WatchWalletHeroCard(
                         fontWeight = FontWeight.Bold,
                         fontSize = (baseStyle.watermarkSizeSp * 1.15f).sp,
                         lineHeight = (baseStyle.watermarkSizeSp * 1.18f).sp,
-                        color = cardInk.copy(alpha = if (isActiveOrPaused) 0.065f else 0.105f)
+                        color = cardInk.copy(
+                            alpha = when {
+                                effects.iridescentFoil && isActiveOrPaused -> 0.056f
+                                effects.iridescentFoil -> 0.090f
+                                isActiveOrPaused -> 0.065f
+                                else -> 0.105f
+                            }
+                        )
                     ),
                     maxLines = 1,
                     softWrap = false,
@@ -396,9 +417,10 @@ internal fun WatchWalletHeroCard(
 
         if (peekCandidates.isNotEmpty()) {
             val nextCandidate = peekCandidates.first()
-            val nextStyle = remember(focusCandidates, nextCandidate.id) {
-                watchWalletCardStyleFor(focusCandidates, nextCandidate)
+            val nextStyleIdx = remember(focusCandidates, nextCandidate.id) {
+                watchWalletCardStyleIndexFor(focusCandidates, nextCandidate)
             }
+            val nextStyle = WatchWalletCardStyles[nextStyleIdx]
             val tuckPx = 14.dp
             Box(
                 modifier = Modifier
@@ -414,6 +436,12 @@ internal fun WatchWalletHeroCard(
                     }
                     .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
                     .background(nextStyle.background)
+                    .watchIridescentFoilSheen(
+                        finish = SharedFoilFinish.forCardStyleIndex(nextStyleIdx),
+                        tilt = foilTilt,
+                        cornerRadius = 18.dp,
+                        strength = 0.72f
+                    )
                     .border(
                         width = 1.dp,
                         color = nextStyle.ink.copy(alpha = 0.14f),

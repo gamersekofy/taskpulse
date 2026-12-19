@@ -81,7 +81,9 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         WorkSessionNotificationHelper.ensureChannel(this)
-        handleLaunchIntent(intent)
+        if (!shouldIgnoreLaunchIntent(intent, isActivityRecreated = savedInstanceState != null)) {
+            handleLaunchIntent(intent)
+        }
         setContent {
             val prefsStore = remember { AppPreferencesStore(applicationContext) }
             val userPrefs by prefsStore.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
@@ -184,6 +186,7 @@ class MainActivity : ComponentActivity() {
             if (payload != null) {
                 pendingLaunchRoute = AppLaunchRoute.NfcAction(payload, System.nanoTime())
             }
+            consumeIntent()
             return
         }
 
@@ -231,6 +234,16 @@ class MainActivity : ComponentActivity() {
                     ?.cancel(PhoneWearSyncManager.WATCH_AUTH_NOTIFICATION_ID)
             }
         }
+        consumeIntent()
+    }
+
+    private fun consumeIntent() {
+        setIntent(
+            Intent(this, javaClass).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+        )
     }
 
     companion object {
@@ -248,4 +261,10 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_AUTO_START = "extra_auto_start"
         const val EXTRA_PROJECT_ID = "extra_project_id"
     }
+}
+
+internal fun shouldIgnoreLaunchIntent(intent: Intent?, isActivityRecreated: Boolean): Boolean {
+    if (intent == null) return true
+    if (isActivityRecreated) return true
+    return (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
 }

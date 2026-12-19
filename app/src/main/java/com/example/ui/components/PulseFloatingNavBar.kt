@@ -79,6 +79,8 @@ fun PulseFloatingNavBar(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
+    val effects = LocalVisualEffectsConfig.current
+    val liquidGlass = effects.liquidGlassEdges && isLiquidGlassSupported()
     val insets = WindowInsets.navigationBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
@@ -94,34 +96,51 @@ fun PulseFloatingNavBar(
     ) {
         Surface(
             shape = CircleShape,
-            color = if (useBlur) {
-                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
+            color = when {
+                liquidGlass -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+                useBlur -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
             },
-            border = if (useBlur) {
-                BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f))
-            } else {
-                null
+            border = when {
+                liquidGlass -> null
+                useBlur -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f))
+                else -> null
             },
-            shadowElevation = if (useBlur) 0.dp else 6.dp,
-            tonalElevation = if (useBlur) 0.dp else 2.dp,
+            shadowElevation = if (useBlur || liquidGlass) 0.dp else 6.dp,
+            tonalElevation = if (useBlur || liquidGlass) 0.dp else 2.dp,
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 60.dp)
+                .liquidGlassRim(cornerRadius = 32.dp, enabled = liquidGlass, intensity = 1.05f)
                 .testTag("floating_nav_bar")
         ) {
-            SlidingNavTabsRow(
-                destinations = destinations,
-                currentDestination = currentDestination,
-                onSelectDestination = { dest ->
-                    haptics.navTap(isReselect = currentDestination == dest)
-                    onSelectDestination(dest)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (liquidGlass) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .liquidGlassBackingLayer(
+                                cornerRadius = 32.dp,
+                                enabled = true,
+                                rimWidth = 16.dp,
+                                refraction = 5.dp
+                            )
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.28f))
+                    )
+                }
+                SlidingNavTabsRow(
+                    destinations = destinations,
+                    currentDestination = currentDestination,
+                    liquidGlass = liquidGlass,
+                    onSelectDestination = { dest ->
+                        haptics.navTap(isReselect = currentDestination == dest)
+                        onSelectDestination(dest)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                )
+            }
         }
 
         if (showActionButton) {
@@ -148,11 +167,16 @@ fun PulseFloatingNavBar(
             ) {
                 Surface(
                     shape = ExpressiveCookieShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = if (useBlur) 0.dp else 6.dp,
+                    color = if (liquidGlass) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    shadowElevation = if (useBlur || liquidGlass) 0.dp else 6.dp,
                     modifier = Modifier
                         .size(58.dp)
                         .graphicsLayer { rotationZ = shellRotation }
+                        .liquidGlassRim(cornerRadius = 26.dp, enabled = liquidGlass, intensity = 1.15f)
                 ) {}
                 Icon(
                     imageVector = if (isQuickCaptureAction) Icons.Rounded.Bolt else Icons.Rounded.Add,
@@ -173,12 +197,17 @@ private const val INDICATOR_LAYOUT_ID = "sliding_nav_indicator"
 private fun SlidingNavTabsRow(
     destinations: List<PulseDestination>,
     currentDestination: PulseDestination,
+    liquidGlass: Boolean,
     onSelectDestination: (PulseDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (destinations.isEmpty()) return
     val selectedIndex = destinations.indexOf(currentDestination).coerceAtLeast(0)
-    val pillColor = MaterialTheme.colorScheme.primaryContainer
+    val pillColor = if (liquidGlass) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.86f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
     val activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer
     val inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -216,6 +245,7 @@ private fun SlidingNavTabsRow(
                     .layoutId(INDICATOR_LAYOUT_ID)
                     .clip(CircleShape)
                     .background(pillColor)
+                    .liquidGlassRim(cornerRadius = 24.dp, enabled = liquidGlass, intensity = 0.9f)
                     .testTag("floating_nav_sliding_pill")
             )
             destinations.forEachIndexed { idx, dest ->

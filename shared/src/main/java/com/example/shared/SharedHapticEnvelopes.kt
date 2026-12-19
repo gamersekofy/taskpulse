@@ -87,6 +87,20 @@ object SharedHapticEnvelopes {
         SharedHapticEnvelopePoint(0.0f, 0.30f, 50L)
     )
 
+    /** Longer, softer crackling fade matching the ~1.05s AGSL ember burn-front on mobile. */
+    val EmberDissolve: List<SharedHapticEnvelopePoint> = listOf(
+        SharedHapticEnvelopePoint(0.42f, 0.62f, 55L),
+        SharedHapticEnvelopePoint(0.26f, 0.78f, 45L),
+        SharedHapticEnvelopePoint(0.50f, 0.84f, 28L),
+        SharedHapticEnvelopePoint(0.18f, 0.56f, 110L),
+        SharedHapticEnvelopePoint(0.36f, 0.74f, 26L),
+        SharedHapticEnvelopePoint(0.12f, 0.42f, 145L),
+        SharedHapticEnvelopePoint(0.24f, 0.62f, 24L),
+        SharedHapticEnvelopePoint(0.08f, 0.30f, 170L),
+        SharedHapticEnvelopePoint(0.14f, 0.48f, 22L),
+        SharedHapticEnvelopePoint(0.0f, 0.14f, 220L)
+    )
+
     /** Staggered (scale, delayMs) flutters used by API 30+ Composition fallbacks for confetti. */
     val CelebrationFlutterTaps: List<Pair<Float, Int>> = listOf(
         0.58f to 140,

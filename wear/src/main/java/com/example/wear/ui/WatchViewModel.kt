@@ -124,6 +124,18 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     fun setSpotlightBeamStyle(style: com.example.wear.data.WatchSpotlightBeamStyle) =
         preferencesStore.setSpotlightBeamStyle(style)
 
+    fun setLiquidGlassEdgesEnabled(enabled: Boolean) =
+        preferencesStore.setLiquidGlassEdgesEnabled(enabled)
+
+    fun setIridescentFoilEnabled(enabled: Boolean) =
+        preferencesStore.setIridescentFoilEnabled(enabled)
+
+    fun setTaskDeletionEffect(effect: com.example.shared.SharedTaskDeletionEffect) =
+        preferencesStore.setTaskDeletionEffect(effect)
+
+    fun setBreathingFocusOrbEnabled(enabled: Boolean) =
+        preferencesStore.setBreathingFocusOrbEnabled(enabled)
+
     fun setKeepOverdueOnOriginalDate(enabled: Boolean) {
         val currentHideFocus = preferencesStore.preferences.value.hideOverdueInFocusSwitcher
         coordinator.updateOverdueSettings(

@@ -1,11 +1,6 @@
 package com.example.wear.ui.theme
 
 import android.content.Context
-import android.os.Build
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,8 +9,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import com.example.shared.SharedHapticEnvelopePoint
-import com.example.shared.SharedHapticEnvelopes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -413,68 +406,8 @@ fun watchCountdownLargeStyle(): TextStyle {
 }
 
 class WatchHaptics(
-    private val feedback: HapticFeedback,
-    private val context: Context? = null
+    private val feedback: HapticFeedback
 ) {
-    private fun resolveVibrator(): Vibrator? = runCatching {
-        val ctx = context ?: return null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
-    }.getOrNull()
-
-    private fun vibrateTouch(vibrator: Vibrator, effect: VibrationEffect) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(effect)
-        }
-    }
-
-    private fun playEnvelope(
-        initialSharpness: Float,
-        points: List<SharedHapticEnvelopePoint>,
-        fallbackComposition: (Vibrator) -> VibrationEffect?,
-        legacyFallback: () -> Unit
-    ) {
-        val vibrator = resolveVibrator()
-        if (vibrator != null && vibrator.hasVibrator()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-                val played = runCatching {
-                    if (vibrator.areEnvelopeEffectsSupported() && points.isNotEmpty()) {
-                        val builder = VibrationEffect.BasicEnvelopeBuilder()
-                            .setInitialSharpness(initialSharpness.coerceIn(0f, 1f))
-                        points.forEach { pt ->
-                            builder.addControlPoint(
-                                pt.intensity.coerceIn(0f, 1f),
-                                pt.sharpness.coerceIn(0f, 1f),
-                                pt.durationMs.coerceAtLeast(1L)
-                            )
-                        }
-                        vibrateTouch(vibrator, builder.build())
-                        true
-                    } else {
-                        false
-                    }
-                }.getOrDefault(false)
-                if (played) return
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val played = runCatching {
-                    val effect = fallbackComposition(vibrator) ?: return@runCatching false
-                    vibrateTouch(vibrator, effect)
-                    true
-                }.getOrDefault(false)
-                if (played) return
-            }
-        }
-        legacyFallback()
-    }
-
     fun select() {
         feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
@@ -482,139 +415,12 @@ class WatchHaptics(
     fun confirm() {
         feedback.performHapticFeedback(HapticFeedbackType.LongPress)
     }
-
-    /** Gentle rising optical swell when the random-task spotlight cone opens. */
-    fun spotlightSwell() = playEnvelope(
-        initialSharpness = 0.20f,
-        points = SharedHapticEnvelopes.SpotlightSwell,
-        fallbackComposition = { v ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE)
-            ) {
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.52f)
-                    .compose()
-            } else null
-        },
-        legacyFallback = { select() }
-    )
-
-    /** Crisp peak detent as the chosen spotlight card lands in view. */
-    fun spotlightReveal() = playEnvelope(
-        initialSharpness = 0.55f,
-        points = SharedHapticEnvelopes.SpotlightReveal,
-        fallbackComposition = { v ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                v.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_CLICK,
-                    VibrationEffect.Composition.PRIMITIVE_TICK
-                )
-            ) {
-                val b = VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.92f)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_THUD)
-                ) {
-                    b.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.65f, 36)
-                }
-                b.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f, 52)
-                b.compose()
-            } else null
-        },
-        legacyFallback = { confirm() }
-    )
-
-    /** Grounded rising pulse when launching a Pomodoro focus session. */
-    fun focusStart() = playEnvelope(
-        initialSharpness = 0.30f,
-        points = SharedHapticEnvelopes.FocusStart,
-        fallbackComposition = { v ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
-            ) {
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.90f)
-                    .compose()
-            } else null
-        },
-        legacyFallback = { confirm() }
-    )
-
-    /** Soft downward settle when pausing a focus session. */
-    fun focusPause() = playEnvelope(
-        initialSharpness = 0.45f,
-        points = SharedHapticEnvelopes.FocusPause,
-        fallbackComposition = { v ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL)
-            ) {
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, 0.58f)
-                    .compose()
-            } else null
-        },
-        legacyFallback = { select() }
-    )
-
-    /** Falling-confetti celebration (~1.6s): pop + sparkle burst + tapering flutter ticks. */
-    fun celebration() = playEnvelope(
-        initialSharpness = 0.44f,
-        points = SharedHapticEnvelopes.Celebration,
-        fallbackComposition = { v ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                v.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
-                    VibrationEffect.Composition.PRIMITIVE_CLICK,
-                    VibrationEffect.Composition.PRIMITIVE_TICK
-                )
-            ) {
-                val hasLowTick = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
-                val builder = VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.56f)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.96f, 40)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.74f, 105)
-                SharedHapticEnvelopes.CelebrationFlutterTaps.forEachIndexed { idx, (scale, delayMs) ->
-                    val primitive = if (hasLowTick && idx >= 3) {
-                        VibrationEffect.Composition.PRIMITIVE_LOW_TICK
-                    } else {
-                        VibrationEffect.Composition.PRIMITIVE_TICK
-                    }
-                    builder.addPrimitive(primitive, scale.coerceIn(0f, 1f), delayMs)
-                }
-                builder.compose()
-            } else null
-        },
-        legacyFallback = { confirm() }
-    )
-
-    /** Sharp crackling burst-decay matching deletion sparks. */
-    fun deleteSparks() = playEnvelope(
-        initialSharpness = 0.85f,
-        points = SharedHapticEnvelopes.DeleteSparks,
-        fallbackComposition = { v ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                v.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_CLICK,
-                    VibrationEffect.Composition.PRIMITIVE_LOW_TICK
-                )
-            ) {
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.88f)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.52f, 28)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.30f, 34)
-                    .compose()
-            } else null
-        },
-        legacyFallback = { confirm() }
-    )
 }
 
 @Composable
 fun rememberWatchHaptics(): WatchHaptics {
     val haptic = LocalHapticFeedback.current
-    val context = LocalContext.current
-    return remember(haptic, context) { WatchHaptics(haptic, context) }
+    return remember(haptic) { WatchHaptics(haptic) }
 }
 
 @Composable

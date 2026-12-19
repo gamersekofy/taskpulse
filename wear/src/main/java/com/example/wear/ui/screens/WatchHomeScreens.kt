@@ -108,6 +108,8 @@ import com.example.wear.ui.rememberNow
 import com.example.wear.ui.WatchListDefaults
 import com.example.wear.ui.rememberRotaryFocusRequester
 import com.example.wear.ui.rotaryScrollableList
+import com.example.shared.SharedOpticalSpecs
+import com.example.wear.ui.components.WatchBreathingFocusOrbBackdrop
 import com.example.wear.ui.components.WatchGlowingProgressRing
 import com.example.wear.ui.components.WatchLinearProgressBar
 import com.example.wear.ui.components.WatchOverdueChip
@@ -118,6 +120,8 @@ import com.example.wear.ui.components.WatchShimmerSkeleton
 import com.example.wear.ui.components.WatchWalletCardStyles
 import com.example.wear.ui.components.WatchWalletHeroCard
 import com.example.wear.ui.components.WatchWalletTaskCard
+import com.example.wear.ui.components.rememberWatchFoilTiltState
+import com.example.wear.ui.components.watchLiquidGlassRim
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.formatWatchWalletExpiryTag
 import com.example.wear.ui.components.rememberSurfaceTransformation
@@ -208,6 +212,7 @@ fun WatchFocusPage(
                 },
                 colors = ButtonDefaults.buttonColors(),
                 modifier = Modifier
+                    .watchLiquidGlassRim(cornerRadius = 24.dp, intensity = 1.0f)
                     .testTag("watch_settings_button")
                     .scrollable(
                         listState,
@@ -238,15 +243,31 @@ fun WatchFocusPage(
         val effects = LocalWatchVisualEffectsConfig.current
         val displayHero = activeItem ?: heroCandidate
         val secondaryItemHorizontalPad = 0.dp
-        TransformingLazyColumn(
-            state = listState,
-            contentPadding = WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding),
-            modifier = Modifier
-                .fillMaxSize()
-                // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
-                .clipToBounds()
-                .rotaryScrollableList(listState, rotaryFocusRequester)
-        ) {
+        val orbItem = activeItem ?: data.pausedItem
+        val orbSnap = orbItem?.snapshot(0L)
+        val orbState = SharedOpticalSpecs.resolveOrbState(
+            hasActiveOrPaused = orbItem != null,
+            isRunning = orbItem?.statusEnum() == WatchWorkStatus.IN_PROGRESS,
+            isBreakPhase = orbSnap?.currentPhase == "BREAK",
+            isOvertime = (orbSnap?.overtimeSeconds ?: 0L) > 0L
+        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            WatchBreathingFocusOrbBackdrop(
+                orbState = orbState,
+                enabled = effects.breathingFocusOrb,
+                isAmbient = effects.isAmbient,
+                reducedMotion = effects.reducedMotion,
+                modifier = Modifier.matchParentSize()
+            )
+            TransformingLazyColumn(
+                state = listState,
+                contentPadding = WatchListDefaults.edgeAwareContentPaddingForEdgeButton(contentPadding),
+                modifier = Modifier
+                    .fillMaxSize()
+                    // Clip to scaffold bounds so scrolled-out items do not overlap elements above.
+                    .clipToBounds()
+                    .rotaryScrollableList(listState, rotaryFocusRequester)
+            ) {
             if (activeItem == null && data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
                 item(key = "setup_banner") {
                     WatchUnlinkedBannerCard(
@@ -377,6 +398,7 @@ fun WatchFocusPage(
                     )
                 }
             }
+        }
         }
     }
     }
@@ -895,6 +917,12 @@ fun WatchFocusSwitcherScreen(
     onPickRandom: ((SharedWorkItem, List<SharedWorkItem>) -> Unit)? = null
 ) {
     val haptics = rememberWatchHaptics()
+    val effects = LocalWatchVisualEffectsConfig.current
+    val foilTilt by rememberWatchFoilTiltState(
+        enabled = effects.iridescentFoil,
+        reducedMotion = effects.reducedMotion,
+        isAmbient = effects.isAmbient
+    )
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
@@ -991,7 +1019,8 @@ fun WatchFocusSwitcherScreen(
                         (item.deadlineMillis > 0L && SharedTimeFormatting.isSameDay(item.deadlineMillis, now)) ||
                             (item.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(item.scheduledStartMillis, now))
                         )
-                    val style = WatchWalletCardStyles[watchWalletCardStyleIndex(index)]
+                    val styleIdx = watchWalletCardStyleIndex(index)
+                    val style = WatchWalletCardStyles[styleIdx]
                     val expiryTag = remember(
                         item.id,
                         item.deadlineMillis,
@@ -1006,6 +1035,8 @@ fun WatchFocusSwitcherScreen(
                         item = item,
                         project = project,
                         style = style,
+                        styleIndex = styleIdx,
+                        foilTilt = foilTilt,
                         selected = selected,
                         isPaused = isPaused,
                         isOverdue = isOverdue,

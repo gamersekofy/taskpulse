@@ -420,6 +420,33 @@ class ExpressiveHaptics(
         legacyFallback = { thud() }
     )
 
+    /** Longer, softer crackling fade matching the ~1.05s AGSL ember dissolve burn front. */
+    fun emberDissolve() = playEnvelope(
+        initialSharpness = 0.50f,
+        points = EmberDissolveEnvelope,
+        fallbackComposition = { v ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)
+            ) {
+                val hasLowTick = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+                val p = if (hasLowTick) {
+                    VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                } else {
+                    VibrationEffect.Composition.PRIMITIVE_TICK
+                }
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.45f)
+                    .addPrimitive(p, 0.36f, 110)
+                    .addPrimitive(p, 0.28f, 165)
+                    .addPrimitive(p, 0.20f, 190)
+                    .addPrimitive(p, 0.14f, 220)
+                    .compose()
+            } else null
+        },
+        legacyFallback = { thud() }
+    )
+
     companion object {
         internal val SpotlightSwellEnvelope = SharedHapticEnvelopes.SpotlightSwell
         internal val SpotlightRevealEnvelope = SharedHapticEnvelopes.SpotlightReveal
@@ -429,6 +456,7 @@ class ExpressiveHaptics(
         internal val FocusPauseEnvelope = SharedHapticEnvelopes.FocusPause
         internal val CelebrationEnvelope = SharedHapticEnvelopes.Celebration
         internal val DeleteSparksEnvelope = SharedHapticEnvelopes.DeleteSparks
+        internal val EmberDissolveEnvelope = SharedHapticEnvelopes.EmberDissolve
     }
 }
 

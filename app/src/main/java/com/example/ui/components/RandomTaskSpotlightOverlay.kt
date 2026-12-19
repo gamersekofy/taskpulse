@@ -151,12 +151,14 @@ internal fun computeSpotlightGeometry(
     val safeW = width.coerceAtLeast(1f)
     val safeH = height.coerceAtLeast(1f)
     val aspect = safeW / safeH
-    // Exact top-left corner anchor with a tiny inset so the luminous origin core stays visible.
+    val landscapeFactor = smoothstepFloat(0.90f, 1.85f, aspect)
+    // Exact top-left corner anchor; portrait Soft tucks flush to (0, 0) matching the AGSL shader.
+    val styleMix = if (beamStyle == SpotlightBeamStyle.SOFT) 1.0f else 0.0f
+    val portraitSoft = styleMix * (1.0f - landscapeFactor)
     val originUvX = 0.0f
-    val originUvY = 0.01f
+    val originUvY = lerpFloat(0.01f, 0.0f, portraitSoft)
     val originAspectX = 0.5f - aspect * 0.5f
     val originAspectY = originUvY
-    val landscapeFactor = smoothstepFloat(0.90f, 1.85f, aspect)
     val baseWidth = spotlightBeamUniformsFor(beamStyle).beamWidth
     val widthMultiplier = if (beamStyle == SpotlightBeamStyle.BLINDING) {
         lerpFloat(1.0f, (aspect * 0.90f).coerceIn(1.0f, 1.82f), landscapeFactor)
@@ -213,7 +215,7 @@ private const val DUAL_STYLE_SPOTLIGHT_AGSL = """
         return fract(p.x * p.y);
     }
 
-    float shaft(float2 p, float2 origin, float angle, float halfWidth, float soft, float phase, float falloffRate) {
+    float shaft(float2 p, float2 origin, float angle, float halfWidth, float soft, float phase, float falloffRate, float forwardEnd) {
         float2 d = p - origin;
         float dist = length(d);
         float2 dir = float2(cos(angle), sin(angle));
@@ -221,7 +223,7 @@ private const val DUAL_STYLE_SPOTLIGHT_AGSL = """
         float perp = abs(dot(d, float2(-dir.y, dir.x)));
         float spread = max(0.042, along * halfWidth);
         float beam = smoothstep(spread + soft, spread * mix(0.16, 0.04, styleMix), perp);
-        float forward = smoothstep(-0.02, 0.14, along);
+        float forward = smoothstep(-0.02, forwardEnd, along);
         float falloff = exp(-dist * falloffRate);
         float ang = atan(d.y, d.x);
         float streakAmp = mix(0.18, 0.09, styleMix);
@@ -236,9 +238,11 @@ private const val DUAL_STYLE_SPOTLIGHT_AGSL = """
         float aspect = iResolution.x / max(iResolution.y, 1.0);
         float2 p = float2((uv.x - 0.5) * aspect + 0.5, uv.y);
 
-        // Anchor origin flush to the true top-left display corner across portrait and landscape.
-        float2 origin = float2(0.5 - aspect * 0.50, 0.01);
         float landscapeFactor = smoothstep(0.90, 1.85, aspect);
+        // Portrait Soft alone tucks its luminous peak flush into the exact (0, 0) corner.
+        float portraitSoft = styleMix * (1.0 - landscapeFactor);
+        float2 origin = float2(0.5 - aspect * 0.50, mix(0.01, 0.0, portraitSoft));
+        float forwardEnd = mix(0.14, 0.035, portraitSoft);
         float widthScale = mix(
             mix(1.0, clamp(aspect * 0.90, 1.0, 1.82), landscapeFactor),
             mix(1.0, clamp(aspect * 0.72, 1.0, 1.48), landscapeFactor),
@@ -256,14 +260,14 @@ private const val DUAL_STYLE_SPOTLIGHT_AGSL = """
         float falloffRate = mix(0.94, 1.08, styleMix) * falloffScale;
         float sep = mix(0.125, 0.165, styleMix) * mix(1.0, 1.24, landscapeFactor);
 
-        float sWarm = shaft(p, origin, baseAngle - sep, effWidth * 1.04, softEdge, 0.4, falloffRate);
-        float sMid  = shaft(p, origin, baseAngle - 0.01, effWidth * 1.18, softEdge * 1.08, 1.9, falloffRate);
-        float sCool = shaft(p, origin, baseAngle + sep, effWidth * 1.08, softEdge, 3.3, falloffRate);
+        float sWarm = shaft(p, origin, baseAngle - sep, effWidth * 1.04, softEdge, 0.4, falloffRate, forwardEnd);
+        float sMid  = shaft(p, origin, baseAngle - 0.01, effWidth * 1.18, softEdge * 1.08, 1.9, falloffRate, forwardEnd);
+        float sCool = shaft(p, origin, baseAngle + sep, effWidth * 1.08, softEdge, 3.3, falloffRate, forwardEnd);
 
         // Tight central luminous streak scaled smoothly in landscape so blinding never looks thin.
         float coreScale = mix(1.0, 1.48, landscapeFactor);
         float coreW = max(0.048, effWidth * mix(0.50, 0.80, styleMix) * coreScale / max(coreSharpness, 0.35));
-        float sCore = shaft(p, origin, baseAngle, coreW, mix(0.055, 0.20, styleMix) * mix(1.0, 1.35, landscapeFactor), 0.0, mix(0.84, 1.18, styleMix) * falloffScale);
+        float sCore = shaft(p, origin, baseAngle, coreW, mix(0.055, 0.20, styleMix) * mix(1.0, 1.35, landscapeFactor), 0.0, mix(0.84, 1.18, styleMix) * falloffScale, forwardEnd);
 
         // Blinding palette (vivid prismatic flare + blazing white core).
         float3 bGold = float3(0.98, 0.95, 0.42);
@@ -297,7 +301,7 @@ private const val DUAL_STYLE_SPOTLIGHT_AGSL = """
 
         // Luminous source flare anchored directly at the visible top-left corner origin.
         float srcDist = length(p - origin);
-        float flareTightness = mix(mix(24.0, 14.0, landscapeFactor), mix(9.5, 6.2, landscapeFactor), styleMix);
+        float flareTightness = mix(mix(24.0, 14.0, landscapeFactor), mix(24.0, 6.2, landscapeFactor), styleMix);
         float flare = exp(-srcDist * srcDist * flareTightness);
         float flareAmp = mix(1.10 + entryPulse * 0.45, mix(0.58, 0.78, landscapeFactor), styleMix);
         beamCol += float3(1.0, 0.99, 0.96) * flare * flareAmp;
@@ -529,13 +533,14 @@ fun RandomTaskSpotlightOverlay(
                 } else {
                     // Soft style: restrict subtle HDR exclusively to delicate corner specular rim & 5 drifting motes.
                     hdrFlareBitmap?.let { flare ->
-                        val rimR = diag * (0.17f + 0.05f * geo.landscapeFactor)
+                        val softOriginY = lerpFloat(0f, oy, geo.landscapeFactor)
+                        val rimR = diag * lerpFloat(0.105f, 0.22f, geo.landscapeFactor)
                         HdrGainmapSprites.drawCentered(
                             canvas = native,
                             bitmap = flare,
                             paint = additivePaint,
                             cx = ox,
-                            cy = oy,
+                            cy = softOriginY,
                             radiusX = rimR,
                             radiusY = rimR,
                             alpha = (0.34f + 0.14f * geo.landscapeFactor + entryPulse * 0.10f) * stage

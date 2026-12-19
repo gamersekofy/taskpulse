@@ -86,6 +86,7 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
     uniform float iProgress;
     uniform float iReducedMotion;
     uniform float iMaxRadius;
+    uniform float iRefRadius;
 
     half4 main(float2 fragCoord) {
         float2 res = max(iResolution, float2(1.0, 1.0));
@@ -98,6 +99,7 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
         float t = clamp(iProgress, 0.0, 1.0);
         float inv = 1.0 - t;
         float maxR = max(iMaxRadius, 0.8);
+        float refR = max(iRefRadius, 0.8);
 
         if (iReducedMotion > 0.5) {
             float softR = mix(0.08, 0.65, t) * maxR;
@@ -107,15 +109,17 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
             return half4(col * a, a);
         }
 
-        // Pronounced organic glass warp along the thick wavefront.
+        // Physical wave travel stays identical across origins (coil vs top edge).
         float waveRadius = t * maxR * 1.16;
-        float warp = sin(angle * 6.0 + t * 5.0) * 0.016 * (1.0 - 0.38 * t)
-                   + cos(angle * 3.0 - t * 3.8) * 0.012 * inv;
+        float travelT = clamp(waveRadius / (refR * 1.16), 0.0, 1.0);
+        float travelInv = 1.0 - travelT;
+        float warp = sin(angle * 6.0 + travelT * 5.0) * 0.016 * (1.0 - 0.38 * travelT)
+                   + cos(angle * 3.0 - travelT * 3.8) * 0.012 * travelInv;
         float d = dist - (waveRadius + warp);
 
-        // Thicker chromatic dispersion bands: outer cyan/blue, mid white-lavender, inner warm pink/magenta.
-        float bandW = mix(0.135, 0.265, t);
-        float disp = mix(0.046, 0.088, t);
+        // Thicker chromatic dispersion bands matching the coil ripple physical width.
+        float bandW = mix(0.135, 0.265, travelT);
+        float disp = mix(0.046, 0.088, travelT);
         float rBand = exp(-pow((d + disp * 0.88) / (bandW * 0.78), 2.0));
         float gBand = exp(-pow(d / (bandW * 0.70), 2.0));
         float bBand = exp(-pow((d - disp * 1.08) / (bandW * 0.84), 2.0));
@@ -134,17 +138,18 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
         float ridge = exp(-pow(d / (bandW * 0.34), 2.0)) * 1.04;
         float3 whiteLav = float3(0.99, 0.97, 1.0);
 
-        // Stronger secondary echo shimmer ring behind the primary front.
-        float echoR = max(0.0, t - 0.16) * maxR * 0.98;
-        float echo = exp(-pow((dist - echoR) / (bandW * 0.58), 2.0)) * 0.40 * smoothstep(0.14, 0.28, t);
+        // Secondary echo shimmer ring at the exact same physical trailing distance behind the wave.
+        float echoGap = 0.16 * refR * 0.98;
+        float echoR = max(0.0, waveRadius * 0.845 - echoGap);
+        float echo = exp(-pow((dist - echoR) / (bandW * 0.58), 2.0)) * 0.40 * smoothstep(0.14, 0.28, travelT);
 
-        // Broad incandescent origin bloom that settles smoothly.
-        float coreFade = pow(inv, 2.05) * smoothstep(0.0, 0.06, t);
-        float coreR = mix(0.14, 0.42, t);
+        // Broad incandescent origin bloom decaying on the same physical timescale.
+        float coreFade = pow(travelInv, 2.05) * smoothstep(0.0, 0.06, travelT);
+        float coreR = mix(0.14, 0.42, travelT);
         float core = exp(-pow(dist / coreR, 2.0)) * coreFade * 1.08;
         float coreHalo = exp(-pow(dist / (coreR * 1.90), 2.0)) * coreFade * 0.46;
 
-        float fadeOut = smoothstep(0.0, 0.05, t) * pow(inv, 1.12);
+        float fadeOut = smoothstep(0.0, 0.04, travelT) * mix(pow(inv, 0.92), 1.0, 0.18 * (1.0 - t));
         float3 rgb = (prism * 0.78 + trail * trailCol + ridge * whiteLav + echo * float3(0.74, 0.88, 1.0)) * fadeOut
                    + core * float3(1.0, 0.985, 1.0)
                    + coreHalo * float3(0.96, 0.74, 0.98);
@@ -172,6 +177,7 @@ private const val NFC_CONTENT_REFRACTION_AGSL = """
     uniform float2 iOrigin;
     uniform float iProgress;
     uniform float iMaxRadius;
+    uniform float iRefRadius;
 
     half4 main(float2 fragCoord) {
         float2 res = max(iResolution, float2(1.0, 1.0));
@@ -186,28 +192,32 @@ private const val NFC_CONTENT_REFRACTION_AGSL = """
         float t = clamp(iProgress, 0.0, 1.0);
         float inv = 1.0 - t;
         float maxR = max(iMaxRadius, 0.8);
+        float refR = max(iRefRadius, 0.8);
 
-        // Primary thick shockwave lens bulge + organic angular wobble.
+        // Primary thick shockwave lens bulge + organic angular wobble matched to coil pixel speed.
         float waveRadius = t * maxR * 1.16;
-        float warp = sin(angle * 6.0 + t * 5.0) * 0.016 * (1.0 - 0.38 * t)
-                   + cos(angle * 3.0 - t * 3.8) * 0.012 * inv;
+        float travelT = clamp(waveRadius / (refR * 1.16), 0.0, 1.0);
+        float travelInv = 1.0 - travelT;
+        float warp = sin(angle * 6.0 + travelT * 5.0) * 0.016 * (1.0 - 0.38 * travelT)
+                   + cos(angle * 3.0 - travelT * 3.8) * 0.012 * travelInv;
         float d = dist - (waveRadius + warp);
-        float bandW = mix(0.145, 0.285, t);
+        float bandW = mix(0.145, 0.285, travelT);
         float envelope = exp(-pow(d / bandW, 2.0));
         // Double-lobe S-curve magnifies at the crest and pulls subtly at the inner trough.
         float lensProfile = -sin(clamp(d / bandW, -2.2, 2.2) * 1.65) * envelope;
 
-        // Secondary trailing ripple for liquid depth.
-        float echoR = max(0.0, t - 0.16) * maxR * 0.98;
+        // Secondary trailing ripple at identical physical spacing.
+        float echoGap = 0.16 * refR * 0.98;
+        float echoR = max(0.0, waveRadius * 0.845 - echoGap);
         float ed = dist - echoR;
-        float echoEnv = exp(-pow(ed / (bandW * 0.62), 2.0)) * smoothstep(0.12, 0.28, t);
+        float echoEnv = exp(-pow(ed / (bandW * 0.62), 2.0)) * smoothstep(0.12, 0.28, travelT);
         float echoProfile = -sin(clamp(ed / (bandW * 0.62), -2.2, 2.2) * 1.55) * echoEnv * 0.42;
 
-        float strength = smoothstep(0.0, 0.05, t) * pow(inv, 0.85) * (0.068 * minDim);
+        float strength = smoothstep(0.0, 0.04, travelT) * pow(inv, 0.78) * (0.068 * minDim);
         float2 offset = dir * (lensProfile + echoProfile) * strength;
 
         // Mild real-content chromatic aberration across the peak of the thick glass wave.
-        float2 ca = dir * envelope * pow(inv, 0.75) * (0.0095 * minDim);
+        float2 ca = dir * envelope * pow(inv, 0.70) * (0.0095 * minDim);
         float2 uvR = clamp(fragCoord + offset + ca, float2(0.5), res - float2(0.5));
         float2 uvG = clamp(fragCoord + offset,      float2(0.5), res - float2(0.5));
         float2 uvB = clamp(fragCoord + offset - ca, float2(0.5), res - float2(0.5));
@@ -222,6 +232,29 @@ private const val NFC_CONTENT_REFRACTION_AGSL = """
 internal const val NFC_RIPPLE_DURATION_MS = 1850
 internal const val NFC_RIPPLE_REDUCED_MS = 480
 internal const val NFC_REFRACTION_MAX_DISPLACEMENT_RATIO = 0.068f
+internal const val NFC_RIPPLE_REF_RADIUS_NORM = 1.32f
+
+internal fun computeNfcRippleDurationMs(
+    originUv: Offset,
+    widthPx: Float,
+    heightPx: Float,
+    reducedMotion: Boolean
+): Int {
+    if (reducedMotion) return NFC_RIPPLE_REDUCED_MS
+    if (widthPx <= 0f || heightPx <= 0f) return NFC_RIPPLE_DURATION_MS
+    val minDim = minOf(widthPx, heightPx).coerceAtLeast(1f)
+    val ox = originUv.x * widthPx
+    val oy = originUv.y * heightPx
+    val maxDistPx = maxOf(
+        hypot(ox, oy),
+        hypot(widthPx - ox, oy),
+        hypot(ox, heightPx - oy),
+        hypot(widthPx - ox, heightPx - oy)
+    )
+    val maxRadiusNorm = (maxDistPx / minDim).coerceAtLeast(0.8f)
+    val ratio = (maxRadiusNorm / NFC_RIPPLE_REF_RADIUS_NORM).coerceIn(0.88f, 1.72f)
+    return (NFC_RIPPLE_DURATION_MS * ratio).toInt()
+}
 
 /**
  * Applies a live Android 13+ AGSL radial shockwave refraction effect to the underlying app content
@@ -260,6 +293,7 @@ fun Modifier.nfcRippleContentRefraction(
         shader.setFloatUniform("iOrigin", event.originUv.x, event.originUv.y)
         shader.setFloatUniform("iProgress", progress.coerceIn(0f, 1f))
         shader.setFloatUniform("iMaxRadius", (maxDistPx / minDim).coerceAtLeast(0.8f))
+        shader.setFloatUniform("iRefRadius", NFC_RIPPLE_REF_RADIUS_NORM)
         renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
     }
 }
@@ -307,14 +341,25 @@ fun NfcRippleOverlay(
     }
     val additivePaint = remember { HdrGainmapSprites.newAdditivePaint() }
 
-    LaunchedEffect(event.id, reducedMotion) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val durationMs = remember(event.id, event.originUv, reducedMotion, context) {
+        val dm = context.resources.displayMetrics
+        computeNfcRippleDurationMs(
+            originUv = event.originUv,
+            widthPx = dm.widthPixels.toFloat(),
+            heightPx = dm.heightPixels.toFloat(),
+            reducedMotion = reducedMotion
+        )
+    }
+
+    LaunchedEffect(event.id, reducedMotion, durationMs) {
         if (reducedMotion) haptics.confirm() else haptics.nfcRipple()
         onProgressChanged(0f)
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
             animationSpec = tween(
-                durationMillis = if (reducedMotion) NFC_RIPPLE_REDUCED_MS else NFC_RIPPLE_DURATION_MS,
+                durationMillis = durationMs,
                 easing = if (reducedMotion) LinearEasing else RippleExpandEasing
             )
         ) {
@@ -356,6 +401,7 @@ fun NfcRippleOverlay(
             shader.setFloatUniform("iProgress", t)
             shader.setFloatUniform("iReducedMotion", if (reducedMotion) 1f else 0f)
             shader.setFloatUniform("iMaxRadius", maxRadiusNorm)
+            shader.setFloatUniform("iRefRadius", NFC_RIPPLE_REF_RADIUS_NORM)
             drawRect(brush = shaderBrush)
         } else {
             val inv = 1f - t

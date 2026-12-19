@@ -1698,6 +1698,10 @@ fun WatchAppearanceScreen(
     shimmerLoadingEnabled: Boolean = true,
     cardTilt3dEnabled: Boolean = false,
     spotlightBeamStyle: com.example.wear.data.WatchSpotlightBeamStyle = com.example.wear.data.WatchSpotlightBeamStyle.BLINDING,
+    liquidGlassEdgesEnabled: Boolean = false,
+    iridescentFoilEnabled: Boolean = false,
+    taskDeletionEffect: com.example.shared.SharedTaskDeletionEffect = com.example.shared.SharedTaskDeletionEffect.SPARKS,
+    breathingFocusOrbEnabled: Boolean = false,
     onSelectThemeColorPreset: (WatchThemeColorPreset) -> Unit,
     onSelectFontSizePreset: (WatchFontSizePreset) -> Unit,
     onSetEdgeBlurEnabled: (Boolean) -> Unit = {},
@@ -1708,7 +1712,11 @@ fun WatchAppearanceScreen(
     onSetGlowProgressRingsEnabled: (Boolean) -> Unit = {},
     onSetShimmerLoadingEnabled: (Boolean) -> Unit = {},
     onSetCardTilt3dEnabled: (Boolean) -> Unit = {},
-    onSetSpotlightBeamStyle: (com.example.wear.data.WatchSpotlightBeamStyle) -> Unit = {}
+    onSetSpotlightBeamStyle: (com.example.wear.data.WatchSpotlightBeamStyle) -> Unit = {},
+    onSetLiquidGlassEdgesEnabled: (Boolean) -> Unit = {},
+    onSetIridescentFoilEnabled: (Boolean) -> Unit = {},
+    onSetTaskDeletionEffect: (com.example.shared.SharedTaskDeletionEffect) -> Unit = {},
+    onSetBreathingFocusOrbEnabled: (Boolean) -> Unit = {}
 ) {
     val haptics = rememberWatchHaptics()
     val listState = rememberTransformingLazyColumnState()
@@ -2041,6 +2049,101 @@ fun WatchAppearanceScreen(
                         .testTag("watch_settings_card_tilt"),
                     label = { Text("3D card tilt", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text("Subtle press perspective", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+
+            item(key = "app_phase2_header") {
+                Text(
+                    text = "ADVANCED SHADERS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                )
+            }
+
+            item(key = "app_liquid_glass_toggle") {
+                val supported = com.example.wear.ui.components.isWatchOpticalShaderSupported()
+                SwitchButton(
+                    checked = liquidGlassEdgesEnabled && supported,
+                    enabled = supported,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetLiquidGlassEdgesEnabled(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_liquid_glass"),
+                    label = { Text("Liquid glass edges", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = if (supported) "Edge refraction & rim" else "Needs Wear OS 4+",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+
+            item(key = "app_iridescent_foil_toggle") {
+                SwitchButton(
+                    checked = iridescentFoilEnabled,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetIridescentFoilEnabled(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_iridescent_foil"),
+                    label = { Text("Iridescent foil", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Wrist-tilt metallic sheen", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+
+            item(key = "app_ember_dissolve_toggle") {
+                val isEmber = taskDeletionEffect == com.example.shared.SharedTaskDeletionEffect.EMBER_DISSOLVE
+                SwitchButton(
+                    checked = isEmber,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetTaskDeletionEffect(
+                            if (checked) com.example.shared.SharedTaskDeletionEffect.EMBER_DISSOLVE
+                            else com.example.shared.SharedTaskDeletionEffect.SPARKS
+                        )
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_ember_dissolve"),
+                    label = { Text("Ember dissolve", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = if (isEmber) "Card burn on delete" else "Sparks on delete",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+
+            item(key = "app_breathing_orb_toggle") {
+                SwitchButton(
+                    checked = breathingFocusOrbEnabled,
+                    onCheckedChange = { checked ->
+                        haptics.select()
+                        onSetBreathingFocusOrbEnabled(checked)
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_settings_breathing_orb"),
+                    label = { Text("Breathing focus orb", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Ambient Focus glow", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
             }
         }

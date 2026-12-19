@@ -55,7 +55,11 @@ data class WatchUserPreferences(
     val glowProgressRingsEnabled: Boolean = true,
     val shimmerLoadingEnabled: Boolean = true,
     val cardTilt3dEnabled: Boolean = false,
-    val spotlightBeamStyle: WatchSpotlightBeamStyle = WatchSpotlightBeamStyle.BLINDING
+    val spotlightBeamStyle: WatchSpotlightBeamStyle = WatchSpotlightBeamStyle.BLINDING,
+    val liquidGlassEdgesEnabled: Boolean = false,
+    val iridescentFoilEnabled: Boolean = false,
+    val taskDeletionEffect: com.example.shared.SharedTaskDeletionEffect = com.example.shared.SharedTaskDeletionEffect.SPARKS,
+    val breathingFocusOrbEnabled: Boolean = false
 )
 
 class WatchPreferencesStore(context: Context) {
@@ -85,7 +89,13 @@ class WatchPreferencesStore(context: Context) {
             glowProgressRingsEnabled = prefs.getBoolean(KEY_GLOW_PROGRESS_RINGS_ENABLED, true),
             shimmerLoadingEnabled = prefs.getBoolean(KEY_SHIMMER_LOADING_ENABLED, true),
             cardTilt3dEnabled = prefs.getBoolean(KEY_CARD_TILT_3D_ENABLED, false),
-            spotlightBeamStyle = WatchSpotlightBeamStyle.safeValueOf(rawBeamStyle)
+            spotlightBeamStyle = WatchSpotlightBeamStyle.safeValueOf(rawBeamStyle),
+            liquidGlassEdgesEnabled = prefs.getBoolean(KEY_LIQUID_GLASS_EDGES_ENABLED, false),
+            iridescentFoilEnabled = prefs.getBoolean(KEY_IRIDESCENT_FOIL_ENABLED, false),
+            taskDeletionEffect = com.example.shared.SharedTaskDeletionEffect.safeValueOf(
+                prefs.getString(KEY_TASK_DELETION_EFFECT, com.example.shared.SharedTaskDeletionEffect.SPARKS.name)
+            ),
+            breathingFocusOrbEnabled = prefs.getBoolean(KEY_BREATHING_FOCUS_ORB_ENABLED, false)
         )
     }
 
@@ -144,6 +154,26 @@ class WatchPreferencesStore(context: Context) {
         _preferences.value = _preferences.value.copy(spotlightBeamStyle = style)
     }
 
+    fun setLiquidGlassEdgesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIQUID_GLASS_EDGES_ENABLED, enabled).apply()
+        _preferences.value = _preferences.value.copy(liquidGlassEdgesEnabled = enabled)
+    }
+
+    fun setIridescentFoilEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_IRIDESCENT_FOIL_ENABLED, enabled).apply()
+        _preferences.value = _preferences.value.copy(iridescentFoilEnabled = enabled)
+    }
+
+    fun setTaskDeletionEffect(effect: com.example.shared.SharedTaskDeletionEffect) {
+        prefs.edit().putString(KEY_TASK_DELETION_EFFECT, effect.name).apply()
+        _preferences.value = _preferences.value.copy(taskDeletionEffect = effect)
+    }
+
+    fun setBreathingFocusOrbEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BREATHING_FOCUS_ORB_ENABLED, enabled).apply()
+        _preferences.value = _preferences.value.copy(breathingFocusOrbEnabled = enabled)
+    }
+
     fun setOverdueSettingsLocal(
         keepOverdueOnOriginalDate: Boolean,
         hideOverdueInFocusSwitcher: Boolean,
@@ -200,6 +230,10 @@ class WatchPreferencesStore(context: Context) {
         private const val KEY_SHIMMER_LOADING_ENABLED = "watch_shimmer_loading_enabled"
         private const val KEY_CARD_TILT_3D_ENABLED = "watch_card_tilt_3d_enabled"
         private const val KEY_SPOTLIGHT_BEAM_STYLE = "watch_spotlight_beam_style"
+        private const val KEY_LIQUID_GLASS_EDGES_ENABLED = "watch_liquid_glass_edges_enabled"
+        private const val KEY_IRIDESCENT_FOIL_ENABLED = "watch_iridescent_foil_enabled"
+        private const val KEY_TASK_DELETION_EFFECT = "watch_task_deletion_effect"
+        private const val KEY_BREATHING_FOCUS_ORB_ENABLED = "watch_breathing_focus_orb_enabled"
 
         @Volatile
         private var instance: WatchPreferencesStore? = null

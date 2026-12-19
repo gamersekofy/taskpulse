@@ -3,7 +3,7 @@
 This guide documents **everything shipped in Phase 1 (`14.0`)** and **everything approved for Phase 2 (`14.1`)**, with numbered, checkbox-driven test cases so you can verify each fix and feature methodically and reference exact IDs (for example, `P1-2.3` or `P1-6.5`) in feedback.
 
 > [!IMPORTANT]
-> **Staged Delivery Status:** Only **Phase 1 (`14.0`)** is implemented in the repository right now. **Phase 2 (`14.1`)** is approved and documented below for visibility, **not yet built**—no Phase 2 code will be written until you finish testing Phase 1 and confirm you are ready to move on.
+> **Staged Delivery Status:** Both **Phase 1 (`14.0.1` fixes)** and **Phase 2 (`14.1` mobile & `5.8-wear` Wear OS)** are now **implemented and ready to test**. All new Phase 2 effects default to **Off** (`Sparks` for deletion).
 
 ---
 
@@ -11,9 +11,9 @@ This guide documents **everything shipped in Phase 1 (`14.0`)** and **everything
 
 | Module / Track | Version | `versionCode` | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 1** — `:app` (Phone & Tablet) | **`14.0.1`** | `31` | **Implemented — Ready to Test** | `14.0` + Phase 1 polish: Predictive Back on NFC tags, single-row project icon toolbar, landscape corner-anchored & wider spotlight rays, slower content-distorting NFC ripple, falling-confetti haptics |
-| **Phase 2** — `:app` (Phone & Tablet) | **`14.1`** *(planned)* | `32` *(planned)* | **Planned — Not Yet Built** | 5 opt-in AGSL shader & optical glass effects; zero new permissions, dependencies, or Firestore changes |
-| **Wear OS** — `:wear` | **`5.7-wear`** | `360010026` | **Updated — Ready to Test** | Calm/Soft spotlight beam toggle in Appearance Settings + shared rich haptic envelopes (including ~1.6s falling-confetti flutter) |
+| **Phase 1** — `:app` (Phone & Tablet) | **`14.0.1` → `14.1`** | `32` | **Implemented — Fixes Complete** | Portrait `Soft` corner anchor fix, NFC rotation replay fix, matching top-edge ripple wave speed, plus all earlier `14.0` / `14.0.1` features |
+| **Phase 2** — `:app` (Phone & Tablet) | **`14.1`** | `32` | **Implemented — Ready to Test** | 5 opt-in AGSL shader & optical glass effects (all default Off); zero new permissions, dependencies, or Firestore changes |
+| **Wear OS** — `:wear` | **`5.8-wear`** | `360010027` | **Implemented — Ready to Test** | Reverted watch haptics to gentle `select()`/`confirm()` taps + 4 adapted SDR Phase 2 effects (Liquid Glass bands/rim, alternating Foil, Ember dissolve, Breathing orb; OS cross-window blur mobile-only) |
 
 ---
 
@@ -263,7 +263,7 @@ What changed:
 
 - [ ] **`P1-8.1` Existing tasks & projects compatibility:** Load older tasks created before `14.0` (without `enableDndDuringFocus`). Open, edit, and save one.
   - *Expected:* Loads with DND off and saves cleanly without schema/rules errors.
-- [ ] **`P1-8.2` Version check:** Verify `:app` reports **`14.0.1`** (`versionCode 31`) and `:wear` reports **`5.7-wear`** (`versionCode 360010026`).
+- [ ] **`P1-8.2` Version check:** Verify `:app` reports **`14.1`** (`versionCode 32`) and `:wear` reports **`5.8-wear`** (`versionCode 360010027`).
 - [ ] **`P1-8.3` Wear OS random-task flow preserved:** On the watch, verify random-task selection still uses the prior watch flow (not the mobile stay-in-wallet change).
 - [ ] **`P1-8.4` Tablet NFC-off / mouse coexistence:** Verify standard browsing on tablet (Focus, Today, Schedule, Projects, Search, Settings) shows no slowdowns, extra hover artifacts, or console/log errors.
 
@@ -283,114 +283,93 @@ What changed:
 ---
 ---
 
-# Part 2 — Phase 2 (`14.1`): Planned Features (Not Yet Built)
+# Part 2 — Phase 2 (`14.1` / `5.8-wear`): Implemented Features & Testing Checklist
 
-> [!NOTE]
-> **Not Yet Implemented:** Everything in Part 2 reflects the **approved Phase 2 plan** (`TaskPulse 14.1 — AGSL Shaders & Optical Glass Suite`). None of these toggles or shaders exist in the app yet. Draft test IDs (`P2-...`) are included so this document is ready to use immediately once Phase 2 is built.
+**Status:** Implemented and ready to test (**4 final Phase 1 fixes included**):
+- **Phase 1 Fix 1 — Mobile portrait `Soft` spotlight corner anchor:** Origin pinned cleanly to `(0.0, 0.0)` with tightened forward falloff and flare sprite so the origin point sits right at the display corner in portrait (landscape `Soft`, `Blinding`, and Wear calm origin untouched).
+- **Phase 1 Fix 2 — NFC intent replay on phone rotation:** Added `shouldIgnoreLaunchIntent` + `consumeIntent()` in `MainActivity` so rotating after an NFC tap never replays the ripple or tag action.
+- **Phase 1 Fix 3 — Wear OS haptics reverted (`5.8-wear`):** Removed rich haptic envelopes on Wear OS (which could temporarily stall the Pixel Watch 5 motor/crown haptics) and restored original gentle `select()` / `confirm()` taps. Mobile retains full rich haptic envelopes plus the new `EmberDissolve` curve.
+- **Phase 1 Fix 4 — NFC ripple wave speed parity:** `Top edge` ripple duration now scales dynamically (`~2.85–3.05s` vs `~1.85s` for `NFC coil`) so both share the exact same physical wave speed in px/s, timing feel, and refraction distortion.
 
 ### Confirmed Decisions & Guardrails
 
-- **All 5 effects default to `Off`** (opt-in individually inside a new **Settings → Appearance → `Advanced Shaders & Glass`** section directly below **Spotlight & Tap Effects**). Task deletion stays on **`Sparks`** until you select **`Ember dissolve`**.
-- **Zero cost when off:** The shared offscreen backdrop capture layer, gyroscope listener, and dissolve card-snapshot hooks stay completely inactive unless their corresponding toggle is enabled and visible.
-- **Scoped HDR & no film grain:** Film grain remains **skipped** everywhere (only invisible sub-LSB micro-dithering against 8-bit OLED banding). **`Ember dissolve`** reuses the Phase 1 brief HDR peak (`~2.4×`) strictly along its molten burn edge when **HDR glow effects** is enabled. **`Breathing focus orb`** stays strictly **SDR** to prevent battery drain or card dimming during 25–90 minute sessions.
-- **No new Gradle dependencies, no new permissions, no Firestore changes, and Wear OS stays at `5.7-wear`.** Uses existing Compose BOM `2025.09.00` (`Modifier.blur`, `rememberGraphicsLayer`, Android 13+ `RenderEffect.createRuntimeShaderEffect` / `createChainEffect`).
+- **All new effects default to `Off`** (opt-in individually inside **Settings → Appearance → `Advanced Shaders & Glass`** on mobile, and **Settings → Appearance → `ADVANCED SHADERS`** on Wear OS). Task deletion stays on **`Sparks`** until you select **`Ember dissolve`**.
+- **Zero cost when off:** Offscreen backdrop layers, rotation sensors, and card-snapshot hooks stay inactive unless their corresponding toggle is enabled and visible.
+- **Scoped HDR & no film grain:** Film grain remains **skipped** everywhere (only sub-LSB micro-dithering against 8-bit OLED banding). **`Ember dissolve`** reuses the brief HDR peak (`~2.4×`) on mobile only when **HDR glow effects** is enabled. **`Breathing focus orb`** stays strictly **SDR** on both phone and watch.
+- **No new Gradle dependencies, no new permissions, and no Firestore changes.**
 
 ---
 
-## 2.1 Liquid Glass Edge-Refraction Hybrid *(Planned)*
+## 2.1 Liquid Glass Edge-Refraction Hybrid
 
-- **Toggle:** **Settings → Appearance → Advanced Shaders & Glass → `Liquid Glass edges`** (default: **Off**; requires **Android 13+**).
-- **Confirmed scope:** Floating navigation pill (plus its gliding active tab capsule), primary scalloped cookie FAB, navigation rail FAB on landscape/tablets, inline **Quick Add** flyout, and **modal bottom sheets**.
-- **Planned behavior:**
-  - Chains a lightweight Gaussian blur with an SDF-gradient AGSL refraction `RenderEffect` and a fine top-edge Fresnel glint tinted with M3 semantic tokens (`surfaceContainerHigh`, `primary`, `primaryContainer`, `outlineVariant`) balanced for light and dark themes.
-  - All icons and tab labels render *above* the shader so text stays razor sharp.
-  - When enabled, disables the redundant full-width bottom gradient blur strip from **Floating bar blur** so the capsule rims don't get double-blurred into mush (**Floating bar blur** remains a separate toggle).
-- **Draft checks (for after Phase 2 ships):**
-  - [ ] **`P2-1.1`** *(Planned)* Default **Off**; disabled with *"Requires Android 13 or later"* on Android ≤ 12.
-  - [ ] **`P2-1.2`** *(Planned)* Scrolling lists and aurora visibly bend near the outer rim of the floating nav pill and cookie FAB while icons/labels remain crisp.
-  - [ ] **`P2-1.3`** *(Planned)* Gliding active tab capsule shows a frosted lens highlight during tab switches; nav rail FAB shows the glass rim on tablet/landscape.
-  - [ ] **`P2-1.4`** *(Planned)* Quick Add flyout and modal bottom sheets display a refractive top bevel and caustic rim in both light and dark themes.
+- **Toggle:** **Settings → Appearance → Advanced Shaders & Glass → `Liquid glass edges`** (default: **Off**; requires **Android 13+**).
+- **Mobile scope:** Floating navigation pill (plus its gliding active tab capsule), primary scalloped cookie FAB, navigation rail FAB on landscape/tablets, inline **Quick Add** flyout, and **modal bottom sheets**. Suppresses the legacy bottom blur strip while active so capsules don't double-blur.
+- **Wear OS (`5.8-wear`) adapted:** `WatchTopEdgeBlurHost` / `WatchBottomEdgeBlurBox` bands gain subtle SDF refraction + Fresnel catchlight, and the Settings `EdgeButton` gains a glass specular rim.
+- **Checklist:**
+  - [ ] **`P2-1.1`** Default **Off** on both phone and watch; disabled with *"Requires Android 13 or later"* on Android ≤ 12.
+  - [ ] **`P2-1.2`** Scrolling lists and aurora visibly bend near the outer rim of the floating nav pill and cookie FAB while icons/labels stay razor sharp.
+  - [ ] **`P2-1.3`** Gliding active tab capsule shows a frosted lens highlight; nav rail FAB shows the glass rim on tablet/landscape.
+  - [ ] **`P2-1.4`** Quick Add flyout and modal bottom sheets display a refractive top bevel and caustic rim in both light and dark themes.
+  - [ ] **`P2-1.5` (Wear)** Edge blur bands and Settings `EdgeButton` display clean subtle rims without double-blurring.
 
 ---
 
-## 2.2 Iridescent Foil Sheen *(Planned)*
+## 2.2 Dual Alternating Iridescent Foil Sheen
 
-- **Toggle:** **Settings → Appearance → Advanced Shaders & Glass → `Iridescent foil sheen`** (default: **Off**; full AGSL on **Android 13+**, smooth layered-gradient fallback on older versions).
-- **Confirmed scope:** **Focus hero card** and **wallet task cards** (works independently of **3D card tilt**, and shares pointer coordinates when both are enabled).
-- **Planned behavior:**
-  - Apple Card–style cosine-modulated thin-film spectrum (pearl, champagne, rose-gold, mint, lavender) softly blended with each card's own pastel color and ink so titles and timers never wash out.
-  - Driven by `Sensor.TYPE_GAME_ROTATION_VECTOR` (fallback `TYPE_ROTATION_VECTOR`) — zero permissions, immune to desk/MagSafe compass drift — registered **only** while a foil card is visible and resumed, rotated for `display.rotation`, and auto-recentered to your natural holding angle.
-  - Also responds smoothly to **mouse hover** and **touch press/drag** (critically damped springs) without blocking clicks or scrolling.
-- **Draft checks (for after Phase 2 ships):**
-  - [ ] **`P2-2.1`** *(Planned)* Default **Off**; enabling adds a subtle pearlescent sheen on the Focus hero card and wallet task cards without hurting legibility.
-  - [ ] **`P2-2.2`** *(Planned)* Tilting the phone glides the sheen smoothly across the card in portrait, landscape, and flat-on-desk/lying-down angles (auto-recenters).
-  - [ ] **`P2-2.3`** *(Planned)* On tablet/mouse, hovering and pressing/dragging steer the light band without blocking taps or wallet scrolling.
-  - [ ] **`P2-2.4`** *(Planned)* Works cleanly both with **3D card tilt** on and off, and pauses sensor polling when backgrounded or under Battery Saver.
+- **Toggle:** **Settings → Appearance → Advanced Shaders & Glass → `Iridescent foil sheen`** (default: **Off**; full AGSL on **Android 13+**, smooth layered-gradient fallback older).
+- **Alternating finishes:** Cards `0 & 2` → **Subtle Pearlescent** (Apple Card–style pearl/champagne/cyan); Cards `1 & 3` → **Vivid Prismatic** (rainbow cosine spectrum). Watermark alpha softens slightly when active to keep titles sharp.
+- **Scope:** **Focus hero card**, **peeking stack cards**, and **wallet task cards** on **both mobile and Wear OS**. Driven by permissionless `TYPE_GAME_ROTATION_VECTOR` (auto-recentered, display-rotated, paused in ambient/background/Battery Saver) plus mobile mouse hover/press spring offset.
+- **Checklist:**
+  - [ ] **`P2-2.1`** Default **Off**; enabling alternates Pearlescent and Prismatic finishes across Focus hero, peeking cards, and wallet cards without hurting legibility.
+  - [ ] **`P2-2.2`** Tilting phone or watch glides the sheen smoothly across cards in portrait/landscape/wrist angles (auto-recenters).
+  - [ ] **`P2-2.3`** On tablet/mouse, hovering and pressing/dragging steer the light band without blocking taps or wallet scrolling.
+  - [ ] **`P2-2.4`** Works independently of **3D card tilt** and pauses sensors when backgrounded, in ambient mode, or under Battery Saver.
 
 ---
 
-## 2.3 Ember Dissolve Task Deletion Effect *(Planned)*
+## 2.3 Ember Dissolve Task Deletion Effect
 
-- **Control:** **Settings → Appearance → Advanced Shaders & Glass → `Task deletion effect`** — two side-by-side miniature live preview cards: **`Sparks`** (**default**) and **`Ember dissolve`** (requires **Android 13+**; both muted when **Confetti & sparks** is turned off).
-- **Planned behavior:**
-  - Zero-overhead idle path: snapshot `GraphicsLayer` handles are only attached to tracked task cards when **`Ember dissolve`** is active on Android 13+.
-  - On delete confirmation, captures the card's immutable `ImageBitmap` immediately before deleting (falling back to a theme-styled rounded card silhouette if deleted from a detail sheet or while offscreen) so Firestore deletion isn't delayed and the list closes the gap underneath cleanly.
-  - Over ~1.05s, an organic jagged burn front consumes the card inward: intact card → warm charcoal ash → blackbody molten lip (`deep crimson → ember orange → gold → white-hot core`, optional brief `~2.4×` HDR bloom when **HDR glow effects** is on) + rising ember motes.
-  - Plays a slightly longer, softer crackling fade haptic envelope (via the Phase 1 pipeline) distinct from **Sparks**.
-- **Draft checks (for after Phase 2 ships):**
-  - [ ] **`P2-3.1`** *(Planned)* Default is **`Sparks`**; **`Ember dissolve`** is disabled with *"Requires Android 13 or later"* on Android ≤ 12, and both cards are muted when **Confetti & sparks** is off.
-  - [ ] **`P2-3.2`** *(Planned)* Deleting a task directly from a list dissolves the actual captured card pixels over ~1.05s with glowing burn edge, rising embers, and softer crackling haptic while the list collapses cleanly underneath.
-  - [ ] **`P2-3.3`** *(Planned)* Deleting a task from a detail sheet (or offscreen card) gracefully plays the themed silhouette dissolve with no crash or stuck item.
-  - [ ] **`P2-3.4`** *(Planned)* With **HDR glow effects** on, only the brief molten burn edge boosts HDR (released immediately on completion); under reduced motion, swaps to a crisp ~220ms fade-out.
+- **Control:** **Settings → Appearance → Advanced Shaders & Glass → `Task deletion effect`** — side-by-side miniature animated preview cards: **`Sparks`** (**default**) and **`Ember dissolve`** (requires **Android 13+**; muted when **Confetti & sparks** is off).
+- **Wear OS (`5.8-wear`):** Switch in **Settings → Appearance → `ADVANCED SHADERS`** (strictly SDR, silhouette burn, gentle `confirm()` watch tap, off in ambient).
+- **Checklist:**
+  - [ ] **`P2-3.1`** Default is **`Sparks`**; **`Ember dissolve`** is disabled on Android ≤ 12 and both cards are muted when **Confetti & sparks** is off.
+  - [ ] **`P2-3.2`** Deleting a task plays the organic molten ash burn (~1.05s) with rising embers and mobile crackling haptic while the list collapses cleanly underneath.
+  - [ ] **`P2-3.3`** With **HDR glow effects** on (mobile), only the brief molten burn edge boosts HDR (`~2.4×`); under reduced motion, falls back to a crisp ~220ms fade.
+  - [ ] **`P2-3.4` (Wear)** Deleting with **`Ember dissolve`** enabled plays the SDR silhouette burn with gentle original watch haptic feedback.
 
 ---
 
-## 2.4 Full-Screen Breathing Focus Orb *(Planned)*
+## 2.4 Full-Screen Breathing Focus Orb
 
-- **Toggle:** **Settings → Appearance → Advanced Shaders & Glass → `Breathing focus orb`** (default: **Off**; full AGSL on **Android 13+**, smooth layered-gradient fallback on older versions).
-- **Confirmed scope:** **Full-screen ambient backdrop behind the Focus tab**, smoothly crossfading out (~400ms) on Today, Schedule, Projects, Search, or when opening the focus wallet.
-- **Session-aware states (strictly SDR, light & dark tuned):**
-
-| Session State | Planned Palette | Cadence / Motion |
-| :--- | :--- | :--- |
-| **Idle** | Soft `primary` + `secondary` | Gentle low-contrast ~9s breath |
-| **Active Work** | Grounded `primary` + `tertiary` (or project accent) | Steady ~6s inhale-hold-exhale; filaments enrich with progress |
-| **Break** | Soothing `secondary` / cool teal-mint | Wide ~8s (4s in / 4s out) exhale-weighted breath |
-| **Paused** | Muted luminosity | Settles gently into a near-still hold |
-| **Overtime** | Subtle warm amber-coral perimeter halo | Gentle wrap-up cue (no harsh flashing) |
-
-- **Coexistence with Aurora:** Blends atop **Aurora backdrop** with radial edge falloff so aurora ribbons peek gently around the outer corners.
-- **Draft checks (for after Phase 2 ships):**
-  - [ ] **`P2-4.1`** *(Planned)* Default **Off**; appears only behind the Focus tab and smoothly crossfades out when switching to Today, Schedule, Projects, Search, or opening the wallet.
-  - [ ] **`P2-4.2`** *(Planned)* Palette and breathing tempo interpolate smoothly across Idle, Work, Break, Paused, and Overtime without snapping mid-breath.
-  - [ ] **`P2-4.3`** *(Planned)* Blends cleanly with **Aurora backdrop** both on and off, in both light and dark themes.
-  - [ ] **`P2-4.4`** *(Planned)* Stays strictly SDR (never triggers HDR headroom promotion).
+- **Toggle:** **Settings → Appearance → Advanced Shaders & Glass → `Breathing focus orb`** (default: **Off**; full AGSL on **Android 13+**, radial fallback older, **strictly SDR**).
+- **Scope:** Full-screen ambient backdrop behind the **Focus tab** (mobile) and **Focus page** (Wear OS), smoothly crossfading out (~400ms mobile / ~360ms Wear) when navigating elsewhere or opening the wallet. Hidden in Wear ambient mode.
+- **Checklist:**
+  - [ ] **`P2-4.1`** Default **Off**; appears only behind Focus and crossfades out smoothly on Today, Schedule, Projects, Search, or wallet.
+  - [ ] **`P2-4.2`** Palette and breath cadence adapt smoothly across **Idle**, **Work**, **Break**, **Paused**, and **Overtime**.
+  - [ ] **`P2-4.3`** Blends cleanly with **Aurora backdrop** on and off, in light and dark themes, and stays strictly SDR (no HDR boost).
 
 ---
 
-## 2.5 OS-Level True Window Backdrop Blur *(Planned)*
+## 2.5 OS-Level True Window Backdrop Blur (Mobile Only)
 
-- **Toggle:** **Settings → Appearance → Advanced Shaders & Glass → `Window backdrop blur`** (default: **Off**; requires **Android 12+** *and* live `WindowManager.isCrossWindowBlurEnabled`).
-- **Planned scope:** **Modal bottom sheets, dialogs** (task detail, editor, NFC write dialog, delete dialog), and the **inline Quick Add flyout**.
-  - Separate-window sheets/dialogs use native SurfaceFlinger `FLAG_BLUR_BEHIND` / `setBackgroundBlurRadius` (zero bitmap copy overhead) and restore cleanly on dismissal or when the OS disables blur.
-  - Inline **Quick Add** uses animated in-app `Modifier.blur` scaled continuously with swipe-down dismiss progress, plus the shared backdrop capture layer.
-  - **Main app window stays opaque** (not translucent over your home-screen wallpaper) so system predictive back-to-home animations and battery life stay reliable across OEM skins (including One UI).
-- **Draft checks (for after Phase 2 ships):**
-  - [ ] **`P2-5.1`** *(Planned)* Default **Off**; live subtitle updates to *"Requires Android 12 or later"* or *"Turned off by system settings or Battery Saver"* when unavailable.
-  - [ ] **`P2-5.2`** *(Planned)* Opening modal sheets and dialogs cleanly blurs the live workspace behind them (including aurora/orb) under a lighter scrim, and leaves zero lingering blur when dismissed.
-  - [ ] **`P2-5.3`** *(Planned)* Opening Quick Add blurs the workspace behind it and fades blur smoothly while swiping the flyout down to dismiss.
+- **Toggle:** **Settings → Appearance → Advanced Shaders & Glass → `Window backdrop blur`** (default: **Off**; requires **Android 12+** and live `WindowManager.isCrossWindowBlurEnabled`).
+- **Scope:** Modal bottom sheets & dialogs use native SurfaceFlinger `FLAG_BLUR_BEHIND` / `setBackgroundBlurRadius`; inline **Quick Add** uses swipe-coupled in-app `Modifier.blur`. **Intentionally skipped on Wear OS.**
+- **Checklist:**
+  - [ ] **`P2-5.1`** Default **Off**; live subtitle reports *"Requires Android 12 or later"* or *"Turned off by system settings or Battery Saver"* when unavailable.
+  - [ ] **`P2-5.2`** Opening modal sheets/dialogs blurs live content behind them under a lighter scrim and restores cleanly on dismiss.
+  - [ ] **`P2-5.3`** Opening Quick Add blurs the workspace behind it and fades blur smoothly while swiping down to dismiss.
 
 ---
 
-## 2.6 Phase 2 Compatibility & Fallback Summary *(Planned)*
+## 2.6 Phase 2 Compatibility & Fallback Summary
 
-| Effect | Android 13+ (API 33+) | Android 12 (API 31–32) | Android ≤ 11 (API 24–30) | Reduced Motion | Battery Saver |
+| Effect | Android 13+ (API 33+) | Android 12 (API 31–32) | Android ≤ 11 (API 24–30) | Wear OS (`5.8-wear`) | Reduced Motion / Battery Saver |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Liquid Glass edges** | Full AGSL refraction + Fresnel | Disabled (*Requires Android 13+*) | Disabled (*Requires Android 13+*) | Static refractive edge | Same static edge |
-| **Iridescent foil sheen** | Full AGSL thin-film | Layered-gradient fallback | Layered-gradient fallback | Frozen fixed angle; no sensor | Sensor paused; hover/tap still work |
-| **Ember dissolve** | Full AGSL burn + embers | Disabled (*Requires Android 13+*) | Disabled (*Requires Android 13+*) | ~220ms crisp fade-out | Skips HDR burn-edge boost |
-| **Breathing focus orb** | Full AGSL nebula | Layered-gradient fallback | Layered-gradient fallback | Static serene halo | Held static |
-| **Window backdrop blur** | SurfaceFlinger + inline blur* | SurfaceFlinger + inline blur* | Disabled (*Requires Android 12+*) | Disabled / standard scrim | Auto-off when OS disables cross-window blur |
+| **Liquid glass edges** | Full AGSL refraction + Fresnel | Disabled (*Requires Android 13+*) | Disabled (*Requires Android 13+*) | Edge bands + Settings rim (API 33+) | Static refractive edge |
+| **Iridescent foil sheen** | Full AGSL thin-film | Layered-gradient fallback | Layered-gradient fallback | Adapted SDR AGSL/fallback (off in ambient) | Frozen angle; sensor paused |
+| **Ember dissolve** | Full AGSL burn + embers (`2.4×` HDR opt-in) | Disabled (*Requires Android 13+*) | Disabled (*Requires Android 13+*) | SDR silhouette burn + gentle tap | ~220ms fade / skips HDR boost |
+| **Breathing focus orb** | Full AGSL nebula (SDR) | Layered-gradient fallback | Layered-gradient fallback | SDR nebula (off in ambient) | Static serene halo |
+| **Window backdrop blur** | SurfaceFlinger + inline blur* | SurfaceFlinger + inline blur* | Disabled (*Requires Android 12+*) | **Skipped (mobile-only)** | Auto-off when OS disables blur |
 
 *\*Subject to live `WindowManager.isCrossWindowBlurEnabled` support on the device.*
 

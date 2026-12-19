@@ -354,6 +354,20 @@ fun PulseModalBottomSheet(
         null
     }
 
+    val effects = LocalVisualEffectsConfig.current
+    val liveCrossWindowBlur = effects.windowBackdropBlur && rememberCrossWindowBlurEnabled()
+    val liquidGlass = effects.liquidGlassEdges && isLiquidGlassSupported()
+    val effectiveScrimColor = if (liveCrossWindowBlur) {
+        scrimColor.copy(alpha = (scrimColor.alpha * 0.56f).coerceIn(0.08f, 0.34f))
+    } else {
+        scrimColor
+    }
+    val effectiveContainerColor = if (liquidGlass) {
+        containerColor.copy(alpha = 0.92f)
+    } else {
+        containerColor
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
@@ -361,16 +375,21 @@ fun PulseModalBottomSheet(
         sheetMaxWidth = sheetMaxWidth,
         sheetGesturesEnabled = sheetGesturesEnabled && !mouseBodyBlocked,
         shape = shape,
-        containerColor = containerColor,
+        containerColor = effectiveContainerColor,
         contentColor = contentColor,
         tonalElevation = tonalElevation,
-        scrimColor = scrimColor,
+        scrimColor = effectiveScrimColor,
         dragHandle = wrappedDragHandle,
         contentWindowInsets = contentWindowInsets,
         properties = properties
     ) {
         val focusManager = LocalFocusManager.current
         val dialogView = LocalView.current
+
+        WindowBackdropBlurEffect(
+            enabled = effects.windowBackdropBlur,
+            blurRadiusDp = 28.dp
+        )
 
         fun handleEscapeKey(event: AndroidKeyEvent?): Boolean {
             if (event == null || event.keyCode != AndroidKeyEvent.KEYCODE_ESCAPE) return false
@@ -421,6 +440,7 @@ fun PulseModalBottomSheet(
             androidx.compose.foundation.layout.Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .liquidGlassRim(cornerRadius = 28.dp, enabled = liquidGlass, topOnly = true, intensity = 0.95f)
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {

@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.settings.NfcRippleOrigin
 import com.example.settings.SpotlightBeamStyle
+import com.example.shared.SharedTaskDeletionEffect
 import com.example.ui.theme.LocalIsDarkTheme
 import kotlin.math.PI
 import kotlin.math.abs
@@ -92,7 +93,12 @@ data class VisualEffectsConfig(
     val reducedMotion: Boolean = false,
     val spotlightBeamStyle: SpotlightBeamStyle = SpotlightBeamStyle.BLINDING,
     val hdrEffectsEnabled: Boolean = true,
-    val nfcRippleOrigin: NfcRippleOrigin = NfcRippleOrigin.TOP_EDGE
+    val nfcRippleOrigin: NfcRippleOrigin = NfcRippleOrigin.TOP_EDGE,
+    val liquidGlassEdges: Boolean = false,
+    val iridescentFoil: Boolean = false,
+    val taskDeletionEffect: SharedTaskDeletionEffect = SharedTaskDeletionEffect.SPARKS,
+    val breathingFocusOrb: Boolean = false,
+    val windowBackdropBlur: Boolean = false
 )
 
 val LocalVisualEffectsConfig = compositionLocalOf { VisualEffectsConfig() }

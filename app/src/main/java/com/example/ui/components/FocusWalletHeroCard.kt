@@ -81,6 +81,7 @@ import com.example.data.Project
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.shared.SharedFoilFinish
 import com.example.shared.SharedWorkspaceFilter
 import com.example.ui.DashboardData
 import com.example.ui.theme.CountdownCondensedLargeStyle
@@ -133,6 +134,9 @@ fun FocusWalletHeroCard(
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
+    val effects = LocalVisualEffectsConfig.current
+    val foilEnabled = effects.iridescentFoil
+    val foilTilt by rememberFoilTiltState(enabled = foilEnabled, reducedMotion = effects.reducedMotion)
     val darkTheme = LocalIsDarkTheme.current
     val density = LocalPulseDensity.current
     val fontScale = LocalPulseFontScale.current
@@ -143,8 +147,12 @@ fun FocusWalletHeroCard(
     val isOvertime = isActiveOrPaused && snap.overtimeSeconds > 0L
     val elapsedWork = item.liveElapsedSeconds(nowMillis)
 
-    val baseStyle = remember(focusCandidates, item.id) {
-        walletCardStyleFor(focusCandidates, item)
+    val baseStyleIdx = remember(focusCandidates, item.id) {
+        walletCardStyleIndexFor(focusCandidates, item)
+    }
+    val baseStyle = WalletCardStyles[baseStyleIdx]
+    val heroFoilFinish = remember(baseStyleIdx) {
+        SharedFoilFinish.forCardStyleIndex(baseStyleIdx)
     }
     val targetBg = if (isBreak) {
         lerp(baseStyle.background, if (darkTheme) WalletBreakTintDark else WalletBreakTintLight, 0.34f)
@@ -200,6 +208,13 @@ fun FocusWalletHeroCard(
                 .fillMaxWidth()
                 .zIndex(3f)
                 .cardTilt3d(maxDegrees = 3.6f, shape = cardShape)
+                .iridescentFoilSheen(
+                    finish = heroFoilFinish,
+                    enabled = foilEnabled,
+                    tilt = foilTilt,
+                    cornerRadius = 28.dp,
+                    strength = if (isActiveOrPaused) 0.90f else 1.0f
+                )
                 .clip(cardShape)
                 .clickable(onClick = onInspectItem)
                 .testTag(if (isActiveOrPaused) "live_session_hero_card" else "idle_focus_hero_card")
@@ -224,7 +239,14 @@ fun FocusWalletHeroCard(
                         fontSize = (baseStyle.expandedFontSizeSp * if (isActiveOrPaused) 0.92f else 1.0f).sp,
                         lineHeight = (baseStyle.expandedFontSizeSp * 0.98f).sp,
                         letterSpacing = baseStyle.expandedLetterSpacingSp.sp,
-                        color = cardInk.copy(alpha = if (isActiveOrPaused) 0.065f else 0.095f)
+                        color = cardInk.copy(
+                            alpha = when {
+                                foilEnabled && isActiveOrPaused -> 0.058f
+                                foilEnabled -> 0.082f
+                                isActiveOrPaused -> 0.065f
+                                else -> 0.095f
+                            }
+                        )
                     ),
                     maxLines = 1,
                     softWrap = false,
@@ -673,10 +695,12 @@ fun FocusWalletHeroCard(
         // full-screen FocusTaskWalletOverlay.
         if (peekCandidates.isNotEmpty()) {
             val frontCandidate = peekCandidates.first()
-            val frontStyle = walletCardStyleFor(focusCandidates, frontCandidate)
+            val frontStyleIdx = walletCardStyleIndexFor(focusCandidates, frontCandidate)
+            val frontStyle = WalletCardStyles[frontStyleIdx]
             val frontProject = data.projectFor(frontCandidate.projectId)
             val backCandidate = peekCandidates.getOrNull(1)
-            val backStyle = backCandidate?.let { walletCardStyleFor(focusCandidates, it) }
+            val backStyleIdx = backCandidate?.let { walletCardStyleIndexFor(focusCandidates, it) }
+            val backStyle = backStyleIdx?.let { WalletCardStyles[it] }
             val stackInteraction = remember { MutableInteractionSource() }
             val isStackHovered by stackInteraction.collectIsHoveredAsState()
             val hoverPeekFactor by animateFloatAsState(
@@ -723,7 +747,7 @@ fun FocusWalletHeroCard(
                     .testTag("focus_switch_task_button"),
                 contentAlignment = Alignment.TopCenter
             ) {
-                if (backStyle != null) {
+                if (backStyle != null && backStyleIdx != null) {
                     Surface(
                         shape = backShape,
                         color = backStyle.background,
@@ -735,6 +759,13 @@ fun FocusWalletHeroCard(
                             .graphicsLayer {
                                 translationY = hoverPeekFactor * 4.dp.toPx()
                             }
+                            .iridescentFoilSheen(
+                                finish = SharedFoilFinish.forCardStyleIndex(backStyleIdx),
+                                enabled = foilEnabled,
+                                tilt = foilTilt,
+                                cornerRadius = 24.dp,
+                                strength = 0.65f
+                            )
                             .clip(backShape)
                             .indication(stackInteraction, ripple(bounded = true, color = backStyle.ink))
                             .zIndex(1f)
@@ -752,6 +783,13 @@ fun FocusWalletHeroCard(
                         .graphicsLayer {
                             translationY = hoverPeekFactor * 2.5.dp.toPx()
                         }
+                        .iridescentFoilSheen(
+                            finish = SharedFoilFinish.forCardStyleIndex(frontStyleIdx),
+                            enabled = foilEnabled,
+                            tilt = foilTilt,
+                            cornerRadius = 26.dp,
+                            strength = 0.78f
+                        )
                         .clip(frontShape)
                         .indication(stackInteraction, ripple(bounded = true, color = frontStyle.ink))
                         .zIndex(2f)

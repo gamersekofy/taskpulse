@@ -91,6 +91,7 @@ import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.shared.ProjectStatsCalculator
+import com.example.shared.SharedFoilFinish
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
@@ -180,11 +181,13 @@ internal val WalletCardStyles = listOf(
 
 internal fun walletCardStyleIndex(position: Int): Int = ((position % 4) + 4) % 4
 
-internal fun walletCardStyleFor(candidates: List<WorkItem>, item: WorkItem): WalletCardStyle {
+internal fun walletCardStyleIndexFor(candidates: List<WorkItem>, item: WorkItem): Int {
     val idx = candidates.indexOfFirst { it.id == item.id }
-    val styleIdx = if (idx >= 0) walletCardStyleIndex(idx) else walletCardStyleIndex(item.id.hashCode())
-    return WalletCardStyles[styleIdx]
+    return if (idx >= 0) walletCardStyleIndex(idx) else walletCardStyleIndex(item.id.hashCode())
 }
+
+internal fun walletCardStyleFor(candidates: List<WorkItem>, item: WorkItem): WalletCardStyle =
+    WalletCardStyles[walletCardStyleIndexFor(candidates, item)]
 
 internal fun formatWalletExpiryTag(item: WorkItem, nowMillis: Long): String {
     val isOverdue = SharedWorkspaceFilter.isWorkItemOverdue(item.toShared(), nowMillis)
@@ -227,6 +230,9 @@ fun FocusTaskWalletOverlay(
     }
 
     val haptics = rememberExpressiveHaptics()
+    val effects = LocalVisualEffectsConfig.current
+    val foilEnabled = effects.iridescentFoil
+    val foilTilt by rememberFoilTiltState(enabled = foilEnabled, reducedMotion = effects.reducedMotion)
     val density = LocalDensity.current
     var previewedId by rememberSaveable { mutableStateOf(selectedId ?: candidates.first().id) }
     val previewed = remember(candidates, previewedId) {
@@ -420,10 +426,14 @@ fun FocusTaskWalletOverlay(
                             ) {
                                 candidates.forEachIndexed { index, candidate ->
                                     key(candidate.id) {
+                                        val styleIdx = walletCardStyleIndex(index)
                                         WalletTaskCard(
                                             candidate = candidate,
                                             project = data.projectFor(candidate.projectId),
-                                            style = WalletCardStyles[walletCardStyleIndex(index)],
+                                            style = WalletCardStyles[styleIdx],
+                                            styleIndex = styleIdx,
+                                            foilEnabled = foilEnabled,
+                                            foilTilt = foilTilt,
                                             isExpanded = candidate.id == previewed.id,
                                             isCurrentSelected = candidate.id == selectedId,
                                             nowMillis = bucketedNowMillis,
@@ -486,10 +496,14 @@ fun FocusTaskWalletOverlay(
                                 ) {
                                     candidates.forEachIndexed { index, candidate ->
                                         key(candidate.id) {
+                                            val styleIdx = walletCardStyleIndex(index)
                                             WalletTaskCard(
                                                 candidate = candidate,
                                                 project = data.projectFor(candidate.projectId),
-                                                style = WalletCardStyles[walletCardStyleIndex(index)],
+                                                style = WalletCardStyles[styleIdx],
+                                                styleIndex = styleIdx,
+                                                foilEnabled = foilEnabled,
+                                                foilTilt = foilTilt,
                                                 isExpanded = candidate.id == previewed.id,
                                                 isCurrentSelected = candidate.id == selectedId,
                                                 nowMillis = bucketedNowMillis,
@@ -534,11 +548,15 @@ private fun WalletTaskCard(
     candidate: WorkItem,
     project: Project?,
     style: WalletCardStyle,
+    styleIndex: Int,
+    foilEnabled: Boolean,
+    foilTilt: androidx.compose.ui.geometry.Offset,
     isExpanded: Boolean,
     isCurrentSelected: Boolean,
     nowMillis: Long,
     onClick: () -> Unit
 ) {
+    val foilFinish = remember(styleIndex) { SharedFoilFinish.forCardStyleIndex(styleIndex) }
     val cardHeight by animateDpAsState(
         targetValue = if (isExpanded) 200.dp else 58.dp,
         animationSpec = spring(
@@ -572,6 +590,13 @@ private fun WalletTaskCard(
             .fillMaxWidth()
             .height(cardHeight)
             .cardTilt3d(maxDegrees = 3.2f, shape = shape)
+            .iridescentFoilSheen(
+                finish = foilFinish,
+                enabled = foilEnabled,
+                tilt = foilTilt,
+                cornerRadius = 28.dp,
+                strength = if (isExpanded) 1.0f else 0.72f
+            )
             .clip(shape)
             .clickable(onClick = onClick)
             .testTag("focus_candidate_${candidate.id}")
@@ -591,7 +616,9 @@ private fun WalletTaskCard(
                             fontSize = style.expandedFontSizeSp.sp,
                             lineHeight = (style.expandedFontSizeSp * 1.02f).sp,
                             letterSpacing = style.expandedLetterSpacingSp.sp,
-                            color = style.ink.copy(alpha = style.expandedTitleAlpha)
+                            color = style.ink.copy(
+                                alpha = if (foilEnabled) style.expandedTitleAlpha * 0.90f else style.expandedTitleAlpha
+                            )
                         ),
                         maxLines = 1,
                         softWrap = false,

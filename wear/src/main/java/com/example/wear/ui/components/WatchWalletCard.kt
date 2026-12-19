@@ -35,6 +35,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import com.example.shared.SharedFoilFinish
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
@@ -147,6 +148,8 @@ internal fun WatchWalletTaskCard(
     item: SharedWorkItem,
     project: SharedProject?,
     style: WatchWalletCardStyle,
+    styleIndex: Int = 0,
+    foilTilt: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Zero,
     selected: Boolean,
     isPaused: Boolean,
     isOverdue: Boolean,
@@ -161,6 +164,8 @@ internal fun WatchWalletTaskCard(
     val projectLabel = (project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME).uppercase()
     val cardShape = RoundedCornerShape(22.dp)
     val overdueInk = Color(0xFF9E1B1B)
+    val foilEnabled = LocalWatchVisualEffectsConfig.current.iridescentFoil
+    val foilFinish = SharedFoilFinish.forCardStyleIndex(styleIndex)
 
     Card(
         onClick = onClick,
@@ -176,7 +181,9 @@ internal fun WatchWalletTaskCard(
             contentColor = style.ink
         ),
         contentPadding = PaddingValues(0.dp),
-        modifier = modifier.watchCardTilt3d(maxDegrees = 3.2f, shape = cardShape)
+        modifier = modifier
+            .watchCardTilt3d(maxDegrees = 3.2f, shape = cardShape)
+            .watchIridescentFoilSheen(finish = foilFinish, tilt = foilTilt, cornerRadius = 22.dp)
     ) {
         Box(
             modifier = Modifier
@@ -190,7 +197,7 @@ internal fun WatchWalletTaskCard(
                     fontWeight = FontWeight.Bold,
                     fontSize = style.watermarkSizeSp.sp,
                     lineHeight = (style.watermarkSizeSp * 1.02f).sp,
-                    color = style.ink.copy(alpha = style.watermarkAlpha)
+                    color = style.ink.copy(alpha = if (foilEnabled) style.watermarkAlpha * 0.88f else style.watermarkAlpha)
                 ),
                 maxLines = 1,
                 softWrap = false,

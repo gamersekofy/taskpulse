@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -72,10 +73,12 @@ import com.example.wear.ui.LazyPagerPage
 import com.example.wear.ui.LocalComposeClock
 import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.WatchViewModel
+import com.example.shared.SharedTaskDeletionEffect
 import com.example.wear.ui.components.LocalWatchEdgeBlurEnabled
 import com.example.wear.ui.components.LocalWatchVisualEffectsConfig
 import com.example.wear.ui.components.WATCH_SPARK_DELAY_MS
 import com.example.wear.ui.components.WatchDateTimePicker
+import com.example.wear.ui.components.WatchEmberDissolveOverlay
 import com.example.wear.ui.components.WatchParticleKind
 import com.example.wear.ui.components.WatchParticleOverlay
 import com.example.wear.ui.components.WatchRandomTaskSpotlightOverlay
@@ -83,6 +86,7 @@ import com.example.wear.ui.components.WatchTopEdgeBlurHost
 import com.example.wear.ui.components.WatchVisualEffectsConfig
 import com.example.wear.ui.components.isWatchEdgeBlurSupported
 import com.example.wear.ui.components.rememberWatchDateTimePickerState
+import com.example.wear.ui.components.rememberWatchEmberDissolveController
 import com.example.wear.ui.components.rememberWatchParticleController
 import com.example.wear.ui.components.rememberWatchReducedMotion
 import com.example.wear.ui.screens.WatchAccountSyncScreen
@@ -347,7 +351,7 @@ private fun WatchAppRoot(
     val haptics = com.example.wear.ui.theme.rememberWatchHaptics()
 
     val startFocusWithPermission: (SharedWorkItem) -> Unit = { item ->
-        haptics.focusStart()
+        haptics.confirm()
         if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestNotificationPermission()
         }
@@ -356,7 +360,7 @@ private fun WatchAppRoot(
 
     val toggleFocusWithPermission: (SharedWorkItem) -> Unit = { item ->
         if (item.statusEnum() == WatchWorkStatus.IN_PROGRESS) {
-            haptics.focusPause()
+            haptics.select()
             watchViewModel.pauseSession(item)
         } else {
             startFocusWithPermission(item)
@@ -400,6 +404,10 @@ private fun WatchAppRoot(
         userPreferences.glowProgressRingsEnabled,
         userPreferences.shimmerLoadingEnabled,
         userPreferences.cardTilt3dEnabled,
+        userPreferences.liquidGlassEdgesEnabled,
+        userPreferences.iridescentFoilEnabled,
+        userPreferences.taskDeletionEffect,
+        userPreferences.breathingFocusOrbEnabled,
         reducedMotion,
         isAmbient
     ) {
@@ -411,26 +419,43 @@ private fun WatchAppRoot(
             shimmerLoading = userPreferences.shimmerLoadingEnabled,
             cardTilt3d = userPreferences.cardTilt3dEnabled,
             reducedMotion = reducedMotion,
-            isAmbient = isAmbient
+            isAmbient = isAmbient,
+            liquidGlassEdges = userPreferences.liquidGlassEdgesEnabled,
+            iridescentFoil = userPreferences.iridescentFoilEnabled,
+            taskDeletionEffect = userPreferences.taskDeletionEffect,
+            breathingFocusOrb = userPreferences.breathingFocusOrbEnabled
         )
     }
     var spotlightPick by remember { mutableStateOf<Pair<SharedWorkItem, List<SharedWorkItem>>?>(null) }
     val particleController = rememberWatchParticleController()
-    LaunchedEffect(watchViewModel, visualEffects.confettiAndSparks, reducedMotion, isAmbient) {
+    val emberDissolveController = rememberWatchEmberDissolveController()
+    val emberFallbackColor = Color(0xFF2B2A30)
+    LaunchedEffect(
+        watchViewModel,
+        visualEffects.confettiAndSparks,
+        visualEffects.taskDeletionEffect,
+        reducedMotion,
+        isAmbient
+    ) {
         watchViewModel.particleEvents.collect { kind ->
             if (isAmbient) return@collect
             if (kind == WatchParticleKind.DELETE_SPARKS) {
-                if (visualEffects.confettiAndSparks && !reducedMotion) {
+                val useEmber = visualEffects.confettiAndSparks &&
+                    visualEffects.taskDeletionEffect == SharedTaskDeletionEffect.EMBER_DISSOLVE
+                if (useEmber) {
+                    haptics.confirm()
+                    emberDissolveController.trigger(emberFallbackColor)
+                } else if (visualEffects.confettiAndSparks && !reducedMotion) {
                     launch {
                         delay(WATCH_SPARK_DELAY_MS)
-                        haptics.deleteSparks()
+                        haptics.confirm()
                         particleController.emit(kind)
                     }
                 } else {
-                    haptics.deleteSparks()
+                    haptics.confirm()
                 }
             } else {
-                if (reducedMotion) haptics.confirm() else haptics.celebration()
+                haptics.confirm()
                 if (visualEffects.confettiAndSparks && !reducedMotion) {
                     particleController.emit(kind)
                 }
@@ -493,7 +518,7 @@ private fun WatchAppRoot(
                                                 onRequestNotificationPermission = requestNotificationPermission,
                                                 onStartSession = startFocusWithPermission,
                                                 onPauseSession = {
-                                                    haptics.focusPause()
+                                                    haptics.select()
                                                     watchViewModel.pauseSession(it)
                                                 },
                                                 onAdvancePhase = { watchViewModel.advancePhase(it) },
@@ -627,7 +652,7 @@ private fun WatchAppRoot(
                             isAmbient = isAmbient,
                             onStartSession = startFocusWithPermission,
                             onPauseSession = {
-                                haptics.focusPause()
+                                haptics.select()
                                 watchViewModel.pauseSession(it)
                             },
                             onRewindPhase = { watchViewModel.rewindPhase(it) },
@@ -842,6 +867,10 @@ private fun WatchAppRoot(
                             shimmerLoadingEnabled = userPreferences.shimmerLoadingEnabled,
                             cardTilt3dEnabled = userPreferences.cardTilt3dEnabled,
                             spotlightBeamStyle = userPreferences.spotlightBeamStyle,
+                            liquidGlassEdgesEnabled = userPreferences.liquidGlassEdgesEnabled,
+                            iridescentFoilEnabled = userPreferences.iridescentFoilEnabled,
+                            taskDeletionEffect = userPreferences.taskDeletionEffect,
+                            breathingFocusOrbEnabled = userPreferences.breathingFocusOrbEnabled,
                             onSelectThemeColorPreset = { watchViewModel.setThemeColorPreset(it) },
                             onSelectFontSizePreset = { watchViewModel.setFontSizePreset(it) },
                             onSetEdgeBlurEnabled = { watchViewModel.setEdgeBlurEnabled(it) },
@@ -852,7 +881,11 @@ private fun WatchAppRoot(
                             onSetGlowProgressRingsEnabled = { watchViewModel.setGlowProgressRingsEnabled(it) },
                             onSetShimmerLoadingEnabled = { watchViewModel.setShimmerLoadingEnabled(it) },
                             onSetCardTilt3dEnabled = { watchViewModel.setCardTilt3dEnabled(it) },
-                            onSetSpotlightBeamStyle = { watchViewModel.setSpotlightBeamStyle(it) }
+                            onSetSpotlightBeamStyle = { watchViewModel.setSpotlightBeamStyle(it) },
+                            onSetLiquidGlassEdgesEnabled = { watchViewModel.setLiquidGlassEdgesEnabled(it) },
+                            onSetIridescentFoilEnabled = { watchViewModel.setIridescentFoilEnabled(it) },
+                            onSetTaskDeletionEffect = { watchViewModel.setTaskDeletionEffect(it) },
+                            onSetBreathingFocusOrbEnabled = { watchViewModel.setBreathingFocusOrbEnabled(it) }
                         )
                     }
 
@@ -955,6 +988,12 @@ private fun WatchAppRoot(
                 WatchParticleOverlay(
                     controller = particleController,
                     enabled = visualEffects.confettiAndSparks && !reducedMotion && !isAmbient,
+                    modifier = Modifier.fillMaxSize()
+                )
+                WatchEmberDissolveOverlay(
+                    controller = emberDissolveController,
+                    enabled = visualEffects.confettiAndSparks &&
+                        visualEffects.taskDeletionEffect == SharedTaskDeletionEffect.EMBER_DISSOLVE,
                     modifier = Modifier.fillMaxSize()
                 )
             }

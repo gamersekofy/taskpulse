@@ -145,8 +145,12 @@ import com.example.shared.SharedRecurrenceEngine
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.LocalSheetFocusTracker
+import com.example.ui.components.LocalVisualEffectsConfig
 import com.example.ui.components.RegisterWindowEscapeHandler
 import com.example.ui.components.SheetFocusTracker
+import com.example.ui.components.isLiquidGlassSupported
+import com.example.ui.components.liquidGlassRim
+import com.example.ui.components.rememberCrossWindowBlurEnabled
 import com.example.ui.components.rememberExpressiveHaptics
 import com.example.ui.components.trackSheetTextFocus
 import com.example.ui.theme.LocalIsDarkTheme
@@ -184,7 +188,8 @@ fun QuickCaptureFlyoutSheet(
     defaultProjectId: String? = null,
     onDismiss: () -> Unit,
     onQuickCreate: (parsed: NlpParsedTask, notes: String) -> Unit,
-    onRefine: (WorkItemDraft) -> Unit
+    onRefine: (WorkItemDraft) -> Unit,
+    onBackdropBlurProgress: (Float) -> Unit = {}
 ) {
     val backProgress = remember { Animatable(0f) }
     val handleDragY = remember { Animatable(0f) }
@@ -220,6 +225,19 @@ fun QuickCaptureFlyoutSheet(
     val dragFraction = (dragOffset / (dismissThresholdPx * 2f)).coerceIn(0f, 1f)
     val combinedProgress = (progress + dragFraction).coerceIn(0f, 1f)
 
+    val effects = LocalVisualEffectsConfig.current
+    val liquidGlass = effects.liquidGlassEdges && isLiquidGlassSupported()
+    val useInlineBackdropBlur = effects.windowBackdropBlur && rememberCrossWindowBlurEnabled()
+
+    androidx.compose.runtime.LaunchedEffect(combinedProgress, useInlineBackdropBlur, visible) {
+        onBackdropBlurProgress(
+            if (useInlineBackdropBlur && visible) (1f - combinedProgress).coerceIn(0f, 1f) else 0f
+        )
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onBackdropBlurProgress(0f) }
+    }
+
     // Hosted directly inside the main activity's edge-to-edge root window so the sheet surface
     // flows seamlessly behind the 3-button navigation bar in both light and dark modes when the
     // keyboard is minimized, and lifts flush above the keyboard via imePadding().
@@ -228,10 +246,15 @@ fun QuickCaptureFlyoutSheet(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.BottomCenter
         ) {
+            val scrimAlpha = if (useInlineBackdropBlur) {
+                (0.24f * (1f - combinedProgress * 0.85f)).coerceIn(0f, 0.24f)
+            } else {
+                (0.36f * (1f - combinedProgress * 0.85f)).coerceIn(0f, 0.36f)
+            }
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(Color.Black.copy(alpha = (0.36f * (1f - combinedProgress * 0.85f)).coerceIn(0f, 0.36f)))
+                    .background(Color.Black.copy(alpha = scrimAlpha))
                     .clickable(
                         interactionSource = backdropInteraction,
                         indication = null,
@@ -257,13 +280,18 @@ fun QuickCaptureFlyoutSheet(
             ) {
                 Surface(
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = if (liquidGlass) {
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 6.dp,
-                    shadowElevation = 16.dp,
+                    tonalElevation = if (liquidGlass) 0.dp else 6.dp,
+                    shadowElevation = if (liquidGlass) 8.dp else 16.dp,
                     modifier = Modifier
                         .widthIn(max = 680.dp)
                         .fillMaxWidth()
+                        .liquidGlassRim(cornerRadius = 28.dp, enabled = liquidGlass, topOnly = true, intensity = 1.1f)
                         .testTag("quick_capture_sheet")
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
