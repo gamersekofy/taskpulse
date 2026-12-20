@@ -23,7 +23,7 @@ class WearSyncCodecRoundTripTest {
 
     // ---- Sentinel builders ---------------------------------------------------
 
-    /** A [SharedProject] in which every one of the 10 fields is distinct. */
+    /** A [SharedProject] in which every one of the 12 fields is distinct. */
     private fun sentinelProject(): SharedProject = SharedProject(
         id = "proj_sentinel",
         userId = "user_sentinel",
@@ -33,6 +33,8 @@ class WearSyncCodecRoundTripTest {
         iconKey = "PALETTE",
         deadlineMillis = 1_111_111L,
         archived = true,
+        autoDeleteOnComplete = true,
+        protectedProject = true,
         createdAtMillis = 2_222_222L,
         updatedAtMillis = 3_333_333L
     )
@@ -47,6 +49,8 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.iconKey", expected.iconKey, actual.iconKey)
         assertEquals("$label.deadlineMillis", expected.deadlineMillis, actual.deadlineMillis)
         assertEquals("$label.archived", expected.archived, actual.archived)
+        assertEquals("$label.autoDeleteOnComplete", expected.autoDeleteOnComplete, actual.autoDeleteOnComplete)
+        assertEquals("$label.protectedProject", expected.protectedProject, actual.protectedProject)
         assertEquals("$label.createdAtMillis", expected.createdAtMillis, actual.createdAtMillis)
         assertEquals("$label.updatedAtMillis", expected.updatedAtMillis, actual.updatedAtMillis)
     }
@@ -83,6 +87,8 @@ class WearSyncCodecRoundTripTest {
         recurrenceEndAfterDays = 14L,
         recurrenceEndAnchorMillis = 8_000_000L,
         recurrenceSeriesFinished = true,
+        enableDndDuringFocus = true,
+        publicName = "Cedar Block",
         createdAtMillis = 8_888_888L,
         updatedAtMillis = 9_999_999L
     )
@@ -119,6 +125,8 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.recurrenceEndAfterDays", expected.recurrenceEndAfterDays, actual.recurrenceEndAfterDays)
         assertEquals("$label.recurrenceEndAnchorMillis", expected.recurrenceEndAnchorMillis, actual.recurrenceEndAnchorMillis)
         assertEquals("$label.recurrenceSeriesFinished", expected.recurrenceSeriesFinished, actual.recurrenceSeriesFinished)
+        assertEquals("$label.enableDndDuringFocus", expected.enableDndDuringFocus, actual.enableDndDuringFocus)
+        assertEquals("$label.publicName", expected.publicName, actual.publicName)
         assertEquals("$label.createdAtMillis", expected.createdAtMillis, actual.createdAtMillis)
         assertEquals("$label.updatedAtMillis", expected.updatedAtMillis, actual.updatedAtMillis)
     }
@@ -156,6 +164,9 @@ class WearSyncCodecRoundTripTest {
             recurrenceEndAfterDays = 15L,
             recurrenceEndAnchorMillis = 4_040_404L,
             archived = true,
+            autoDeleteOnComplete = true,
+            protectedProject = true,
+            publicName = "Cedar Block",
             keepOverdueOnOriginalDate = true,
             hideOverdueInFocusSwitcher = true,
             hideOverdueInToday = true,
@@ -194,6 +205,9 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.recurrenceEndAfterDays", expected.recurrenceEndAfterDays, actual.recurrenceEndAfterDays)
         assertEquals("$label.recurrenceEndAnchorMillis", expected.recurrenceEndAnchorMillis, actual.recurrenceEndAnchorMillis)
         assertEquals("$label.archived", expected.archived, actual.archived)
+        assertEquals("$label.autoDeleteOnComplete", expected.autoDeleteOnComplete, actual.autoDeleteOnComplete)
+        assertEquals("$label.protectedProject", expected.protectedProject, actual.protectedProject)
+        assertEquals("$label.publicName", expected.publicName, actual.publicName)
         assertEquals("$label.keepOverdueOnOriginalDate", expected.keepOverdueOnOriginalDate, actual.keepOverdueOnOriginalDate)
         assertEquals("$label.hideOverdueInFocusSwitcher", expected.hideOverdueInFocusSwitcher, actual.hideOverdueInFocusSwitcher)
         assertEquals("$label.hideOverdueInToday", expected.hideOverdueInToday, actual.hideOverdueInToday)
@@ -210,19 +224,19 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "SharedWorkItem gained a field: extend sentinelWorkItem() AND assertWorkItemEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            32,
+            34,
             SharedWorkItem::class.java.declaredFields.count { it.name != "Companion" }
         )
         assertEquals(
             "SharedProject gained a field: extend sentinelProject() AND assertProjectEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            10,
+            12,
             SharedProject::class.java.declaredFields.count { it.name != "Companion" }
         )
         assertEquals(
             "WearCommand gained a field: extend sentinelCommand() AND assertCommandEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            34,
+            37,
             WearCommand::class.java.declaredFields.count { it.name != "Companion" }
         )
     }

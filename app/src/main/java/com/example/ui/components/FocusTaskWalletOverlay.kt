@@ -181,10 +181,13 @@ internal val WalletCardStyles = listOf(
 
 internal fun walletCardStyleIndex(position: Int): Int = ((position % 4) + 4) % 4
 
-internal fun walletCardStyleIndexFor(candidates: List<WorkItem>, item: WorkItem): Int {
+internal fun walletRawCardStyleIndexFor(candidates: List<WorkItem>, item: WorkItem): Int {
     val idx = candidates.indexOfFirst { it.id == item.id }
-    return if (idx >= 0) walletCardStyleIndex(idx) else walletCardStyleIndex(item.id.hashCode())
+    return if (idx >= 0) idx else item.id.hashCode()
 }
+
+internal fun walletCardStyleIndexFor(candidates: List<WorkItem>, item: WorkItem): Int =
+    walletCardStyleIndex(walletRawCardStyleIndexFor(candidates, item))
 
 internal fun walletCardStyleFor(candidates: List<WorkItem>, item: WorkItem): WalletCardStyle =
     WalletCardStyles[walletCardStyleIndexFor(candidates, item)]
@@ -432,6 +435,7 @@ fun FocusTaskWalletOverlay(
                                             project = data.projectFor(candidate.projectId),
                                             style = WalletCardStyles[styleIdx],
                                             styleIndex = styleIdx,
+                                            rawStyleIndex = index,
                                             foilEnabled = foilEnabled,
                                             foilTilt = foilTilt,
                                             isExpanded = candidate.id == previewed.id,
@@ -502,6 +506,7 @@ fun FocusTaskWalletOverlay(
                                                 project = data.projectFor(candidate.projectId),
                                                 style = WalletCardStyles[styleIdx],
                                                 styleIndex = styleIdx,
+                                                rawStyleIndex = index,
                                                 foilEnabled = foilEnabled,
                                                 foilTilt = foilTilt,
                                                 isExpanded = candidate.id == previewed.id,
@@ -549,6 +554,7 @@ private fun WalletTaskCard(
     project: Project?,
     style: WalletCardStyle,
     styleIndex: Int,
+    rawStyleIndex: Int = styleIndex,
     foilEnabled: Boolean,
     foilTilt: androidx.compose.ui.geometry.Offset,
     isExpanded: Boolean,
@@ -556,7 +562,7 @@ private fun WalletTaskCard(
     nowMillis: Long,
     onClick: () -> Unit
 ) {
-    val cardMaterial = remember(styleIndex) { SharedCardMaterial.forCardStyleIndex(styleIndex) }
+    val cardMaterial = remember(rawStyleIndex) { SharedCardMaterial.forCardStyleIndex(rawStyleIndex) }
     val cardHeight by animateDpAsState(
         targetValue = if (isExpanded) 200.dp else 58.dp,
         animationSpec = spring(
@@ -609,6 +615,7 @@ private fun WalletTaskCard(
             if (expanded) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val expandedTitleAlpha = when {
+                        foilEnabled && cardMaterial.hasChromaticLetters -> 0.90f
                         foilEnabled && cardMaterial.hasSteelLetters -> (style.expandedTitleAlpha * 1.45f).coerceAtMost(0.40f)
                         foilEnabled -> style.expandedTitleAlpha * 0.90f
                         else -> style.expandedTitleAlpha
@@ -622,8 +629,16 @@ private fun WalletTaskCard(
                     )
                     Text(
                         text = candidate.title,
-                        style = if (foilEnabled && cardMaterial.hasSteelLetters) {
-                            expandedBaseStyle.copy(
+                        style = when {
+                            foilEnabled && cardMaterial.hasChromaticLetters -> expandedBaseStyle.copy(
+                                brush = buildChromaticLetterBrush(
+                                    tilt = foilTilt,
+                                    widthPx = 920f,
+                                    heightPx = 280f
+                                ),
+                                alpha = expandedTitleAlpha
+                            )
+                            foilEnabled && cardMaterial.hasSteelLetters -> expandedBaseStyle.copy(
                                 brush = buildSteelLetterBrush(
                                     baseColor = style.ink,
                                     tilt = foilTilt,
@@ -632,8 +647,7 @@ private fun WalletTaskCard(
                                 ),
                                 alpha = expandedTitleAlpha
                             )
-                        } else {
-                            expandedBaseStyle.copy(color = style.ink.copy(alpha = expandedTitleAlpha))
+                            else -> expandedBaseStyle.copy(color = style.ink.copy(alpha = expandedTitleAlpha))
                         },
                         maxLines = 1,
                         softWrap = false,
@@ -727,8 +741,16 @@ private fun WalletTaskCard(
                     )
                     Text(
                         text = candidate.title,
-                        style = if (foilEnabled && cardMaterial.hasSteelLetters) {
-                            collapsedBaseStyle.copy(
+                        style = when {
+                            foilEnabled && cardMaterial.hasChromaticLetters -> collapsedBaseStyle.copy(
+                                brush = buildChromaticLetterBrush(
+                                    tilt = foilTilt,
+                                    widthPx = 640f,
+                                    heightPx = 80f
+                                ),
+                                alpha = 0.96f
+                            )
+                            foilEnabled && cardMaterial.hasSteelLetters -> collapsedBaseStyle.copy(
                                 brush = buildSteelLetterBrush(
                                     baseColor = style.ink,
                                     tilt = foilTilt,
@@ -737,8 +759,7 @@ private fun WalletTaskCard(
                                 ),
                                 alpha = 0.94f
                             )
-                        } else {
-                            collapsedBaseStyle.copy(color = style.ink.copy(alpha = 0.90f))
+                            else -> collapsedBaseStyle.copy(color = style.ink.copy(alpha = 0.90f))
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

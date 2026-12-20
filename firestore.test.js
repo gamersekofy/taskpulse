@@ -708,3 +708,52 @@ test("NFC tags enforce strict owner-only access, schema keys, actionType target 
   await assertSucceeds(aliceTags.doc("tag_start").delete());
 });
 
+test("Projects support autoDeleteOnComplete/protectedProject and WorkItems support publicName", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const projRef = aliceDb.collection("users").doc(ALICE_UID).collection("projects").doc("proj_priv");
+  const taskRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_priv");
+
+  await assertSucceeds(
+    projRef.set({
+      ...sampleProject(),
+      autoDeleteOnComplete: true,
+      protectedProject: true,
+    })
+  );
+
+  await assertSucceeds(
+    projRef.update({
+      autoDeleteOnComplete: false,
+      protectedProject: false,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  await assertFails(
+    projRef.update({
+      protectedProject: "yes",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  await assertSucceeds(
+    taskRef.set({
+      ...sampleWorkItem(ALICE_UID, "proj_priv"),
+      publicName: "Cedar Study",
+    })
+  );
+
+  await assertSucceeds(
+    taskRef.update({
+      publicName: "Harbor Review",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  await assertFails(
+    taskRef.update({
+      publicName: "A".repeat(41),
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});

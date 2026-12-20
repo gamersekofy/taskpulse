@@ -14,27 +14,34 @@ enum class SharedTaskDeletionEffect(val label: String) {
 }
 
 /**
- * 4-card auto-assigned material deck paired with the 4-card wallet style index:
- * - Card 0 (Lime + Bungee Inline)       -> [STEEL_LETTERS]
- * - Card 1 (Periwinkle + Pacifico)      -> [MEDALLION_DOME]
- * - Card 2 (Sky + Instrument Serif)     -> [PRISM_GLASS]
- * - Card 3 (Peach + Fraunces)           -> [PRISMATIC_STEEL]
+ * 8-card auto-assigned material deck paired deterministically across the 4-color/font wallet palette:
+ * - 0 (Lime + Bungee Inline)       -> [STEEL_LETTERS]
+ * - 1 (Periwinkle + Pacifico)      -> [MEDALLION_DOME] (arrow-free holographic polar discs)
+ * - 2 (Sky + Instrument Serif)     -> [PRISM_GLASS]
+ * - 3 (Peach + Fraunces)           -> [PRISMATIC_STEEL]
+ * - 4 (Lime + Bungee Inline)       -> [CHROMATIC_LETTERS] (rainbow letters, calm soft card sheen)
+ * - 5 (Periwinkle + Pacifico)      -> [RADIAL_SUNBURST] (brushed vinyl/CD conical reflection)
+ * - 6 (Sky + Instrument Serif)     -> [AURORA_SILK] (flowing pastel silk ribbons + edge glint)
+ * - 7 (Peach + Fraunces)           -> [HALFTONE_SHIMMER] (geometric micro-dot shimmer wave)
  */
-enum class SharedCardMaterial(val label: String, val hasSteelLetters: Boolean) {
-    STEEL_LETTERS("Steel letters", true),
-    MEDALLION_DOME("Medallion dome", false),
-    PRISM_GLASS("Prism glass", false),
-    PRISMATIC_STEEL("Prismatic steel", true);
+enum class SharedCardMaterial(
+    val label: String,
+    val hasSteelLetters: Boolean = false,
+    val hasChromaticLetters: Boolean = false
+) {
+    STEEL_LETTERS("Steel letters", hasSteelLetters = true),
+    MEDALLION_DOME("Medallion dome"),
+    PRISM_GLASS("Prism glass"),
+    PRISMATIC_STEEL("Prismatic steel", hasSteelLetters = true),
+    CHROMATIC_LETTERS("Chromatic letters", hasChromaticLetters = true),
+    RADIAL_SUNBURST("Radial sunburst"),
+    AURORA_SILK("Aurora silk"),
+    HALFTONE_SHIMMER("Halftone shimmer");
 
     companion object {
         fun forCardStyleIndex(styleIndex: Int): SharedCardMaterial {
-            val normalized = ((styleIndex % 4) + 4) % 4
-            return when (normalized) {
-                0 -> STEEL_LETTERS
-                1 -> MEDALLION_DOME
-                2 -> PRISM_GLASS
-                else -> PRISMATIC_STEEL
-            }
+            val normalized = ((styleIndex % entries.size) + entries.size) % entries.size
+            return entries[normalized]
         }
     }
 }
@@ -62,11 +69,11 @@ data class SharedFocusOrbSpec(
 )
 
 object SharedOpticalSpecs {
-    const val EMBER_DISSOLVE_DURATION_MS = 1450
-    const val WATCH_EMBER_DISSOLVE_DURATION_MS = 1750
+    const val EMBER_DISSOLVE_DURATION_MS = 1150
+    const val WATCH_EMBER_DISSOLVE_DURATION_MS = 1200
     const val EMBER_DISSOLVE_REDUCED_MS = 220
-    const val EMBER_DISSOLVE_HDR_HEADROOM = 2.4f
-    const val EMBER_DISSOLVE_FLAME_HEADROOM_RATIO = 0.48f
+    const val EMBER_DISSOLVE_HDR_HEADROOM = 2.15f
+    const val EMBER_DISSOLVE_FLAME_HEADROOM_RATIO = 0.56f
 
     fun orbSpecFor(state: SharedFocusOrbState): SharedFocusOrbSpec = when (state) {
         SharedFocusOrbState.IDLE -> SharedFocusOrbSpec(
@@ -135,14 +142,14 @@ object SharedOpticalSpecs {
 
 /**
  * Pure-Kotlin AGSL shader source strings shared by Android 13+ (API 33+) on mobile and Wear OS.
- * Zero film grain anywhere; only sub-LSB dithering against 8-bit OLED banding.
+ * All shaders avoid high-magnitude hash blowups so they stay seam-free on mobile and watch GPUs.
  */
 object SharedOpticalShaders {
 
     /**
      * Dual-finish thin-film iridescent foil sheen:
-     * - `uFinishMix = 0.0`: Subtle Pearlescent (Apple Card-inspired pearl / champagne / soft cyan)
-     * - `uFinishMix = 1.0`: Vivid Prismatic (expressive cosine spectrum rainbow ribbon)
+     * - `uFinishMix = 0.0`: Subtle Pearlescent
+     * - `uFinishMix = 1.0`: Vivid Prismatic
      */
     const val IRIDESCENT_FOIL_AGSL = """
         uniform float2 iResolution;
@@ -167,12 +174,10 @@ object SharedOpticalShaders {
             float angleShift = dot(tilt, float2(0.62, 0.44));
             float phase = diag * mix(1.25, 1.75, uFinishMix) + angleShift * 1.15;
 
-            // Broad satin specular reflection ribbon tracking wrist/phone tilt & pointer hover.
             float bandDist = abs(diag - dot(tilt, float2(0.32, 0.24)));
             float broadBand = exp(-bandDist * bandDist * mix(5.8, 7.6, uFinishMix));
             float crispBand = exp(-pow(bandDist / mix(0.11, 0.085, uFinishMix), 2.0));
 
-            // Finish 0: Apple Card subtle pearlescent champagne/pearl/ice-mint.
             float3 pearl = cosinePalette(
                 phase * 0.48 + 0.14,
                 float3(0.92, 0.91, 0.94),
@@ -181,7 +186,6 @@ object SharedOpticalShaders {
                 float3(0.04, 0.16, 0.34)
             );
 
-            // Finish 1: Vivid prismatic lavender/rose-gold/mint/sky spectrum.
             float3 prism = cosinePalette(
                 phase * 0.85 + 0.08,
                 float3(0.76, 0.74, 0.84),
@@ -191,7 +195,6 @@ object SharedOpticalShaders {
             );
 
             float3 col = mix(pearl, prism, uFinishMix);
-            // Hairline metallic inner bezel catch-light around card edge.
             float edgeX = min(uv.x, 1.0 - uv.x);
             float edgeY = min(uv.y, 1.0 - uv.y);
             float rim = smoothstep(0.065, 0.0, min(edgeX, edgeY));
@@ -200,7 +203,6 @@ object SharedOpticalShaders {
             float spec = broadBand * mix(0.68, 0.82, uFinishMix) + crispBand * mix(0.36, 0.48, uFinishMix);
             float3 finalRgb = col * spec + mix(float3(1.0, 0.99, 0.97), col, 0.45 * uFinishMix) * rim * rimTilt * 0.55;
 
-            // Gently restrained alpha so alternating card typography stays razor sharp.
             float baseAlpha = mix(0.22, 0.30, uFinishMix) * mix(1.0, 0.86, uIsDark);
             float alpha = clamp((spec * baseAlpha + rim * rimTilt * 0.24) * uStrength, 0.0, 0.48);
             finalRgb = clamp(finalRgb, 0.0, 1.0);
@@ -209,9 +211,8 @@ object SharedOpticalShaders {
     """
 
     /**
-     * Apple Cash-inspired holographic medallion dome:
-     * concentric polar arcs of circular discs with tiny directional micro-arrows (`↗`)
-     * shifting across mint / aqua / periwinkle / lavender / peach / rose-gold on tilt.
+     * Arrow-free holographic medallion dome: concentric polar arcs of clean glowing discs
+     * with soft specular bevels shifting smoothly across mint, aqua, periwinkle, peach, and rose.
      */
     const val MEDALLION_DOME_AGSL = """
         uniform float2 iResolution;
@@ -220,10 +221,10 @@ object SharedOpticalShaders {
         uniform float uIsDark;
 
         float3 domePalette(float t) {
-            float3 a = float3(0.76, 0.80, 0.88);
-            float3 b = float3(0.24, 0.22, 0.24);
+            float3 a = float3(0.77, 0.81, 0.89);
+            float3 b = float3(0.23, 0.21, 0.24);
             float3 c = float3(1.0, 1.0, 1.0);
-            float3 d = float3(0.08, 0.36, 0.64);
+            float3 d = float3(0.06, 0.35, 0.65);
             return a + b * cos(6.2831853 * (c * t + d));
         }
 
@@ -233,7 +234,6 @@ object SharedOpticalShaders {
             float aspect = res.x / max(res.y, 1.0);
             float2 tilt = clamp(iTilt, float2(-1.0), float2(1.0));
 
-            // Dome origin tucked cleanly toward the right-center with soft radial falloff.
             float2 p = float2((uv.x - 0.68) * aspect, uv.y - 0.52);
             float r = length(p);
             float ang = atan(p.y, p.x);
@@ -247,33 +247,26 @@ object SharedOpticalShaders {
 
             float2 cellUv = float2(segFrac, ringFrac);
             float discDist = length(cellUv);
-            float disc = smoothstep(0.38, 0.24, discDist);
-
-            // Micro directional arrow/chevron inside each disc pointing diagonally outward.
-            float rot = ang + 0.785;
-            float cs = cos(rot);
-            float sn = sin(rot);
-            float2 ap = float2(cellUv.x * cs + cellUv.y * sn, -cellUv.x * sn + cellUv.y * cs);
-            float arrowShaft = smoothstep(0.06, 0.015, abs(ap.y)) * smoothstep(0.20, 0.05, abs(ap.x));
-            float arrowHead = smoothstep(0.06, 0.015, abs(abs(ap.y) - (0.14 - ap.x) * 0.85)) *
-                              step(0.0, ap.x) * step(ap.x, 0.16);
-            float microArrow = max(arrowShaft * 0.45, arrowHead);
+            // Clean tactile orb disc with subtle inner ring gleam — zero directional arrows.
+            float discBody = smoothstep(0.37, 0.23, discDist);
+            float innerHighlight = smoothstep(0.21, 0.0, length(cellUv - float2(-0.08, -0.09)));
+            float discRim = smoothstep(0.34, 0.26, discDist) - smoothstep(0.25, 0.19, discDist);
 
             float phase = r * 1.35 + dot(tilt, float2(0.85, 0.55)) + ang * 0.22;
             float3 col = domePalette(phase);
-            float domeMask = smoothstep(0.95, 0.08, r);
-            float spec = smoothstep(0.55, 0.0, abs(dot(p, normalize(float2(0.7, 0.5) + tilt * 0.5)) - dot(tilt, float2(0.25, 0.2))));
+            float domeMask = smoothstep(0.96, 0.08, r);
+            float spec = smoothstep(0.56, 0.0, abs(dot(p, normalize(float2(0.7, 0.5) + tilt * 0.5)) - dot(tilt, float2(0.25, 0.2))));
 
-            float detail = disc * (0.42 + 0.58 * microArrow);
-            float alpha = clamp((detail * (0.28 + 0.34 * spec) + spec * 0.12) * domeMask * mix(1.0, 0.88, uIsDark) * uStrength, 0.0, 0.52);
-            float3 outRgb = clamp(col * (0.88 + 0.24 * microArrow + 0.22 * spec), 0.0, 1.0);
+            float detail = discBody * (0.58 + 0.34 * innerHighlight + 0.28 * discRim);
+            float alpha = clamp((detail * (0.30 + 0.30 * spec) + spec * 0.10) * domeMask * mix(1.0, 0.88, uIsDark) * uStrength, 0.0, 0.50);
+            float3 outRgb = clamp(col * (0.88 + 0.26 * innerHighlight + 0.20 * spec), 0.0, 1.0);
             return half4(half3(outRgb * alpha), half(alpha));
         }
     """
 
     /**
      * Translucent prism glass catchlight: narrow crisp white core beam with restrained
-     * rainbow edge dispersion fringes echoing the NFC ripple aesthetic.
+     * rainbow edge dispersion fringes.
      */
     const val PRISM_GLASS_AGSL = """
         uniform float2 iResolution;
@@ -307,6 +300,127 @@ object SharedOpticalShaders {
 
             float alpha = clamp((beamCore * 0.26 + (fringeCool + fringeWarm) * 0.16 + rim * 0.22) * mix(1.0, 0.88, uIsDark) * uStrength, 0.0, 0.46);
             col = clamp(col, 0.0, 1.0);
+            return half4(half3(col * alpha), half(alpha));
+        }
+    """
+
+    /**
+     * Ultra-calm whisper sheen for the CHROMATIC_LETTERS card so the rainbow watermark
+     * typography steals the spotlight cleanly.
+     */
+    const val SOFT_SATIN_AGSL = """
+        uniform float2 iResolution;
+        uniform float2 iTilt;
+        uniform float uStrength;
+        uniform float uIsDark;
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(iResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float2 tilt = clamp(iTilt, float2(-1.0), float2(1.0));
+
+            float diag = (uv.x * 0.75 + uv.y * 0.55) - (0.65 + dot(tilt, float2(0.24, 0.18)));
+            float sheen = exp(-diag * diag * 12.0);
+            float edge = smoothstep(0.06, 0.0, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+            float3 col = mix(float3(1.0, 0.99, 0.97), float3(0.94, 0.96, 1.0), uv.x);
+            float alpha = clamp((sheen * 0.13 + edge * 0.11) * mix(1.0, 0.85, uIsDark) * uStrength, 0.0, 0.24);
+            return half4(half3(col * alpha), half(alpha));
+        }
+    """
+
+    /**
+     * Brushed radial sunburst vinyl/CD conical sheen rotating smoothly with tilt.
+     */
+    const val RADIAL_SUNBURST_AGSL = """
+        uniform float2 iResolution;
+        uniform float2 iTilt;
+        uniform float uStrength;
+        uniform float uIsDark;
+
+        float3 cdPalette(float t) {
+            return float3(0.84, 0.84, 0.88) + float3(0.16, 0.15, 0.18) * cos(6.2831853 * (t + float3(0.0, 0.33, 0.67)));
+        }
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(iResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float aspect = res.x / max(res.y, 1.0);
+            float2 tilt = clamp(iTilt, float2(-1.0), float2(1.0));
+
+            float2 center = float2(0.72 + tilt.x * 0.06, 0.54 + tilt.y * 0.06);
+            float2 p = float2((uv.x - center.x) * aspect, uv.y - center.y);
+            float r = length(p);
+            float ang = atan(p.y, p.x);
+
+            float tiltAngle = dot(tilt, float2(1.3, 0.9));
+            // Classic brushed CD two-lobe opposing conical specular reflection.
+            float lobe = pow(abs(cos(ang * 2.0 + tiltAngle)), 4.2);
+            float microGroove = 0.82 + 0.18 * sin(r * 130.0);
+            float softRing = smoothstep(0.06, 0.22, r) * (1.0 - smoothstep(0.82, 1.32, r) * 0.45);
+
+            float3 col = cdPalette(ang * 0.3183 + tiltAngle * 0.18 + r * 0.35);
+            float edge = smoothstep(0.055, 0.0, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+            float alpha = clamp((lobe * microGroove * softRing * 0.30 + edge * 0.14) * mix(1.0, 0.86, uIsDark) * uStrength, 0.0, 0.44);
+            return half4(half3(clamp(col, 0.0, 1.0) * alpha), half(alpha));
+        }
+    """
+
+    /**
+     * Flowing translucent pastel aurora silk ribbons with delicate metallic edge glint.
+     */
+    const val AURORA_SILK_AGSL = """
+        uniform float2 iResolution;
+        uniform float2 iTilt;
+        uniform float uStrength;
+        uniform float uIsDark;
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(iResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float2 tilt = clamp(iTilt, float2(-1.0), float2(1.0));
+
+            float wave1 = sin(uv.x * 4.4 + tilt.x * 1.45 + 0.4) * 0.16 + 0.36;
+            float wave2 = sin(uv.x * 3.6 - tilt.y * 1.25 + 2.1) * 0.18 + 0.64;
+            float ribbon1 = exp(-pow((uv.y - wave1) / 0.15, 2.0));
+            float ribbon2 = exp(-pow((uv.y - wave2) / 0.17, 2.0));
+
+            float3 silkA = mix(float3(0.58, 0.90, 0.98), float3(0.84, 0.72, 1.0), uv.x);
+            float3 silkB = mix(float3(1.0, 0.78, 0.86), float3(0.68, 0.96, 0.84), uv.x);
+            float3 col = silkA * ribbon1 + silkB * ribbon2 * 0.85;
+
+            float edge = smoothstep(0.05, 0.0, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+            col += float3(1.0, 0.99, 1.0) * edge * 0.40;
+            float alpha = clamp((ribbon1 * 0.24 + ribbon2 * 0.20 + edge * 0.18) * mix(1.0, 0.88, uIsDark) * uStrength, 0.0, 0.42);
+            return half4(half3(clamp(col, 0.0, 1.0) * alpha), half(alpha));
+        }
+    """
+
+    /**
+     * Subtle geometric halftone dot shimmer catching traveling diagonal sheen waves.
+     */
+    const val HALFTONE_SHIMMER_AGSL = """
+        uniform float2 iResolution;
+        uniform float2 iTilt;
+        uniform float uStrength;
+        uniform float uIsDark;
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(iResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float aspect = res.x / max(res.y, 1.0);
+            float2 tilt = clamp(iTilt, float2(-1.0), float2(1.0));
+
+            // Rotated fine micro-dot lattice.
+            float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
+            float cs = 0.7071;
+            float2 rp = float2(p.x * cs - p.y * cs, p.x * cs + p.y * cs);
+            float2 grid = fract(rp * 22.0) - 0.5;
+            float wave = exp(-pow((uv.x * 0.82 + uv.y * 0.58 - (0.70 + dot(tilt, float2(0.32, 0.24)))) / 0.22, 2.0));
+            float dotRadius = mix(0.14, 0.30, wave);
+            float dotMask = smoothstep(dotRadius + 0.05, dotRadius - 0.05, length(grid));
+
+            float3 col = mix(float3(0.95, 0.88, 0.99), float3(0.99, 0.97, 0.92), wave);
+            float alpha = clamp(dotMask * (0.09 + wave * 0.26) * mix(1.0, 0.88, uIsDark) * uStrength, 0.0, 0.36);
             return half4(half3(col * alpha), half(alpha));
         }
     """
@@ -355,9 +469,11 @@ object SharedOpticalShaders {
     """
 
     /**
-     * Domain-warped swirling upward-advecting flame dissolve shader.
-     * Supports expanded top headroom via `uCardTopUv` so licking flames rise naturally
-     * above the card bounds without flat clipping.
+     * Precision-safe, seam-free swirling ember & flame dissolve shader.
+     * - Zero grid-based `floor`/`hash` discontinuities (smooth trigonometric turbulence works identically
+     *   across Adreno, Mali, and PowerVR GPUs).
+     * - 100% transparent background everywhere outside remaining card pixels and active flames.
+     * - Natural soft taper on left, right, top, and bottom so flames never float with a flat bottom seam.
      */
     const val EMBER_DISSOLVE_AGSL = """
         uniform shader cardContent;
@@ -367,32 +483,13 @@ object SharedOpticalShaders {
         uniform float uHdrGain;
         uniform float uCardTopUv;
 
-        float hash21(float2 p) {
-            p = fract(p * float2(127.1, 311.7) + uSeed * 13.37);
-            p += dot(p, p + 34.53);
-            return fract(p.x * p.y);
-        }
-
-        float valueNoise(float2 p) {
-            float2 i = floor(p);
-            float2 f = fract(p);
-            float2 u = f * f * (3.0 - 2.0 * f);
-            float a = hash21(i);
-            float b = hash21(i + float2(1.0, 0.0));
-            float c = hash21(i + float2(0.0, 1.0));
-            float d = hash21(i + float2(1.0, 1.0));
-            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-        }
-
-        float fbm(float2 p) {
+        float smoothTurb(float2 p, float phase) {
             float v = 0.0;
-            float a = 0.52;
-            for (int i = 0; i < 4; i++) {
-                v += a * valueNoise(p);
-                p = p * 2.06 + float2(13.7, 29.3);
-                a *= 0.48;
-            }
-            return v;
+            v += 0.42 * sin(p.x * 1.15 + phase + 0.65 * sin(p.y * 1.35 - phase * 0.7));
+            v += 0.28 * cos(p.y * 1.85 + phase * 1.25 + 0.55 * cos(p.x * 2.15 + phase * 0.6));
+            v += 0.18 * sin((p.x + p.y) * 2.65 - phase * 1.45);
+            v += 0.12 * cos((p.x * 1.9 - p.y * 2.4) + phase * 1.9);
+            return clamp(v * 0.5 + 0.5, 0.0, 1.0);
         }
 
         half4 main(float2 fragCoord) {
@@ -403,64 +500,70 @@ object SharedOpticalShaders {
             float cardSpan = max(1.0 - cardTop, 0.25);
             float cardV = (uv.y - cardTop) / cardSpan;
 
-            // Domain-warped upward swirl field.
-            float rise = t * 2.6;
-            float2 warpQ = float2(
-                fbm(float2(uv.x * 4.5 + uSeed, uv.y * 3.8 + rise * 1.15)),
-                fbm(float2(uv.x * 4.2 + 5.1, uv.y * 3.6 + rise * 1.35))
-            );
-            float2 swirlUv = float2(
-                uv.x + (warpQ.x - 0.5) * 0.16,
-                uv.y + (warpQ.y - 0.5) * 0.12 + rise * 0.24
-            );
-            float turb = fbm(swirlUv * float2(6.4, 4.8) + float2(0.0, rise * 1.8));
-            float fineTurb = valueNoise(swirlUv * float2(14.0, 11.0) + float2(warpQ.x * 3.0, rise * 3.1));
+            float seedPhase = fract(uSeed * 0.017) * 6.2831853;
+            float rise = t * 3.8;
+
+            // Smooth swirling flame field advecting upward with zero blocky artifacts.
+            float2 p = float2((uv.x - 0.5) * 6.2, uv.y * 5.2 + rise * 0.85);
+            float warpX = smoothTurb(p * 0.85 + float2(1.7, 0.4), seedPhase + rise * 0.9);
+            float warpY = smoothTurb(p * 0.92 + float2(-2.1, 1.3), seedPhase + rise * 1.1);
+            float2 q = p + float2((warpX - 0.5) * 1.75, (warpY - 0.5) * 1.25);
+            float flameNoise = smoothTurb(q * 1.28, seedPhase + rise * 1.35);
+            float detail = smoothTurb(q * 2.45 + float2(warpY, -warpX), seedPhase + rise * 2.1);
 
             half4 src = cardContent.eval(fragCoord);
 
-            // Card burn front sweeps organically upward from bottom & outer edges.
+            // Organic inward-and-upward burn front curving smoothly across card width.
             float edgeX = abs(uv.x - 0.5) * 2.0;
-            float burnHeight = mix(1.22, -0.28, smoothstep(0.0, 0.94, t));
-            float burnCoord = cardV + (turb - 0.5) * 0.42 - edgeX * 0.12;
-            float burnDiff = burnCoord - burnHeight;
+            float edgeTaper = 1.0 - smoothstep(0.55, 1.0, edgeX);
+            float burnLine = mix(1.08, -0.22, smoothstep(0.0, 0.90, t));
+            float distort = (flameNoise - 0.5) * 0.34 + (detail - 0.5) * 0.14;
+            float burnCoord = cardV + distort - edgeX * edgeX * 0.16;
+            float distFromFront = burnCoord - burnLine;
 
-            // Rising volumetric flame tongues above the active burn front (into headroom!).
-            float flameEnv = exp(-pow((burnCoord - (burnHeight - 0.08)) / 0.24, 2.0)) *
-                             smoothstep(0.02, 0.18, t) * (1.0 - smoothstep(0.76, 1.0, t));
-            float tongue = smoothstep(0.32, 0.84, turb * 0.72 + fineTurb * 0.44);
-            float xMargin = smoothstep(0.0, 0.08, uv.x) * smoothstep(1.0, 0.92, uv.x);
-            float flameAlpha = clamp(flameEnv * tongue * xMargin * 1.25, 0.0, 1.0);
+            // Tapered flame ribbon that narrows cleanly upward & disappears gracefully at bottom and sides.
+            float activeWindow = smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.70, 1.0, t));
+            float topMask = smoothstep(0.02, 0.28, uv.y);
+            float sideMask = smoothstep(0.0, 0.14, uv.x) * smoothstep(1.0, 0.86, uv.x);
+            float belowFade = smoothstep(0.18, -0.02, distFromFront);
+            float aboveFade = smoothstep(-0.56, -0.02, distFromFront);
+            float ribbonEnv = belowFade * aboveFade * edgeTaper * 0.92 + exp(-pow(distFromFront / 0.13, 2.0)) * 0.65;
 
-            // Blackbody fire palette: deep crimson -> blazing orange -> gold -> white-hot core.
-            float heat = clamp(flameAlpha * 0.92 + smoothstep(0.08, -0.02, abs(burnDiff)) * 0.42, 0.0, 1.0);
-            float3 crimson  = float3(0.64, 0.07, 0.01);
-            float3 orange   = float3(1.00, 0.39, 0.05);
-            float3 gold     = float3(1.00, 0.82, 0.24);
-            float3 whiteHot = float3(1.00, 0.97, 0.88);
-            float3 fireCol = mix(crimson, orange, smoothstep(0.08, 0.45, heat));
-            fireCol = mix(fireCol, gold, smoothstep(0.45, 0.78, heat));
-            fireCol = mix(fireCol, whiteHot, smoothstep(0.78, 0.98, heat));
+            float tongueMask = smoothstep(0.30, 0.86, flameNoise * 0.68 + detail * 0.44);
+            float flameAlpha = clamp(ribbonEnv * tongueMask * activeWindow * topMask * sideMask, 0.0, 0.95);
+
+            // Warm blackbody palette: ember crimson -> tangerine -> gold -> soft white core.
+            float heat = clamp(flameAlpha * 0.95 + exp(-pow(distFromFront / 0.07, 2.0)) * 0.35, 0.0, 1.0);
+            float3 crimson  = float3(0.68, 0.10, 0.02);
+            float3 orange   = float3(1.00, 0.40, 0.05);
+            float3 gold     = float3(1.00, 0.80, 0.22);
+            float3 whiteHot = float3(1.00, 0.96, 0.84);
+            float3 fireCol = mix(crimson, orange, smoothstep(0.06, 0.42, heat));
+            fireCol = mix(fireCol, gold, smoothstep(0.42, 0.76, heat));
+            fireCol = mix(fireCol, whiteHot, smoothstep(0.76, 0.98, heat));
 
             float maxOut = max(1.0, uHdrGain);
             float3 fireOut = fireCol * maxOut;
 
-            if (src.a <= 0.002) {
-                if (flameAlpha <= 0.005) return half4(0.0);
+            // Outside the card silhouette: emit pure flame only, zero dark background box!
+            if (src.a <= 0.004) {
+                if (flameAlpha <= 0.008) return half4(0.0);
                 float3 outF = clamp(fireOut * flameAlpha, 0.0, maxOut);
                 return half4(half3(outF), half(flameAlpha));
             }
 
-            float cardAlpha = float(src.a) * smoothstep(0.04, -0.09, burnDiff);
+            // Remaining card pixels dissolve cleanly with a thin warm singed lip (no smoky dark slab).
+            float cardStay = smoothstep(0.05, -0.09, distFromFront);
+            float cardAlpha = float(src.a) * cardStay * (1.0 - smoothstep(0.76, 0.96, t));
             float3 baseRgb = float3(src.rgb) / max(float(src.a), 0.001);
-            float charMask = smoothstep(-0.14, 0.01, burnDiff);
-            float3 charred = baseRgb * float3(0.28, 0.14, 0.10);
-            float3 cardCol = mix(baseRgb, charred, charMask * 0.80);
+            float singeMask = smoothstep(-0.10, 0.03, distFromFront) * activeWindow;
+            float3 singed = mix(baseRgb, float3(0.95, 0.42, 0.10), singeMask * 0.55);
 
-            float lipGlow = smoothstep(0.10, 0.0, abs(burnDiff)) * (1.0 - smoothstep(0.84, 1.0, t));
-            float3 compRgb = cardCol * cardAlpha + fireOut * clamp(flameAlpha * 0.95 + lipGlow * 0.85, 0.0, 1.0);
-            float outA = clamp(max(cardAlpha, flameAlpha), 0.0, 1.0);
-            compRgb = clamp(compRgb, 0.0, maxOut * max(outA, 0.001));
-            return half4(half3(compRgb), half(outA));
+            float lipGlow = exp(-pow(distFromFront / 0.055, 2.0)) * activeWindow * float(src.a) * sideMask;
+            float3 outRgb = singed * cardAlpha + fireOut * clamp(flameAlpha + lipGlow * 0.65, 0.0, 1.0);
+            float outA = clamp(max(cardAlpha, max(flameAlpha, lipGlow * 0.65)), 0.0, 1.0);
+            outRgb = clamp(outRgb, 0.0, maxOut * max(outA, 0.001));
+            return half4(half3(outRgb), half(outA));
         }
     """
 
@@ -479,19 +582,12 @@ object SharedOpticalShaders {
         uniform float uOvertimeMix;
         uniform float uIsDark;
 
-        float hash21(float2 p) {
-            p = fract(p * float2(123.34, 456.21));
-            p += dot(p, p + 45.32);
-            return fract(p.x * p.y);
-        }
-
         half4 main(float2 fragCoord) {
             float2 res = max(iResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
             float aspect = res.x / max(res.y, 1.0);
             float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.44);
 
-            // Organic breathing lobes drifting gently with zero harsh flashing.
             float b = clamp(uBreath, 0.0, 1.0);
             float radius = mix(0.42, 0.62, b);
             float2 wobble1 = float2(sin(iTime * 0.34), cos(iTime * 0.27)) * 0.07;
@@ -509,7 +605,6 @@ object SharedOpticalShaders {
                        + uSecondaryCol * orbFilament * 0.68
                        + uTertiaryCol * haloRing;
 
-            // Gentle overtime amber-coral perimeter cue when timer runs past zero.
             if (uOvertimeMix > 0.01) {
                 float2 edge = (uv - 0.5) * 2.0;
                 float edgeGlow = smoothstep(0.35, 1.15, length(edge));
@@ -517,16 +612,12 @@ object SharedOpticalShaders {
                 col += amberCoral * edgeGlow * (0.18 + 0.14 * b) * uOvertimeMix;
             }
 
-            // Radial outer edge falloff lets Aurora peek softly around outer corners.
             float2 edgeNorm = (uv - 0.5) * 2.0;
             float edgeFalloff = mix(1.0 - smoothstep(0.42, 1.38, length(edgeNorm)), 1.0, uOvertimeMix * 0.45);
             float baseGain = mix(0.34, 0.52, uIsDark) * uIntensity;
             float lum = max(col.r, max(col.g, col.b));
             float alpha = clamp((lum * 0.82 + haloRing * 0.32) * edgeFalloff * baseGain, 0.0, 0.72);
-
-            float dither = (hash21(fragCoord + iTime * 11.0) - 0.5) / 255.0;
-            col = clamp(col + dither, 0.0, 1.0);
-            return half4(half3(col * alpha), half(alpha));
+            return half4(half3(clamp(col, 0.0, 1.0) * alpha), half(alpha));
         }
     """
 }

@@ -230,7 +230,7 @@ class UiFixesAndSettingsTest {
                 ProjectEditorSheet(
                     existingProject = null,
                     onDismiss = {},
-                    onSave = { _, _, _, _, _ -> }
+                    onSave = { _, _, _, _, _, _, _ -> }
                 )
             }
         }
@@ -559,7 +559,7 @@ class UiFixesAndSettingsTest {
                 ProjectEditorSheet(
                     existingProject = null,
                     onDismiss = {},
-                    onSave = { _, _, _, _, _ -> }
+                    onSave = { _, _, _, _, _, _, _ -> }
                 )
             }
         }
@@ -1162,7 +1162,7 @@ class UiFixesAndSettingsTest {
                 ProjectEditorSheet(
                     existingProject = proj,
                     onDismiss = {},
-                    onSave = { _, _, _, _, _ -> }
+                    onSave = { _, _, _, _, _, _, _ -> }
                 )
             }
         }

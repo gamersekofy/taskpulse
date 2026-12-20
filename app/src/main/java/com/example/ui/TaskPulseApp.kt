@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -144,7 +145,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.example.shared.ProjectStatsCalculator
+import com.example.shared.PublicAliasGenerator
 import com.example.shared.SharedRecurrenceEngine
+import androidx.fragment.app.FragmentActivity
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.Lifecycle
@@ -229,6 +232,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.sheets.ProjectEditorSheet
 import com.example.ui.sheets.QuickCaptureFlyoutSheet
+import com.example.ui.sheets.ScheduleChatSheet
 import com.example.ui.sheets.WorkItemDetailSheet
 import com.example.ui.sheets.WorkItemDraft
 import com.example.ui.sheets.WorkItemEditorSheet
@@ -457,6 +461,8 @@ private fun AuthenticatedTaskPulse(
     )
 
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
+    val unlockedProjectIds by viewModel.projectLockController.unlockedProjectIds.collectAsStateWithLifecycle()
+    val successData = (dashboardState as? UiState.Success<DashboardData>)?.data
     val nowMillis by viewModel.tickerMillis.collectAsStateWithLifecycle()
     val selectedProjectId by viewModel.selectedProjectId.collectAsStateWithLifecycle()
     val isProjectDetailOpen by viewModel.isProjectDetailOpen.collectAsStateWithLifecycle()
@@ -505,22 +511,67 @@ private fun AuthenticatedTaskPulse(
     var currentDestination by rememberSaveable { mutableStateOf(PulseDestination.FOCUS) }
     var lastPrimaryDestination by rememberSaveable { mutableStateOf(PulseDestination.FOCUS) }
     var isFabExpanded by remember(currentDestination) { mutableStateOf(true) }
-    var showProjectEditor by remember { mutableStateOf(false) }
+    var showProjectEditor by rememberSaveable { mutableStateOf(false) }
+    var editingProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingProject by remember { mutableStateOf<Project?>(null) }
+    LaunchedEffect(editingProject) { editingProjectId = editingProject?.id }
+    LaunchedEffect(editingProjectId, successData) {
+        if (editingProject == null && editingProjectId != null) {
+            editingProject = successData?.projects?.firstOrNull { it.id == editingProjectId }
+        }
+    }
 
-    var showWorkItemEditor by remember { mutableStateOf(false) }
+    var showWorkItemEditor by rememberSaveable { mutableStateOf(false) }
+    var editingWorkItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingWorkItem by remember { mutableStateOf<WorkItem?>(null) }
+    LaunchedEffect(editingWorkItem) { editingWorkItemId = editingWorkItem?.id }
+    LaunchedEffect(editingWorkItemId, successData) {
+        if (editingWorkItem == null && editingWorkItemId != null) {
+            editingWorkItem = successData?.workItems?.firstOrNull { it.id == editingWorkItemId }
+        }
+    }
     var pendingWorkItemDraft by remember { mutableStateOf<WorkItemDraft?>(null) }
-    var defaultProjectIdForNewItem by remember { mutableStateOf<String?>(null) }
-    var showQuickCaptureSheet by remember { mutableStateOf(false) }
-    var quickCaptureDefaultProjectId by remember { mutableStateOf<String?>(null) }
+    var defaultProjectIdForNewItem by rememberSaveable { mutableStateOf<String?>(null) }
+    var showQuickCaptureSheet by rememberSaveable { mutableStateOf(false) }
+    var quickCaptureDefaultProjectId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var inspectingWorkItemId by remember { mutableStateOf<String?>(null) }
+    var inspectingWorkItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var projectJumpOriginDestName by rememberSaveable { mutableStateOf<String?>(null) }
     var projectJumpOriginItemId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteWorkItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteWorkItem by remember { mutableStateOf<WorkItem?>(null) }
+    LaunchedEffect(pendingDeleteWorkItem) { pendingDeleteWorkItemId = pendingDeleteWorkItem?.id }
+    LaunchedEffect(pendingDeleteWorkItemId, successData) {
+        if (pendingDeleteWorkItem == null && pendingDeleteWorkItemId != null) {
+            pendingDeleteWorkItem = successData?.workItems?.firstOrNull { it.id == pendingDeleteWorkItemId }
+        }
+    }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showFocusWallet by rememberSaveable { mutableStateOf(false) }
+    var showScheduleChat by rememberSaveable { mutableStateOf(false) }
+    val hostActivity = context as? FragmentActivity
+
+    val runWithProjectUnlock: (Project, () -> Unit) -> Unit = { project, onUnlocked ->
+        if (!project.protectedProject || project.id in unlockedProjectIds) {
+            onUnlocked()
+        } else if (hostActivity != null) {
+            viewModel.projectLockController.authenticateAndUnlock(
+                activity = hostActivity,
+                projectId = project.id,
+                title = "Unlock ${project.name}",
+                onUnlocked = onUnlocked,
+                onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+            )
+        } else {
+            scope.launch { snackbarHostState.showSnackbar("Unlock unavailable on this screen") }
+        }
+    }
+
+    LaunchedEffect(isProjectDetailOpen, currentDestination) {
+        if (!isProjectDetailOpen || currentDestination != PulseDestination.PROJECTS) {
+            viewModel.projectLockController.lockAll()
+        }
+    }
 
     LaunchedEffect(launchAction, launchRoute, dashboardState) {
         if (launchAction == null || launchRoute != null) return@LaunchedEffect
@@ -558,6 +609,8 @@ private fun AuthenticatedTaskPulse(
                 hasNotificationPermission = WorkSessionNotificationHelper.hasNotificationPermission(context)
                 canPostPromoted = WorkSessionNotificationHelper.canPostPromotedLiveUpdates(context)
                 hasDndPolicyAccess = FocusDndController.hasNotificationPolicyAccess(context)
+            } else if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.projectLockController.lockAll()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -582,7 +635,6 @@ private fun AuthenticatedTaskPulse(
         }
     }
 
-    val successData = (dashboardState as? UiState.Success<DashboardData>)?.data
     val userPhotoUrl = user.photoUrl?.toString().orEmpty()
     LaunchedEffect(
         successData,
@@ -663,13 +715,26 @@ private fun AuthenticatedTaskPulse(
             }
             lastPublishedPhaseKey = phaseKey
             val runKey = "$phaseKey|${runningItem.sessionStartedAtMillis}|${runningItem.elapsedSeconds}|${runningItem.phaseElapsedSeconds}|${runningItem.enableDndDuringFocus}"
-            val projName = successData.projectNameFor(runningItem.projectId)
+            val owningProject = successData.projectFor(runningItem.projectId)
+            val isProtectedLocked = owningProject?.protectedProject == true && owningProject.id !in unlockedProjectIds
+            val projName = if (isProtectedLocked) "Protected" else successData.projectNameFor(runningItem.projectId)
+            val notifItem = if (isProtectedLocked) {
+                runningItem.copy(
+                    title = PublicAliasGenerator.displayTitle(
+                        item = runningItem.toShared(),
+                        project = owningProject?.toShared(),
+                        unlockedProjectIds = unlockedProjectIds
+                    )
+                )
+            } else {
+                runningItem
+            }
             if (lastPublishedRunningKey != runKey) {
                 lastPublishedRunningKey = runKey
                 withContext(Dispatchers.IO) {
                     PhoneWearSyncManager.publishLiveTimerFromWorkItem(
                         context = context,
-                        item = runningItem,
+                        item = notifItem,
                         projectName = projName,
                         eventUpdatedAtMillis = runningItem.updatedAt?.toDate()?.time ?: 0L
                     )
@@ -682,7 +747,7 @@ private fun AuthenticatedTaskPulse(
                 enableDndForTask = runningItem.enableDndDuringFocus
             )
             if (hasNotificationPermission) {
-                WorkSessionForegroundService.syncActiveSession(context, runningItem, projName)
+                WorkSessionForegroundService.syncActiveSession(context, notifItem, projName)
             }
         } else {
             if (lastPublishedRunningKey != null) {
@@ -1200,12 +1265,36 @@ private fun AuthenticatedTaskPulse(
             },
             floatingActionButton = {
                 if (useNavRail && showPrimaryAction) {
+                    val showChatBubble = currentDestination == PulseDestination.TODAY || currentDestination == PulseDestination.SCHEDULE
                     val fabInteraction = remember { MutableInteractionSource() }
                     var fabClickCount by remember { mutableIntStateOf(0) }
                     val (shellRotation, iconTilt) = rememberCookieFabRotation(fabInteraction, fabClickCount)
                     val isQuickCaptureFab = userPrefs.useQuickCaptureFab
                     val actionIcon = if (isQuickCaptureFab) Icons.Rounded.Bolt else Icons.Rounded.Add
                     val actionDescription = if (isQuickCaptureFab) "Quick add" else "Add task"
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (showChatBubble) {
+                            androidx.compose.material3.SmallFloatingActionButton(
+                                onClick = {
+                                    haptics.select()
+                                    showScheduleChat = true
+                                },
+                                shape = CircleShape,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("open_schedule_chat_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Planner chat"
+                                )
+                            }
+                        }
                     AnimatedContent(
                         targetState = isFabExpanded,
                         transitionSpec = {
@@ -1282,6 +1371,7 @@ private fun AuthenticatedTaskPulse(
                             }
                         }
                     }
+                    }
                 }
             }
         ) { innerPadding ->
@@ -1329,6 +1419,46 @@ private fun AuthenticatedTaskPulse(
 
                     is UiState.Success -> {
                         val data = state.data
+                        val realItemFor: (WorkItem) -> WorkItem = { candidate ->
+                            data.workItems.firstOrNull { it.id == candidate.id }
+                                ?: data.allWorkItemsForSync.firstOrNull { it.id == candidate.id }
+                                ?: candidate
+                        }
+                        val maskItemIfLocked: (WorkItem) -> WorkItem = { item ->
+                            val proj = data.projectFor(item.projectId)
+                            if (proj != null && PublicAliasGenerator.isProjectLocked(proj.toShared(), unlockedProjectIds)) {
+                                item.copy(
+                                    title = PublicAliasGenerator.displayTitle(
+                                        item = item.toShared(),
+                                        project = proj.toShared(),
+                                        unlockedProjectIds = unlockedProjectIds
+                                    ),
+                                    notes = ""
+                                )
+                            } else {
+                                item
+                            }
+                        }
+                        val maskedWorkItems = remember(data.workItems, data.projects, unlockedProjectIds) {
+                            data.workItems.map(maskItemIfLocked)
+                        }
+                        val displayData = remember(data, maskedWorkItems, unlockedProjectIds) {
+                            data.copy(
+                                workItems = maskedWorkItems,
+                                activeRunningItem = data.activeRunningItem?.let(maskItemIfLocked),
+                                pausedItem = data.pausedItem?.let(maskItemIfLocked)
+                            )
+                        }
+                        val safeStartOrPause: (WorkItem) -> Unit = { startOrPauseHandler(realItemFor(it)) }
+                        val safeEditItem: (WorkItem) -> Unit = { candidate ->
+                            val real = realItemFor(candidate)
+                            val proj = data.projectFor(real.projectId)
+                            if (proj != null && proj.protectedProject && proj.id !in unlockedProjectIds) {
+                                runWithProjectUnlock(proj) { openEditWorkItem(real) }
+                            } else {
+                                openEditWorkItem(real)
+                            }
+                        }
                         val onRefreshWorkspace: () -> Unit = {
                             viewModel.refreshFromCloud {
                                 withContext(Dispatchers.IO) {
@@ -1350,7 +1480,7 @@ private fun AuthenticatedTaskPulse(
                         saveableStateHolder.SaveableStateProvider(currentDestination.name) {
                             when (currentDestination) {
                                 PulseDestination.FOCUS -> FocusScreen(
-                                    data = data,
+                                    data = displayData,
                                     nowMillis = nowMillis,
                                     hasNotificationPermission = hasNotificationPermission,
                                     canPostPromotedLiveUpdates = canPostPromoted,
@@ -1364,7 +1494,7 @@ private fun AuthenticatedTaskPulse(
                                     onRequestFocusCoaching = { activeItem, openTodayCount, overdueCount, completedTodayCount, focusedTodayMinutes ->
                                         viewModel.ensureFocusCoaching(
                                             activeOrTopItem = activeItem,
-                                            data = data,
+                                            data = displayData,
                                             nowMillis = nowMillis,
                                             openTodayCount = openTodayCount,
                                             overdueCount = overdueCount,
@@ -1382,43 +1512,43 @@ private fun AuthenticatedTaskPulse(
                                             WorkSessionNotificationHelper.createLiveUpdatesSettingsIntent(context)
                                         )
                                     },
-                                    onStartOrPauseItem = startOrPauseHandler,
-                                    onAdvancePhase = { viewModel.advancePhase(it) },
-                                    onCompleteItem = { viewModel.completeSession(it) },
-                                    onReopenItem = { viewModel.reopenWorkItem(it) },
+                                    onStartOrPauseItem = safeStartOrPause,
+                                    onAdvancePhase = { viewModel.advancePhase(realItemFor(it)) },
+                                    onCompleteItem = { viewModel.completeSession(realItemFor(it)) },
+                                    onReopenItem = { viewModel.reopenWorkItem(realItemFor(it)) },
                                     onInspectItem = { inspectingWorkItemId = it.id },
-                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                    onDeleteItem = { pendingDeleteWorkItem = it },
+                                    onDuplicateItem = { viewModel.duplicateWorkItem(realItemFor(it)) },
+                                    onDeleteItem = { pendingDeleteWorkItem = realItemFor(it) },
                                     onCreateWorkItem = {
                                         editingWorkItem = null
                                         pendingWorkItemDraft = null
                                         defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                         showWorkItemEditor = true
                                     },
-                                    onContinueToday = { viewModel.continueToday(it) },
-                                    onMoveToTomorrow = { viewModel.moveToTomorrow(it) },
-                                    onResetSession = { viewModel.resetWorkSession(it) },
+                                    onContinueToday = { viewModel.continueToday(realItemFor(it)) },
+                                    onMoveToTomorrow = { viewModel.moveToTomorrow(realItemFor(it)) },
+                                    onResetSession = { viewModel.resetWorkSession(realItemFor(it)) },
                                     isRefreshing = isRefreshing,
                                     onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
                                 )
 
                                 PulseDestination.TODAY -> TodayScreen(
-                                    data = data,
+                                    data = displayData,
                                     nowMillis = nowMillis,
                                     hideOverdue = hideOverdueInToday,
                                     onSetHideOverdue = { hide ->
                                         viewModel.setHideOverdueInToday(hide)
                                         scope.launch { prefsStore.setHideOverdueInToday(hide) }
                                     },
-                                    onStartOrPauseItem = startOrPauseHandler,
-                                    onAdvancePhase = { viewModel.advancePhase(it) },
-                                    onCompleteItem = { viewModel.completeSession(it) },
+                                    onStartOrPauseItem = safeStartOrPause,
+                                    onAdvancePhase = { viewModel.advancePhase(realItemFor(it)) },
+                                    onCompleteItem = { viewModel.completeSession(realItemFor(it)) },
                                     onInspectItem = { inspectingWorkItemId = it.id },
-                                    onEditItem = openEditWorkItem,
-                                    onPostponeItem = { viewModel.postponeWorkItem(it) },
-                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                    onDeleteItem = { pendingDeleteWorkItem = it },
+                                    onEditItem = safeEditItem,
+                                    onPostponeItem = { viewModel.postponeWorkItem(realItemFor(it)) },
+                                    onDuplicateItem = { viewModel.duplicateWorkItem(realItemFor(it)) },
+                                    onDeleteItem = { pendingDeleteWorkItem = realItemFor(it) },
                                     onCreateWorkItem = {
                                         editingWorkItem = null
                                         pendingWorkItemDraft = null
@@ -1436,7 +1566,7 @@ private fun AuthenticatedTaskPulse(
                                     isWorkloadInsightLoading = workloadInsightState.isLoading,
                                     onRequestWorkloadInsight = { forceRefresh ->
                                         viewModel.ensureWorkloadInsight(
-                                            data = data,
+                                            data = displayData,
                                             nowMillis = nowMillis,
                                             hideOverdue = hideOverdueInToday,
                                             suggestionsEnabled = userPrefs.workloadSuggestionsEnabled,
@@ -1450,27 +1580,27 @@ private fun AuthenticatedTaskPulse(
                                 )
 
                                 PulseDestination.SCHEDULE -> ScheduleScreen(
-                                    data = data,
+                                    data = displayData,
                                     nowMillis = nowMillis,
                                     keepOverdueOnOriginalDate = userPrefs.keepOverdueOnOriginalDate,
-                                    onStartOrPauseItem = startOrPauseHandler,
-                                    onAdvancePhase = { viewModel.advancePhase(it) },
-                                    onCompleteItem = { viewModel.completeSession(it) },
-                                    onReopenItem = { viewModel.reopenWorkItem(it) },
+                                    onStartOrPauseItem = safeStartOrPause,
+                                    onAdvancePhase = { viewModel.advancePhase(realItemFor(it)) },
+                                    onCompleteItem = { viewModel.completeSession(realItemFor(it)) },
+                                    onReopenItem = { viewModel.reopenWorkItem(realItemFor(it)) },
                                     onInspectItem = { inspectingWorkItemId = it.id },
-                                    onEditItem = openEditWorkItem,
-                                    onPostponeItem = { viewModel.postponeWorkItem(it) },
-                                    onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                    onDeleteItem = { pendingDeleteWorkItem = it },
+                                    onEditItem = safeEditItem,
+                                    onPostponeItem = { viewModel.postponeWorkItem(realItemFor(it)) },
+                                    onDuplicateItem = { viewModel.duplicateWorkItem(realItemFor(it)) },
+                                    onDeleteItem = { pendingDeleteWorkItem = realItemFor(it) },
                                     onAddWorkItem = {
                                         editingWorkItem = null
                                         pendingWorkItemDraft = null
                                         defaultProjectIdForNewItem = SharedRecurrenceEngine.INBOX_PROJECT_ID
                                         showWorkItemEditor = true
                                     },
-                                    onContinueToday = { viewModel.continueToday(it) },
-                                    onMoveToTomorrow = { viewModel.moveToTomorrow(it) },
-                                    onResetSession = { viewModel.resetWorkSession(it) },
+                                    onContinueToday = { viewModel.continueToday(realItemFor(it)) },
+                                    onMoveToTomorrow = { viewModel.moveToTomorrow(realItemFor(it)) },
+                                    onResetSession = { viewModel.resetWorkSession(realItemFor(it)) },
                                     isRefreshing = isRefreshing,
                                     onRefresh = onRefreshWorkspace,
                                     onFabExpandedChange = { isFabExpanded = it }
@@ -1484,8 +1614,10 @@ private fun AuthenticatedTaskPulse(
                                         showProjectEditor = true
                                     },
                                     onEditProject = { proj ->
-                                        editingProject = proj
-                                        showProjectEditor = true
+                                        runWithProjectUnlock(proj) {
+                                            editingProject = proj
+                                            showProjectEditor = true
+                                        }
                                     },
                                     onDeleteProject = { proj, items ->
                                         viewModel.deleteProject(proj, items)
@@ -1525,7 +1657,17 @@ private fun AuthenticatedTaskPulse(
                                         }
                                     } else null,
                                     selectedProjectId = selectedProjectId,
-                                    onOpenProjectDetail = viewModel::selectProject,
+                                    onOpenProjectDetail = { projId, open ->
+                                        val proj = projId?.let { data.projectFor(it) }
+                                        if (open && proj != null && proj.protectedProject && proj.id !in unlockedProjectIds) {
+                                            runWithProjectUnlock(proj) {
+                                                viewModel.selectProject(projId, true)
+                                            }
+                                        } else {
+                                            if (!open) viewModel.projectLockController.lockAll()
+                                            viewModel.selectProject(projId, open)
+                                        }
+                                    },
                                     isProjectDetailOpen = isProjectDetailOpen,
                                     viewingArchivedProjects = viewingArchivedProjects,
                                     onSetViewingArchivedProjects = viewModel::setViewingArchivedProjects,
@@ -1571,17 +1713,17 @@ private fun AuthenticatedTaskPulse(
                                             }
                                     ) {
                                         SearchScreen(
-                                            data = data,
+                                            data = displayData,
                                             nowMillis = nowMillis,
-                                            onStartOrPauseItem = startOrPauseHandler,
-                                            onAdvancePhase = { viewModel.advancePhase(it) },
-                                            onCompleteItem = { viewModel.completeSession(it) },
-                                            onReopenItem = { viewModel.reopenWorkItem(it) },
+                                            onStartOrPauseItem = safeStartOrPause,
+                                            onAdvancePhase = { viewModel.advancePhase(realItemFor(it)) },
+                                            onCompleteItem = { viewModel.completeSession(realItemFor(it)) },
+                                            onReopenItem = { viewModel.reopenWorkItem(realItemFor(it)) },
                                             onInspectItem = { inspectingWorkItemId = it.id },
-                                            onEditItem = openEditWorkItem,
-                                            onPostponeItem = { viewModel.postponeWorkItem(it) },
-                                            onDuplicateItem = { viewModel.duplicateWorkItem(it) },
-                                            onDeleteItem = { pendingDeleteWorkItem = it },
+                                            onEditItem = safeEditItem,
+                                            onPostponeItem = { viewModel.postponeWorkItem(realItemFor(it)) },
+                                            onDuplicateItem = { viewModel.duplicateWorkItem(realItemFor(it)) },
+                                            onDeleteItem = { pendingDeleteWorkItem = realItemFor(it) },
                                             onCreateWorkItem = {
                                                 editingWorkItem = null
                                                 pendingWorkItemDraft = null
@@ -1796,6 +1938,29 @@ private fun AuthenticatedTaskPulse(
                             )
                     )
                 }
+                val showPortraitChatBubble = successData != null && !showSettings && !showFocusWallet &&
+                    (currentDestination == PulseDestination.TODAY || currentDestination == PulseDestination.SCHEDULE)
+                if (showPortraitChatBubble) {
+                    androidx.compose.material3.SmallFloatingActionButton(
+                        onClick = {
+                            haptics.select()
+                            showScheduleChat = true
+                        },
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 20.dp, bottom = navBarBottomDp + 96.dp)
+                            .size(48.dp)
+                            .testTag("open_schedule_chat_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "Planner chat"
+                        )
+                    }
+                }
                 PulseFloatingNavBar(
                     destinations = PrimaryPulseDestinations,
                     currentDestination = currentDestination,
@@ -1810,18 +1975,44 @@ private fun AuthenticatedTaskPulse(
         }
     }
 
+    if (showScheduleChat && successData != null) {
+        ScheduleChatSheet(
+            data = successData,
+            nowMillis = nowMillis,
+            unlockedProjectIds = unlockedProjectIds,
+            aiCoreEnabled = userPrefs.aiCoreSuggestionsEnabled,
+            onDismiss = { showScheduleChat = false },
+            onApproveDraft = { parsed ->
+                viewModel.quickCreateFromNlp(
+                    parsed = parsed,
+                    projects = successData.projects,
+                    notes = "",
+                    fallbackProjectId = SharedRecurrenceEngine.INBOX_PROJECT_ID
+                )
+            },
+            onEditDraft = { draft ->
+                editingWorkItem = null
+                pendingWorkItemDraft = draft
+                defaultProjectIdForNewItem = draft.projectId ?: SharedRecurrenceEngine.INBOX_PROJECT_ID
+                showWorkItemEditor = true
+            }
+        )
+    }
+
     if (showProjectEditor) {
         ProjectEditorSheet(
             existingProject = editingProject,
             onDismiss = { showProjectEditor = false },
-            onSave = { name, desc, color, icon, deadline ->
+            onSave = { name, desc, color, icon, deadline, autoDelete, protectedProj ->
                 viewModel.saveProject(
                     existingProjectId = editingProject?.id,
                     name = name,
                     description = desc,
                     color = color,
                     icon = icon,
-                    deadlineMillis = deadline
+                    deadlineMillis = deadline,
+                    autoDeleteOnComplete = autoDelete,
+                    protectedProject = protectedProj
                 ) {
                     showProjectEditor = false
                 }
@@ -1906,8 +2097,39 @@ private fun AuthenticatedTaskPulse(
     }
     if (inspectedItem != null) {
         val inspectedProject = successData?.projectFor(inspectedItem.projectId)
+        val isInspectedLocked = inspectedProject != null &&
+            PublicAliasGenerator.isProjectLocked(inspectedProject.toShared(), unlockedProjectIds)
+        val displayInspectedItem = if (isInspectedLocked) {
+            inspectedItem.copy(
+                title = PublicAliasGenerator.displayTitle(
+                    item = inspectedItem.toShared(),
+                    project = inspectedProject?.toShared(),
+                    unlockedProjectIds = unlockedProjectIds
+                ),
+                notes = ""
+            )
+        } else {
+            inspectedItem
+        }
+        val maskedWalletCandidates = remember(cachedWalletCandidates, successData?.projects, unlockedProjectIds) {
+            cachedWalletCandidates.map { candidate ->
+                val proj = successData?.projectFor(candidate.projectId)
+                if (proj != null && PublicAliasGenerator.isProjectLocked(proj.toShared(), unlockedProjectIds)) {
+                    candidate.copy(
+                        title = PublicAliasGenerator.displayTitle(
+                            item = candidate.toShared(),
+                            project = proj.toShared(),
+                            unlockedProjectIds = unlockedProjectIds
+                        ),
+                        notes = ""
+                    )
+                } else {
+                    candidate
+                }
+            }
+        }
         WorkItemDetailSheet(
-            item = inspectedItem,
+            item = displayInspectedItem,
             project = inspectedProject,
             nowMillis = nowMillis,
             onDismiss = { inspectingWorkItemId = null },
@@ -1921,29 +2143,43 @@ private fun AuthenticatedTaskPulse(
             onReopen = { viewModel.reopenWorkItem(inspectedItem) },
             onUpdateProgress = { pct -> viewModel.updateProgress(inspectedItem, pct) },
             onEdit = {
-                inspectingWorkItemId = null
-                editingWorkItem = inspectedItem
-                pendingWorkItemDraft = null
-                defaultProjectIdForNewItem = inspectedItem.projectId
-                showWorkItemEditor = true
+                val openEditor = {
+                    inspectingWorkItemId = null
+                    editingWorkItem = inspectedItem
+                    pendingWorkItemDraft = null
+                    defaultProjectIdForNewItem = inspectedItem.projectId
+                    showWorkItemEditor = true
+                }
+                if (isInspectedLocked && inspectedProject != null) {
+                    runWithProjectUnlock(inspectedProject, openEditor)
+                } else {
+                    openEditor()
+                }
             },
             onDelete = {
                 pendingDeleteWorkItem = inspectedItem
             },
             onOpenProject = {
-                projectJumpOriginDestName = currentDestination.name
-                projectJumpOriginItemId = inspectedItem.id
-                inspectingWorkItemId = null
-                viewModel.setViewingArchivedProjects(inspectedProject?.archived == true)
-                viewModel.selectProject(
-                    projectId = inspectedProject?.id ?: SharedRecurrenceEngine.INBOX_ROUTE_ID,
-                    openDetail = true
-                )
-                currentDestination = PulseDestination.PROJECTS
+                val jumpToProject = {
+                    projectJumpOriginDestName = currentDestination.name
+                    projectJumpOriginItemId = inspectedItem.id
+                    inspectingWorkItemId = null
+                    viewModel.setViewingArchivedProjects(inspectedProject?.archived == true)
+                    viewModel.selectProject(
+                        projectId = inspectedProject?.id ?: SharedRecurrenceEngine.INBOX_ROUTE_ID,
+                        openDetail = true
+                    )
+                    currentDestination = PulseDestination.PROJECTS
+                }
+                if (isInspectedLocked && inspectedProject != null) {
+                    runWithProjectUnlock(inspectedProject, jumpToProject)
+                } else {
+                    jumpToProject()
+                }
             },
             onPinToHomeScreen = if (canPinShortcuts && inspectedItem.statusEnum != WorkStatus.DONE) {
                 {
-                    val ok = ShortcutCoordinator.requestPinWorkItemShortcut(context, inspectedItem)
+                    val ok = ShortcutCoordinator.requestPinWorkItemShortcut(context, displayInspectedItem)
                     if (!ok) {
                         scope.launch {
                             snackbarHostState.showSnackbar("Your launcher didn't allow pinning this shortcut.")
@@ -1964,16 +2200,33 @@ private fun AuthenticatedTaskPulse(
             onResetSession = { viewModel.resetWorkSession(inspectedItem) },
             readOnly = inspectedProject?.archived == true,
             mediaPlayerDetailView = userPrefs.mediaPlayerDetailView,
-            walletCandidates = cachedWalletCandidates
+            walletCandidates = maskedWalletCandidates
         )
     }
 
     pendingDeleteWorkItem?.let { itemToDelete ->
-        val projectName = successData?.projectNameFor(itemToDelete.projectId).orEmpty()
+        val deleteProject = successData?.projectFor(itemToDelete.projectId)
+        val projectName = if (deleteProject != null && PublicAliasGenerator.isProjectLocked(deleteProject.toShared(), unlockedProjectIds)) {
+            "Protected"
+        } else {
+            successData?.projectNameFor(itemToDelete.projectId).orEmpty()
+        }
+        val displayItemToDelete = if (deleteProject != null && PublicAliasGenerator.isProjectLocked(deleteProject.toShared(), unlockedProjectIds)) {
+            itemToDelete.copy(
+                title = PublicAliasGenerator.displayTitle(
+                    item = itemToDelete.toShared(),
+                    project = deleteProject.toShared(),
+                    unlockedProjectIds = unlockedProjectIds
+                ),
+                notes = ""
+            )
+        } else {
+            itemToDelete
+        }
         val dissolveCardColor = MaterialTheme.colorScheme.surfaceContainerHigh
         val dissolveCornerPx = with(LocalDensity.current) { 24.dp.toPx() }
         DeleteWorkItemExpressiveDialog(
-            item = itemToDelete,
+            item = displayItemToDelete,
             projectName = projectName,
             onDismiss = { pendingDeleteWorkItem = null },
             onConfirmDelete = {
@@ -2013,24 +2266,27 @@ private fun AuthenticatedTaskPulse(
                 } else {
                     null
                 }
-                viewModel.deleteWorkItem(itemToDelete)
+                pendingDeleteWorkItem = null
                 if (inspectingWorkItemId == itemToDelete.id) {
                     inspectingWorkItemId = null
                 }
-                pendingDeleteWorkItem = null
                 if (emberRect != null) {
+                    emberDissolveController.trigger(
+                        boundsInRoot = emberRect,
+                        cardColor = dissolveCardColor,
+                        cornerRadiusPx = dissolveCornerPx
+                    )
                     scope.launch {
-                        delay(40L)
-                        emberDissolveController.trigger(
-                            boundsInRoot = emberRect,
-                            cardColor = dissolveCardColor,
-                            cornerRadiusPx = dissolveCornerPx
-                        )
+                        delay(320L)
+                        viewModel.deleteWorkItem(itemToDelete)
                     }
-                } else if (sparkOrigin != null) {
-                    scope.launch {
-                        delay(90L)
-                        particleController.emitDeleteSparks(sparkOrigin)
+                } else {
+                    viewModel.deleteWorkItem(itemToDelete)
+                    if (sparkOrigin != null) {
+                        scope.launch {
+                            delay(90L)
+                            particleController.emitDeleteSparks(sparkOrigin)
+                        }
                     }
                 }
             }
@@ -2046,6 +2302,7 @@ private fun AuthenticatedTaskPulse(
             defaultBreakMinutes = userPrefs.defaultBreakMinutes,
             defaultWorkPeriods = userPrefs.defaultWorkPeriods,
             defaultProjectId = quickCaptureDefaultProjectId,
+            defaultDateIsToday = (currentDestination == PulseDestination.TODAY),
             onDismiss = { showQuickCaptureSheet = false },
             onQuickCreate = { parsed, notes ->
                 viewModel.quickCreateFromNlp(
@@ -2069,8 +2326,32 @@ private fun AuthenticatedTaskPulse(
         enter = fadeIn(tween(180)),
         exit = fadeOut(tween(150))
     ) {
-        val walletData = successData ?: return@AnimatedVisibility
-        val walletCandidates = cachedWalletCandidates
+        val rawWalletData = successData ?: return@AnimatedVisibility
+        val maskForOverlay: (WorkItem) -> WorkItem = { candidate ->
+            val proj = rawWalletData.projectFor(candidate.projectId)
+            if (proj != null && PublicAliasGenerator.isProjectLocked(proj.toShared(), unlockedProjectIds)) {
+                candidate.copy(
+                    title = PublicAliasGenerator.displayTitle(
+                        item = candidate.toShared(),
+                        project = proj.toShared(),
+                        unlockedProjectIds = unlockedProjectIds
+                    ),
+                    notes = ""
+                )
+            } else {
+                candidate
+            }
+        }
+        val walletCandidates = remember(cachedWalletCandidates, rawWalletData.projects, unlockedProjectIds) {
+            cachedWalletCandidates.map(maskForOverlay)
+        }
+        val walletData = remember(rawWalletData, unlockedProjectIds) {
+            rawWalletData.copy(
+                workItems = rawWalletData.workItems.map(maskForOverlay),
+                activeRunningItem = rawWalletData.activeRunningItem?.let(maskForOverlay),
+                pausedItem = rawWalletData.pausedItem?.let(maskForOverlay)
+            )
+        }
         val selectedOpen = selectedFocusItemId?.let { id ->
             walletData.workItems.firstOrNull { it.id == id && it.statusEnum != WorkStatus.DONE }
         }
@@ -2206,10 +2487,27 @@ private fun AuthenticatedTaskPulse(
     }
 
     spotlightPick?.let { (picked, all) ->
+        val maskSpot: (WorkItem) -> WorkItem = { candidate ->
+            val proj = successData?.projectFor(candidate.projectId)
+            if (proj != null && PublicAliasGenerator.isProjectLocked(proj.toShared(), unlockedProjectIds)) {
+                candidate.copy(
+                    title = PublicAliasGenerator.displayTitle(
+                        item = candidate.toShared(),
+                        project = proj.toShared(),
+                        unlockedProjectIds = unlockedProjectIds
+                    ),
+                    notes = ""
+                )
+            } else {
+                candidate
+            }
+        }
+        val displayPicked = maskSpot(picked)
+        val displayAll = all.map(maskSpot)
         RandomTaskSpotlightOverlay(
-            item = picked,
+            item = displayPicked,
             project = successData?.projectFor(picked.projectId),
-            candidates = all,
+            candidates = displayAll,
             nowMillis = walletBucketNowMillis,
             reducedMotion = reducedMotion,
             beamStyle = userPrefs.spotlightBeamStyle,

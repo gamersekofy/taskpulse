@@ -517,7 +517,8 @@ fun ScheduleScreen(
                                             onContinueToday = { onContinueToday?.invoke(item) },
                                             onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
                                             onResetSession = { onResetSession(item) },
-                                            showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                                            showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                                            testTagPrefix = "paused_${item.id}"
                                         )
                                     }
                                 }
@@ -946,7 +947,8 @@ fun ScheduleScreen(
                                         onContinueToday = { onContinueToday?.invoke(item) },
                                         onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
                                         onResetSession = { onResetSession(item) },
-                                        showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                                        showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                                        testTagPrefix = "paused_sheet_${item.id}"
                                     )
                                 }
                             }

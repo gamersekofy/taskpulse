@@ -43,12 +43,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -104,6 +106,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -256,7 +259,15 @@ private fun rememberSheetUpwardOverscrollClamp(scrollState: ScrollState): Nested
 fun ProjectEditorSheet(
     existingProject: Project?,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, color: ProjectColor, icon: ProjectIcon, deadlineMillis: Long) -> Unit
+    onSave: (
+        name: String,
+        description: String,
+        color: ProjectColor,
+        icon: ProjectIcon,
+        deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean,
+        protectedProject: Boolean
+    ) -> Unit
 ) {
     val haptics = rememberExpressiveHaptics()
     val focusManager = LocalFocusManager.current
@@ -265,25 +276,35 @@ fun ProjectEditorSheet(
     val scrollState = rememberScrollState()
     val upwardOverscrollClamp = rememberSheetUpwardOverscrollClamp(scrollState)
 
-    var name by remember(existingProject) { mutableStateOf(existingProject?.name.orEmpty()) }
-    var description by remember(existingProject) { mutableStateOf(existingProject?.description.orEmpty()) }
-    var selectedColor by remember(existingProject) { mutableStateOf(existingProject?.accent ?: ProjectColor.CORAL) }
-    var selectedIcon by remember(existingProject) { mutableStateOf(existingProject?.icon ?: ProjectIcon.ROCKET) }
-    var deadlineMillis by remember(existingProject) { mutableLongStateOf(existingProject?.deadlineMillis ?: 0L) }
-    var deadlineHasTime by remember(existingProject) {
+    val projectKey = existingProject?.id ?: "new"
+    var name by rememberSaveable(projectKey) { mutableStateOf(existingProject?.name.orEmpty()) }
+    var description by rememberSaveable(projectKey) { mutableStateOf(existingProject?.description.orEmpty()) }
+    var selectedColorName by rememberSaveable(projectKey) { mutableStateOf((existingProject?.accent ?: ProjectColor.CORAL).name) }
+    var selectedIconName by rememberSaveable(projectKey) { mutableStateOf((existingProject?.icon ?: ProjectIcon.ROCKET).name) }
+    val selectedColor = ProjectColor.safeValueOf(selectedColorName)
+    val selectedIcon = ProjectIcon.safeValueOf(selectedIconName)
+    var deadlineMillis by rememberSaveable(projectKey) { mutableLongStateOf(existingProject?.deadlineMillis ?: 0L) }
+    var deadlineHasTime by rememberSaveable(projectKey) {
         mutableStateOf(
             existingProject != null &&
                 existingProject.deadlineMillis > 0L &&
                 !SharedTimeFormatting.isEndOfDayAnchor(existingProject.deadlineMillis)
         )
     }
-    var deadlinePreset by remember(existingProject) {
+    var deadlinePresetName by rememberSaveable(projectKey) {
         mutableStateOf(
-            if ((existingProject?.deadlineMillis ?: 0L) <= 0L) ProjectDeadlinePreset.NONE
-            else ProjectDeadlinePreset.CUSTOM
+            if ((existingProject?.deadlineMillis ?: 0L) <= 0L) ProjectDeadlinePreset.NONE.name
+            else ProjectDeadlinePreset.CUSTOM.name
         )
     }
-    var showDateTimePicker by remember { mutableStateOf(false) }
+    val deadlinePreset = ProjectDeadlinePreset.entries.firstOrNull { it.name == deadlinePresetName } ?: ProjectDeadlinePreset.NONE
+    var autoDeleteOnComplete by rememberSaveable(projectKey) {
+        mutableStateOf(existingProject?.autoDeleteOnComplete ?: false)
+    }
+    var protectedProject by rememberSaveable(projectKey) {
+        mutableStateOf(existingProject?.protectedProject ?: false)
+    }
+    var showDateTimePicker by rememberSaveable { mutableStateOf(false) }
 
     PulseModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -383,7 +404,7 @@ fun ProjectEditorSheet(
                             )
                             .clickable(interactionSource = interaction, indication = null) {
                                 haptics.select()
-                                selectedColor = colorOption
+                                selectedColorName = colorOption.name
                             }
                             .testTag("color_swatch_${colorOption.name}"),
                         contentAlignment = Alignment.Center
@@ -437,7 +458,7 @@ fun ProjectEditorSheet(
                                     checked = selected,
                                     onCheckedChange = {
                                         haptics.select()
-                                        selectedIcon = iconOption
+                                        selectedIconName = iconOption.name
                                     },
                                     shapes = ToggleButtonDefaults.shapes(),
                                     interactionSource = interaction,
@@ -482,7 +503,7 @@ fun ProjectEditorSheet(
                                         checked = selected,
                                         onCheckedChange = {
                                             haptics.select()
-                                            selectedIcon = iconOption
+                                            selectedIconName = iconOption.name
                                         },
                                         shapes = shapes,
                                         interactionSource = interaction,
@@ -544,17 +565,17 @@ fun ProjectEditorSheet(
                             haptics.select()
                             when (preset) {
                                 ProjectDeadlinePreset.NONE -> {
-                                    deadlinePreset = preset
+                                    deadlinePresetName = preset.name
                                     deadlineMillis = 0L
                                     deadlineHasTime = false
                                 }
                                 ProjectDeadlinePreset.THREE_DAYS -> {
-                                    deadlinePreset = preset
+                                    deadlinePresetName = preset.name
                                     deadlineMillis = endOfDayPlusDays(3)
                                     deadlineHasTime = false
                                 }
                                 ProjectDeadlinePreset.NEXT_WEEK -> {
-                                    deadlinePreset = preset
+                                    deadlinePresetName = preset.name
                                     deadlineMillis = endOfDayPlusDays(7)
                                     deadlineHasTime = false
                                 }
@@ -580,13 +601,106 @@ fun ProjectEditorSheet(
                 }
             }
 
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable {
+                                val next = !autoDeleteOnComplete
+                                haptics.toggle(next)
+                                autoDeleteOnComplete = next
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = if (autoDeleteOnComplete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Delete tasks when completed",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Clears after undo toast, no history",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = autoDeleteOnComplete,
+                            onCheckedChange = { next ->
+                                haptics.toggle(next)
+                                autoDeleteOnComplete = next
+                            },
+                            modifier = Modifier.testTag("project_auto_delete_switch")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable {
+                                val next = !protectedProject
+                                haptics.toggle(next)
+                                protectedProject = next
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = if (protectedProject) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Protect with device lock",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Shows alias outside this project",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = protectedProject,
+                            onCheckedChange = { next ->
+                                haptics.toggle(next)
+                                protectedProject = next
+                            },
+                            modifier = Modifier.testTag("project_protected_switch")
+                        )
+                    }
+                }
+            }
+
             val saveInteraction = remember { MutableInteractionSource() }
             Button(
                 onClick = {
                     if (name.isNotBlank()) {
                         focusManager.clearFocus()
                         haptics.confirm()
-                        onSave(name.trim(), description.trim(), selectedColor, selectedIcon, deadlineMillis)
+                        onSave(
+                            name.trim(),
+                            description.trim(),
+                            selectedColor,
+                            selectedIcon,
+                            deadlineMillis,
+                            autoDeleteOnComplete,
+                            protectedProject
+                        )
                     }
                 },
                 enabled = name.isNotBlank(),
@@ -616,7 +730,7 @@ fun ProjectEditorSheet(
                 haptics.confirm()
                 deadlineMillis = picked
                 deadlineHasTime = pickedHasTime
-                deadlinePreset = ProjectDeadlinePreset.CUSTOM
+                deadlinePresetName = ProjectDeadlinePreset.CUSTOM.name
                 showDateTimePicker = false
             }
         )
@@ -669,7 +783,8 @@ fun WorkItemEditorSheet(
     val isImeVisible = WindowInsets.isImeVisible
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var selectedProjectId by remember(existingItem, initialDraft, defaultProjectId, projects) {
+    val itemKey = existingItem?.id ?: initialDraft?.title?.takeIf { it.isNotBlank() }?.let { "draft_$it" } ?: "new_${defaultProjectId.orEmpty()}"
+    var selectedProjectId by rememberSaveable(itemKey) {
         mutableStateOf(
             when {
                 existingItem != null -> existingItem.projectId.takeIf { id ->
@@ -685,16 +800,17 @@ fun WorkItemEditorSheet(
             }
         )
     }
-    var title by remember(existingItem, initialDraft) {
+    var title by rememberSaveable(itemKey) {
         mutableStateOf(existingItem?.title ?: initialDraft?.title.orEmpty())
     }
-    var notes by remember(existingItem, initialDraft) {
+    var notes by rememberSaveable(itemKey) {
         mutableStateOf(existingItem?.notes ?: initialDraft?.notes.orEmpty())
     }
-    var priority by remember(existingItem, initialDraft) {
-        mutableStateOf(existingItem?.priorityEnum ?: initialDraft?.priority ?: WorkPriority.MEDIUM)
+    var priorityName by rememberSaveable(itemKey) {
+        mutableStateOf((existingItem?.priorityEnum ?: initialDraft?.priority ?: WorkPriority.MEDIUM).name)
     }
-    var enableDndDuringFocus by remember(existingItem) {
+    val priority = WorkPriority.safeValueOf(priorityName)
+    var enableDndDuringFocus by rememberSaveable(itemKey) {
         mutableStateOf(existingItem?.enableDndDuringFocus ?: false)
     }
     var hasDndPolicyAccess by remember {
@@ -710,14 +826,14 @@ fun WorkItemEditorSheet(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var deadlineMillis by remember(existingItem, initialDraft) {
+    var deadlineMillis by rememberSaveable(itemKey) {
         mutableLongStateOf(
             existingItem?.deadlineMillis
                 ?: initialDraft?.deadlineMillis
                 ?: 0L
         )
     }
-    var deadlineHasTime by remember(existingItem, initialDraft) {
+    var deadlineHasTime by rememberSaveable(itemKey) {
         mutableStateOf(
             existingItem?.deadlineHasTime
                 ?: initialDraft?.deadlineHasTime
@@ -742,14 +858,14 @@ fun WorkItemEditorSheet(
         mutableStateOf(existingItem != null || initialDraft != null)
     }
 
-    var scheduledStartMillis by remember(existingItem, initialDraft) {
+    var scheduledStartMillis by rememberSaveable(itemKey) {
         mutableLongStateOf(
             existingItem?.scheduledStartMillis
                 ?: initialDraft?.scheduledStartMillis
                 ?: endOfDayPlusDays(0)
         )
     }
-    var scheduleHasTime by remember(existingItem, initialDraft) {
+    var scheduleHasTime by rememberSaveable(itemKey) {
         mutableStateOf(
             existingItem?.scheduleHasTime
                 ?: initialDraft?.scheduleHasTime
@@ -774,16 +890,16 @@ fun WorkItemEditorSheet(
     val fallbackBreakMinutes = defaultBreakMinutes.coerceIn(1, 30)
     val fallbackBreakCount = (fallbackWorkPeriods - 1).coerceIn(0, 12)
 
-    var workMinutes by remember(existingItem, initialDraft, fallbackWorkMinutes) {
+    var workMinutes by rememberSaveable(itemKey, fallbackWorkMinutes) {
         mutableIntStateOf((existingItem?.effectiveWorkMinutes?.toInt() ?: initialDraft?.workMinutes ?: fallbackWorkMinutes).coerceIn(5, 90))
     }
-    var workPeriods by remember(existingItem, initialDraft, fallbackWorkPeriods) {
+    var workPeriods by rememberSaveable(itemKey, fallbackWorkPeriods) {
         mutableIntStateOf((existingItem?.effectiveWorkPeriods?.toInt() ?: initialDraft?.workPeriods ?: fallbackWorkPeriods).coerceIn(1, 12))
     }
-    var breakCount by remember(existingItem, initialDraft, fallbackBreakCount) {
+    var breakCount by rememberSaveable(itemKey, fallbackBreakCount) {
         mutableIntStateOf((existingItem?.effectiveBreakCount?.toInt() ?: initialDraft?.breakCount ?: fallbackBreakCount).coerceIn(0, 12))
     }
-    var breakMinutes by remember(existingItem, initialDraft, fallbackBreakMinutes) {
+    var breakMinutes by rememberSaveable(itemKey, fallbackBreakMinutes) {
         mutableIntStateOf((existingItem?.effectiveBreakMinutes?.toInt() ?: initialDraft?.breakMinutes ?: fallbackBreakMinutes).coerceIn(1, 30))
     }
 
@@ -1092,7 +1208,7 @@ fun WorkItemEditorSheet(
                         selected = p == priority,
                         onClick = {
                             haptics.select()
-                            priority = p
+                            priorityName = p.name
                         },
                         shape = SegmentedButtonDefaults.itemShape(
                             index = idx,
@@ -2840,7 +2956,8 @@ fun WorkItemDetailSheet(
                     onContinueToday = { onContinueToday?.invoke() },
                     onMoveToTomorrow = { onMoveToTomorrow?.invoke() },
                     onResetSession = onResetSession,
-                    showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                    showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                    collapsible = false
                 )
             }
 

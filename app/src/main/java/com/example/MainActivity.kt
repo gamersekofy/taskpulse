@@ -9,7 +9,7 @@ import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -60,7 +60,7 @@ sealed interface AppLaunchRoute {
     ) : AppLaunchRoute
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private var pendingLaunchAction by mutableStateOf<String?>(null)
     private var pendingLaunchRoute by mutableStateOf<AppLaunchRoute?>(null)

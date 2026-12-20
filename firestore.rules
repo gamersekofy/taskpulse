@@ -45,6 +45,8 @@ service cloud.firestore {
              data.iconKey is string && isValidProjectIcon(data.iconKey) &&
              data.deadlineMillis is int && data.deadlineMillis >= 0 &&
              data.archived is bool &&
+             (!('autoDeleteOnComplete' in data) || data.autoDeleteOnComplete is bool) &&
+             (!('protectedProject' in data) || data.protectedProject is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -97,6 +99,7 @@ service cloud.firestore {
              (!('recurrenceEndAnchorMillis' in data) || (data.recurrenceEndAnchorMillis is int && data.recurrenceEndAnchorMillis >= 0)) &&
              (!('recurrenceSeriesFinished' in data) || data.recurrenceSeriesFinished is bool) &&
              (!('enableDndDuringFocus' in data) || data.enableDndDuringFocus is bool) &&
+             (!('publicName' in data) || (data.publicName is string && data.publicName.size() <= 40)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -113,7 +116,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'name', 'description', 'colorKey', 'iconKey',
-                         'deadlineMillis', 'archived', 'createdAt', 'updatedAt'
+                         'deadlineMillis', 'archived', 'autoDeleteOnComplete',
+                         'protectedProject', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidProject(incoming(), userId);
 
@@ -124,7 +128,8 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          (incoming().diff(existing()).affectedKeys().hasOnly([
-                           'name', 'description', 'colorKey', 'iconKey', 'deadlineMillis', 'updatedAt'
+                           'name', 'description', 'colorKey', 'iconKey', 'deadlineMillis',
+                           'autoDeleteOnComplete', 'protectedProject', 'updatedAt'
                          ])) ||
                          (incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt']))
                        );
@@ -157,7 +162,7 @@ service cloud.firestore {
                          'recurrenceIntervalDays', 'recurrenceMaxCount',
                          'recurrenceCompletedCount', 'recurrenceEndAfterDays',
                          'recurrenceEndAnchorMillis', 'recurrenceSeriesFinished',
-                         'enableDndDuringFocus',
+                         'enableDndDuringFocus', 'publicName',
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidWorkItem(incoming(), userId) &&
@@ -182,7 +187,7 @@ service cloud.firestore {
                              'recurrenceIntervalDays', 'recurrenceMaxCount',
                              'recurrenceCompletedCount', 'recurrenceEndAfterDays',
                              'recurrenceEndAnchorMillis', 'recurrenceSeriesFinished',
-                             'enableDndDuringFocus',
+                             'enableDndDuringFocus', 'publicName',
                              'updatedAt'
                            ]) &&
                            (incoming().projectId == '' || exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId)))

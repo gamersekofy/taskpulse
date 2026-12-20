@@ -227,12 +227,37 @@ fun buildWatchSteelLetterBrush(
 }
 
 /**
- * 4-card auto-assigned material deck adapted strictly SDR for round Wear OS OLED cards.
+ * Shiny chromatic rainbow-chrome watermark letter brush for [SharedCardMaterial.CHROMATIC_LETTERS].
+ */
+fun buildWatchChromaticLetterBrush(
+    tilt: Offset = Offset.Zero,
+    widthPx: Float = 420f,
+    heightPx: Float = 150f
+): Brush {
+    val shift = (tilt.x * 0.32f + tilt.y * 0.18f).coerceIn(-0.35f, 0.35f)
+    val w = widthPx.coerceAtLeast(80f)
+    val h = heightPx.coerceAtLeast(40f)
+    return Brush.linearGradient(
+        0.00f to Color(0xFF56CCF2),
+        (0.22f + shift * 0.4f).coerceIn(0.08f, 0.36f) to Color(0xFF9B7BFF),
+        (0.44f + shift * 0.5f).coerceIn(0.26f, 0.60f) to Color(0xFFFF7EB3),
+        (0.66f + shift * 0.5f).coerceIn(0.48f, 0.80f) to Color(0xFFFFC16B),
+        (0.84f + shift * 0.4f).coerceIn(0.68f, 0.94f) to Color(0xFF7BE8B7),
+        1.00f to Color(0xFF56CCF2),
+        start = Offset(0f, h * 0.08f),
+        end = Offset(w, h * 0.92f)
+    )
+}
+
+/**
+ * 8-card auto-assigned material deck adapted strictly SDR for round Wear OS OLED cards.
+ * Reads [tiltProvider] strictly in the draw phase so sensor ticks never recompose scrolling lists.
  */
 @Composable
 fun Modifier.watchCardMaterialFinish(
     material: SharedCardMaterial,
-    tilt: Offset,
+    tilt: Offset = Offset.Zero,
+    tiltProvider: (() -> Offset)? = null,
     cornerRadius: Dp = 22.dp,
     strength: Float = 0.92f,
     addHeroRimCatchlight: Boolean = false
@@ -243,6 +268,10 @@ fun Modifier.watchCardMaterialFinish(
     val shaderSource = when (material) {
         SharedCardMaterial.MEDALLION_DOME -> SharedOpticalShaders.MEDALLION_DOME_AGSL
         SharedCardMaterial.PRISM_GLASS -> SharedOpticalShaders.PRISM_GLASS_AGSL
+        SharedCardMaterial.CHROMATIC_LETTERS -> SharedOpticalShaders.SOFT_SATIN_AGSL
+        SharedCardMaterial.RADIAL_SUNBURST -> SharedOpticalShaders.RADIAL_SUNBURST_AGSL
+        SharedCardMaterial.AURORA_SILK -> SharedOpticalShaders.AURORA_SILK_AGSL
+        SharedCardMaterial.HALFTONE_SHIMMER -> SharedOpticalShaders.HALFTONE_SHIMMER_AGSL
         SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.PRISMATIC_STEEL -> SharedOpticalShaders.IRIDESCENT_FOIL_AGSL
     }
     val shader = remember(material) {
@@ -255,18 +284,21 @@ fun Modifier.watchCardMaterialFinish(
     val brush = remember(shader) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) ShaderBrush(shader) else null
     }
+    val latestTiltProvider by rememberUpdatedState(tiltProvider)
+    val latestStaticTilt by rememberUpdatedState(tilt)
 
     return this.drawWithContent {
         drawContent()
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@drawWithContent
+        val currentTilt = latestTiltProvider?.invoke() ?: latestStaticTilt
         val r = cornerRadius.toPx().coerceAtMost(min(w, h) * 0.5f)
         val corner = CornerRadius(r, r)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && brush != null) {
             shader.setFloatUniform("iResolution", w, h)
-            shader.setFloatUniform("iTilt", tilt.x.coerceIn(-1f, 1f), tilt.y.coerceIn(-1f, 1f))
+            shader.setFloatUniform("iTilt", currentTilt.x.coerceIn(-1f, 1f), currentTilt.y.coerceIn(-1f, 1f))
             shader.setFloatUniform("uStrength", strength.coerceIn(0f, 1.2f))
             shader.setFloatUniform("uIsDark", 1f)
             if (material == SharedCardMaterial.STEEL_LETTERS) {
@@ -276,7 +308,7 @@ fun Modifier.watchCardMaterialFinish(
             }
             drawRoundRect(brush = brush, cornerRadius = corner)
         } else {
-            val shift = tilt.x * 0.35f + tilt.y * 0.25f
+            val shift = currentTilt.x * 0.35f + currentTilt.y * 0.25f
             when (material) {
                 SharedCardMaterial.STEEL_LETTERS -> {
                     drawRoundRect(
@@ -294,8 +326,8 @@ fun Modifier.watchCardMaterialFinish(
                     )
                 }
                 SharedCardMaterial.MEDALLION_DOME -> {
-                    val cx = w * (0.68f + tilt.x * 0.06f)
-                    val cy = h * (0.52f + tilt.y * 0.06f)
+                    val cx = w * (0.68f + currentTilt.x * 0.06f)
+                    val cy = h * (0.52f + currentTilt.y * 0.06f)
                     val maxR = min(w, h) * 0.85f
                     val ringStep = (maxR / 4f).coerceAtLeast(8f)
                     for (ring in 1..4) {
@@ -306,7 +338,7 @@ fun Modifier.watchCardMaterialFinish(
                             val dx = cx + cos(a) * rr
                             val dy = cy + sin(a) * rr
                             if (dx in -4f..(w + 4f) && dy in -4f..(h + 4f)) {
-                                val hue = ((ring * 34f + i * 16f + tilt.x * 60f) % 360f + 360f) % 360f
+                                val hue = ((ring * 34f + i * 16f + currentTilt.x * 60f) % 360f + 360f) % 360f
                                 val col = Color.hsv(hue, 0.34f, 0.96f).copy(alpha = 0.18f * strength)
                                 drawCircle(color = col, radius = ringStep * 0.24f, center = Offset(dx, dy))
                             }
@@ -345,19 +377,84 @@ fun Modifier.watchCardMaterialFinish(
                         cornerRadius = corner
                     )
                 }
+                SharedCardMaterial.CHROMATIC_LETTERS -> {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.13f * strength),
+                                Color.Transparent
+                            ),
+                            start = Offset(w * (0.10f + shift), 0f),
+                            end = Offset(w * (0.90f + shift), h)
+                        ),
+                        cornerRadius = corner
+                    )
+                }
+                SharedCardMaterial.RADIAL_SUNBURST -> {
+                    drawRoundRect(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.04f * strength),
+                                Color(0xFFD8D0FF).copy(alpha = 0.24f * strength),
+                                Color.White.copy(alpha = 0.04f * strength),
+                                Color(0xFFFFD8C8).copy(alpha = 0.24f * strength),
+                                Color.White.copy(alpha = 0.04f * strength)
+                            ),
+                            center = Offset(w * (0.68f + currentTilt.x * 0.05f), h * (0.52f + currentTilt.y * 0.05f))
+                        ),
+                        cornerRadius = corner
+                    )
+                }
+                SharedCardMaterial.AURORA_SILK -> {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF94E6FA).copy(alpha = 0.18f * strength),
+                                Color(0xFFD6B8FF).copy(alpha = 0.20f * strength),
+                                Color(0xFFFFC8DC).copy(alpha = 0.18f * strength),
+                                Color(0xFFAEF5D6).copy(alpha = 0.18f * strength)
+                            ),
+                            start = Offset(0f, h * (0.25f + currentTilt.y * 0.2f)),
+                            end = Offset(w, h * (0.75f - currentTilt.y * 0.2f))
+                        ),
+                        cornerRadius = corner
+                    )
+                }
+                SharedCardMaterial.HALFTONE_SHIMMER -> {
+                    val step = 12.dp.toPx().coerceAtLeast(8f)
+                    val waveCenter = 0.5f + shift * 0.4f
+                    var y = step * 0.5f
+                    while (y < h) {
+                        var x = step * 0.5f
+                        while (x < w) {
+                            val t = ((x / w) * 0.7f + (y / h) * 0.3f) - waveCenter
+                            val wave = (1f - (t * t * 6f).coerceIn(0f, 1f))
+                            if (wave > 0.1f) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.22f * wave * strength),
+                                    radius = (1.3f + wave * 1.4f).dp.toPx(),
+                                    center = Offset(x, y)
+                                )
+                            }
+                            x += step
+                        }
+                        y += step
+                    }
+                }
             }
         }
-        val bevelColors = if (addHeroRimCatchlight || material == SharedCardMaterial.PRISM_GLASS) {
+        val bevelColors = if (addHeroRimCatchlight || material == SharedCardMaterial.PRISM_GLASS || material == SharedCardMaterial.AURORA_SILK) {
             listOf(
-                Color(0xFF9CD8FF).copy(alpha = 0.36f),
-                Color.White.copy(alpha = 0.42f),
-                Color(0xFFFFC1B0).copy(alpha = 0.26f),
+                Color(0xFF9CD8FF).copy(alpha = 0.34f),
+                Color.White.copy(alpha = 0.40f),
+                Color(0xFFFFC1B0).copy(alpha = 0.24f),
                 Color.Transparent
             )
         } else {
             listOf(
-                Color.White.copy(alpha = 0.38f),
-                Color.White.copy(alpha = 0.05f),
+                Color.White.copy(alpha = 0.32f),
+                Color.White.copy(alpha = 0.04f),
                 Color.Transparent
             )
         }
@@ -368,7 +465,7 @@ fun Modifier.watchCardMaterialFinish(
                 end = Offset(w, h)
             ),
             cornerRadius = corner,
-            style = Stroke(width = 0.9.dp.toPx())
+            style = Stroke(width = 0.85.dp.toPx())
         )
     }
 }
@@ -601,6 +698,7 @@ private fun buildPaddedWatchSilhouette(wPx: Int, cardHPx: Int, headPx: Int, rPx:
     val h = cardHPx.coerceIn(24, 256)
     val head = headPx.coerceIn(0, 192)
     val bmp = Bitmap.createBitmap(w, h + head, Bitmap.Config.ARGB_8888)
+    // Purely transparent bitmap except the softly rounded card silhouette (no dark slab around it).
     val canvas = Canvas(bmp)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb }
     val r = rPx.coerceAtMost(min(w, h) * 0.5f)

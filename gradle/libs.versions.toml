@@ -59,6 +59,7 @@ concurrentFutures = "1.2.0"
 playServicesWearable = "19.0.0"
 kotlinxCoroutinesPlayServices = "1.10.2"
 appfunctions = "1.0.0-alpha08"
+biometric = "1.1.0"
 
 
 [libraries]
@@ -140,6 +141,7 @@ mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", versio
 androidx-appfunctions = { group = "androidx.appfunctions", name = "appfunctions", version.ref = "appfunctions" }
 androidx-appfunctions-service = { group = "androidx.appfunctions", name = "appfunctions-service", version.ref = "appfunctions" }
 androidx-appfunctions-compiler = { group = "androidx.appfunctions", name = "appfunctions-compiler", version.ref = "appfunctions" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 
 
 [plugins]

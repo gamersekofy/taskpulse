@@ -17,6 +17,7 @@ import com.example.wear.data.WatchPreferencesStore
 import com.example.wear.data.WatchSyncCoordinator
 import com.example.wear.data.WatchThemeColorPreset
 import com.example.wear.data.WatchUserPreferences
+import com.example.wear.security.WatchProjectLockController
 import com.example.wear.ui.components.WatchParticleKind
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +38,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
     val events: SharedFlow<String> = coordinator.events
     val isRefreshing: StateFlow<Boolean> = coordinator.isRefreshing
     val userPreferences: StateFlow<WatchUserPreferences> = preferencesStore.preferences
+    val projectLockController = WatchProjectLockController()
 
     private val _particleEvents = MutableSharedFlow<WatchParticleKind>(extraBufferCapacity = 8)
     val particleEvents: SharedFlow<WatchParticleKind> = _particleEvents.asSharedFlow()
@@ -211,8 +213,19 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         description: String,
         colorKey: String,
         iconKey: String,
-        deadlineMillis: Long
-    ) = coordinator.saveProject(existingProjectId, name, description, colorKey, iconKey, deadlineMillis)
+        deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean = false,
+        protectedProject: Boolean = false
+    ) = coordinator.saveProject(
+        existingProjectId = existingProjectId,
+        name = name,
+        description = description,
+        colorKey = colorKey,
+        iconKey = iconKey,
+        deadlineMillis = deadlineMillis,
+        autoDeleteOnComplete = autoDeleteOnComplete,
+        protectedProject = protectedProject
+    )
 
     fun setProjectArchived(projectId: String, archived: Boolean) {
         val project = dashboardData.value.projectFor(projectId) ?: return

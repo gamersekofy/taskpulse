@@ -87,7 +87,9 @@ class TaskPulseRepository(
         description: String,
         color: ProjectColor,
         icon: ProjectIcon,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean = false,
+        protectedProject: Boolean = false
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/projects"
         return try {
@@ -107,6 +109,8 @@ class TaskPulseRepository(
                 "iconKey" to icon.name,
                 "deadlineMillis" to safeDeadline,
                 "archived" to false,
+                "autoDeleteOnComplete" to autoDeleteOnComplete,
+                "protectedProject" to protectedProject,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -126,7 +130,9 @@ class TaskPulseRepository(
         description: String,
         color: ProjectColor,
         icon: ProjectIcon,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean = false,
+        protectedProject: Boolean = false
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/projects/$projectId"
         return try {
@@ -145,6 +151,8 @@ class TaskPulseRepository(
                     "colorKey" to color.name,
                     "iconKey" to icon.name,
                     "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
+                    "autoDeleteOnComplete" to autoDeleteOnComplete,
+                    "protectedProject" to protectedProject,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -221,7 +229,8 @@ class TaskPulseRepository(
         recurrenceMaxCount: Long = 0L,
         recurrenceEndAfterDays: Long = 0L,
         recurrenceEndAnchorMillis: Long = 0L,
-        enableDndDuringFocus: Boolean = false
+        enableDndDuringFocus: Boolean = false,
+        publicName: String = ""
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems"
         return try {
@@ -289,6 +298,9 @@ class TaskPulseRepository(
                 "recurrenceEndAnchorMillis" to safeAnchorMillis,
                 "recurrenceSeriesFinished" to false,
                 "enableDndDuringFocus" to enableDndDuringFocus,
+                "publicName" to publicName.ifBlank {
+                    com.example.shared.PublicAliasGenerator.generate(seed = "${docRef.id}_$trimmedTitle")
+                }.take(40),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )

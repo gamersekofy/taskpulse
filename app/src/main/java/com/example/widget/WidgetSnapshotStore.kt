@@ -17,6 +17,7 @@ import com.example.data.WorkPriority
 import com.example.data.WorkStatus
 import com.example.data.toShared
 import com.example.settings.AppPreferencesStore
+import com.example.shared.PublicAliasGenerator
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
@@ -312,10 +313,15 @@ object WidgetSnapshotCodec {
         nowMillis: Long
     ): WidgetFocusItemSnapshot {
         val snap = item.computePomodoroSnapshot(nowMillis)
+        val safeTitle = PublicAliasGenerator.displayTitle(
+            item = item.toShared(),
+            project = project?.toShared(),
+            unlockedProjectIds = emptySet()
+        )
         return WidgetFocusItemSnapshot(
             id = item.id,
-            title = item.title,
-            projectName = project?.name?.ifBlank { "Inbox" } ?: "Inbox",
+            title = safeTitle,
+            projectName = if (project?.protectedProject == true) "Protected" else project?.name?.ifBlank { "Inbox" } ?: "Inbox",
             projectColorKey = project?.colorKey ?: ProjectColor.CORAL.name,
             status = item.statusEnum.name,
             phase = snap.currentPhase.name,

@@ -246,6 +246,8 @@ data class Project(
     val iconKey: String = ProjectIcon.ROCKET.name,
     val deadlineMillis: Long = 0L,
     val archived: Boolean = false,
+    val autoDeleteOnComplete: Boolean = false,
+    val protectedProject: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -287,6 +289,7 @@ data class WorkItem(
     val recurrenceEndAnchorMillis: Long = 0L,
     val recurrenceSeriesFinished: Boolean = false,
     val enableDndDuringFocus: Boolean = false,
+    val publicName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -446,6 +449,8 @@ fun Project.toShared(): SharedProject = SharedProject(
     iconKey = iconKey,
     deadlineMillis = deadlineMillis,
     archived = archived,
+    autoDeleteOnComplete = autoDeleteOnComplete,
+    protectedProject = protectedProject,
     createdAtMillis = createdAt?.toDate()?.time ?: 0L,
     updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
 )
@@ -481,6 +486,8 @@ fun WorkItem.toShared(): SharedWorkItem = SharedWorkItem(
     recurrenceEndAfterDays = recurrenceEndAfterDays,
     recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
     recurrenceSeriesFinished = recurrenceSeriesFinished,
+    enableDndDuringFocus = enableDndDuringFocus,
+    publicName = publicName,
     createdAtMillis = createdAt?.toDate()?.time ?: 0L,
     updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
 )

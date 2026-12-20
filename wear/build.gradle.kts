@@ -15,8 +15,8 @@ android {
     applicationId = "com.miaucorp.taskpulse"
     minSdk = 30
     targetSdk = 36
-    versionCode = 360010028
-    versionName = "5.9-wear"
+    versionCode = 360010029
+    versionName = "5.10-wear"
   }
 
   signingConfigs {
@@ -129,6 +129,7 @@ dependencies {
   implementation(libs.firebase.auth)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
+  implementation(libs.androidx.biometric)
   implementation(libs.googleid)
 
   implementation(libs.kotlinx.coroutines.android)

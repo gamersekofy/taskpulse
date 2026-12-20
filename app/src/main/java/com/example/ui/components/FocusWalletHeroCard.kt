@@ -147,12 +147,13 @@ fun FocusWalletHeroCard(
     val isOvertime = isActiveOrPaused && snap.overtimeSeconds > 0L
     val elapsedWork = item.liveElapsedSeconds(nowMillis)
 
-    val baseStyleIdx = remember(focusCandidates, item.id) {
-        walletCardStyleIndexFor(focusCandidates, item)
+    val rawStyleIdx = remember(focusCandidates, item.id) {
+        walletRawCardStyleIndexFor(focusCandidates, item)
     }
+    val baseStyleIdx = remember(rawStyleIdx) { walletCardStyleIndex(rawStyleIdx) }
     val baseStyle = WalletCardStyles[baseStyleIdx]
-    val heroMaterial = remember(baseStyleIdx) {
-        SharedCardMaterial.forCardStyleIndex(baseStyleIdx)
+    val heroMaterial = remember(rawStyleIdx) {
+        SharedCardMaterial.forCardStyleIndex(rawStyleIdx)
     }
     val targetBg = if (isBreak) {
         lerp(baseStyle.background, if (darkTheme) WalletBreakTintDark else WalletBreakTintLight, 0.34f)
@@ -233,6 +234,8 @@ fun FocusWalletHeroCard(
                 // Decorative cut-off display typography watermark matching FocusTaskWalletOverlay.
                 // Cleared from semantics so TalkBack and onNodeWithText read the crisp title once.
                 val watermarkAlpha = when {
+                    foilEnabled && heroMaterial.hasChromaticLetters && isActiveOrPaused -> 0.54f
+                    foilEnabled && heroMaterial.hasChromaticLetters -> 0.88f
                     foilEnabled && heroMaterial.hasSteelLetters && isActiveOrPaused -> 0.14f
                     foilEnabled && heroMaterial.hasSteelLetters -> 0.19f
                     foilEnabled && isActiveOrPaused -> 0.058f
@@ -249,8 +252,16 @@ fun FocusWalletHeroCard(
                 )
                 Text(
                     text = item.title,
-                    style = if (foilEnabled && heroMaterial.hasSteelLetters) {
-                        watermarkBaseStyle.copy(
+                    style = when {
+                        foilEnabled && heroMaterial.hasChromaticLetters -> watermarkBaseStyle.copy(
+                            brush = buildChromaticLetterBrush(
+                                tilt = foilTilt,
+                                widthPx = 920f,
+                                heightPx = 260f
+                            ),
+                            alpha = watermarkAlpha
+                        )
+                        foilEnabled && heroMaterial.hasSteelLetters -> watermarkBaseStyle.copy(
                             brush = buildSteelLetterBrush(
                                 baseColor = cardInk,
                                 tilt = foilTilt,
@@ -259,8 +270,7 @@ fun FocusWalletHeroCard(
                             ),
                             alpha = watermarkAlpha
                         )
-                    } else {
-                        watermarkBaseStyle.copy(color = cardInk.copy(alpha = watermarkAlpha))
+                        else -> watermarkBaseStyle.copy(color = cardInk.copy(alpha = watermarkAlpha))
                     },
                     maxLines = 1,
                     softWrap = false,
@@ -709,11 +719,13 @@ fun FocusWalletHeroCard(
         // full-screen FocusTaskWalletOverlay.
         if (peekCandidates.isNotEmpty()) {
             val frontCandidate = peekCandidates.first()
-            val frontStyleIdx = walletCardStyleIndexFor(focusCandidates, frontCandidate)
+            val frontRawStyleIdx = walletRawCardStyleIndexFor(focusCandidates, frontCandidate)
+            val frontStyleIdx = walletCardStyleIndex(frontRawStyleIdx)
             val frontStyle = WalletCardStyles[frontStyleIdx]
             val frontProject = data.projectFor(frontCandidate.projectId)
             val backCandidate = peekCandidates.getOrNull(1)
-            val backStyleIdx = backCandidate?.let { walletCardStyleIndexFor(focusCandidates, it) }
+            val backRawStyleIdx = backCandidate?.let { walletRawCardStyleIndexFor(focusCandidates, it) }
+            val backStyleIdx = backRawStyleIdx?.let { walletCardStyleIndex(it) }
             val backStyle = backStyleIdx?.let { WalletCardStyles[it] }
             val stackInteraction = remember { MutableInteractionSource() }
             val isStackHovered by stackInteraction.collectIsHoveredAsState()
@@ -774,7 +786,7 @@ fun FocusWalletHeroCard(
                                 translationY = hoverPeekFactor * 4.dp.toPx()
                             }
                             .cardMaterialFinish(
-                                material = SharedCardMaterial.forCardStyleIndex(backStyleIdx),
+                                material = SharedCardMaterial.forCardStyleIndex(backRawStyleIdx ?: backStyleIdx),
                                 enabled = foilEnabled,
                                 tilt = foilTilt,
                                 cornerRadius = 24.dp,
@@ -798,7 +810,7 @@ fun FocusWalletHeroCard(
                             translationY = hoverPeekFactor * 2.5.dp.toPx()
                         }
                         .cardMaterialFinish(
-                            material = SharedCardMaterial.forCardStyleIndex(frontStyleIdx),
+                            material = SharedCardMaterial.forCardStyleIndex(frontRawStyleIdx),
                             enabled = foilEnabled,
                             tilt = foilTilt,
                             cornerRadius = 26.dp,

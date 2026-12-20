@@ -133,7 +133,9 @@ fun WatchProjectEditorScreen(
         description: String,
         colorKey: String,
         iconKey: String,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean,
+        protectedProject: Boolean
     ) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
@@ -146,6 +148,8 @@ fun WatchProjectEditorScreen(
     var colorKey by remember(existingProject?.id) { mutableStateOf(existingProject?.colorKey ?: WatchProjectColor.CORAL.name) }
     var iconKey by remember(existingProject?.id) { mutableStateOf(existingProject?.iconKey ?: WatchProjectIcon.ROCKET.name) }
     var deadlineMillis by remember(existingProject?.id) { mutableLongStateOf(existingProject?.deadlineMillis ?: 0L) }
+    var autoDeleteOnComplete by remember(existingProject?.id) { mutableStateOf(existingProject?.autoDeleteOnComplete ?: false) }
+    var protectedProject by remember(existingProject?.id) { mutableStateOf(existingProject?.protectedProject ?: false) }
     var showDeadlinePicker by remember(existingProject?.id) { mutableStateOf(false) }
     // Hoisted so the date step survives to the time step while the picker is shown.
     val deadlinePickerState = rememberWatchDateTimePickerState(initialMillis = deadlineMillis)
@@ -183,7 +187,15 @@ fun WatchProjectEditorScreen(
                 onClick = {
                     if (canSave) {
                         haptics.confirm()
-                        onSave(name.trim(), description.trim(), colorKey, iconKey, deadlineMillis)
+                        onSave(
+                            name.trim(),
+                            description.trim(),
+                            colorKey,
+                            iconKey,
+                            deadlineMillis,
+                            autoDeleteOnComplete,
+                            protectedProject
+                        )
                     }
                 },
                 modifier = Modifier
@@ -439,6 +451,40 @@ fun WatchProjectEditorScreen(
                         modifier = Modifier.padding(horizontal = 8.dp)
                     )
                 }
+            }
+
+            item(key = "pe_auto_delete") {
+                androidx.wear.compose.material3.SwitchButton(
+                    checked = autoDeleteOnComplete,
+                    onCheckedChange = {
+                        haptics.select()
+                        autoDeleteOnComplete = it
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_project_auto_delete_switch"),
+                    label = { Text("Delete on done", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("No history", maxLines = 1) }
+                )
+            }
+
+            item(key = "pe_protected") {
+                androidx.wear.compose.material3.SwitchButton(
+                    checked = protectedProject,
+                    onCheckedChange = {
+                        haptics.select()
+                        protectedProject = it
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_project_protected_switch"),
+                    label = { Text("Lock project", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Uses watch lock", maxLines = 1) }
+                )
             }
         }
     }

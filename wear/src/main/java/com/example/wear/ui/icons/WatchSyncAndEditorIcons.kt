@@ -806,4 +806,39 @@ object WatchSyncAndEditorIcons {
             }
         }
     }
+
+    val Lock: ImageVector by lazy {
+        watchVectorIcon("Lock") {
+            fillPath {
+                moveTo(18.0f, 8.0f)
+                horizontalLineToRelative(-1.0f)
+                verticalLineTo(6.0f)
+                curveToRelative(0.0f, -2.76f, -2.24f, -5.0f, -5.0f, -5.0f)
+                reflectiveCurveTo(7.0f, 3.24f, 7.0f, 6.0f)
+                verticalLineToRelative(2.0f)
+                horizontalLineTo(6.0f)
+                curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                verticalLineToRelative(10.0f)
+                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                horizontalLineToRelative(12.0f)
+                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                verticalLineTo(10.0f)
+                curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                close()
+                moveTo(12.0f, 17.0f)
+                curveToRelative(-1.1f, 0.0f, -2.0f, -0.9f, -2.0f, -2.0f)
+                reflectiveCurveToRelative(0.9f, -2.0f, 2.0f, -2.0f)
+                reflectiveCurveToRelative(2.0f, 0.9f, 2.0f, 2.0f)
+                reflectiveCurveToRelative(-0.9f, 2.0f, -2.0f, 2.0f)
+                close()
+                moveTo(15.1f, 8.0f)
+                horizontalLineTo(8.9f)
+                verticalLineTo(6.0f)
+                curveToRelative(0.0f, -1.71f, 1.39f, -3.1f, 3.1f, -3.1f)
+                reflectiveCurveToRelative(3.1f, 1.39f, 3.1f, 3.1f)
+                verticalLineToRelative(2.0f)
+                close()
+            }
+        }
+    }
 }

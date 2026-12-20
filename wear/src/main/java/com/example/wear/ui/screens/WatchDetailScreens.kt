@@ -958,7 +958,8 @@ fun WatchWorkItemDetailScreen(
                             onContinueToday = { onContinueToday?.invoke(item) },
                             onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
                             onResetSession = { onResetSession(item) },
-                            showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                            showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                            collapsible = false
                         )
                     }
                 }

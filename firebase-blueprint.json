@@ -35,6 +35,14 @@
           "type": "boolean",
           "description": "Whether the project is archived."
         },
+        "autoDeleteOnComplete": {
+          "type": "boolean",
+          "description": "Optional flag (default false) to permanently delete completed tasks after the undo toast."
+        },
+        "protectedProject": {
+          "type": "boolean",
+          "description": "Optional flag (default false) requiring device lock to view/edit project tasks outside public aliases."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -186,6 +194,10 @@
         "enableDndDuringFocus": {
           "type": "boolean",
           "description": "Optional flag (default false) to enable TaskPulse Focus Do Not Disturb during active work periods only."
+        },
+        "publicName": {
+          "type": "string",
+          "description": "Optional neutral alias shown outside an unlocked protected project (0-40 characters)."
         },
         "createdAt": {
           "type": "string",

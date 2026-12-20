@@ -790,17 +790,36 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             type = WearCommandType.COMPLETE_SESSION,
             itemId = item.id
         )
+        val owningProject = _dashboardData.value.projectFor(item.projectId)
         publishLiveTimerToPhone(null, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.completeWorkSession(item, now)
                 .onSuccess { rolledOver ->
-                    _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
+                    val shouldAutoDelete = !rolledOver && owningProject?.autoDeleteOnComplete == true
+                    if (shouldAutoDelete) {
+                        _events.tryEmit("Completed — removing soon")
+                        scope.launch {
+                            kotlinx.coroutines.delay(6_000L)
+                            firestoreRepo.deleteWorkItem(item.id)
+                        }
+                    } else {
+                        _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
+                    }
                 }
                 .onFailure { enqueueOrWarn(cmd, it.message) }
         } else {
             val rolledOver = applyOptimisticComplete(item.id, now)
             sendOrQueueCommand(cmd)
-            _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
+            val shouldAutoDelete = !rolledOver && owningProject?.autoDeleteOnComplete == true
+            if (shouldAutoDelete) {
+                _events.tryEmit("Completed — removing soon")
+                scope.launch {
+                    kotlinx.coroutines.delay(6_000L)
+                    deleteWorkItemAwait(item)
+                }
+            } else {
+                _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
+            }
         }
     }
 
@@ -969,12 +988,22 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             itemId = item.id,
             progressPercent = clamped
         )
+        val owningProject = _dashboardData.value.projectFor(item.projectId)
         scope.launch {
             val now = System.currentTimeMillis()
             if (getOrInitAuth().currentUser != null) {
                 firestoreRepo.updateProgressPercent(item, clamped)
                     .onSuccess { rolledOver ->
-                        if (rolledOver) _events.tryEmit("Rolled to next occurrence")
+                        val shouldAutoDelete = clamped >= 100L && !rolledOver && owningProject?.autoDeleteOnComplete == true
+                        if (shouldAutoDelete) {
+                            _events.tryEmit("Completed — removing soon")
+                            scope.launch {
+                                kotlinx.coroutines.delay(6_000L)
+                                firestoreRepo.deleteWorkItem(item.id)
+                            }
+                        } else if (rolledOver) {
+                            _events.tryEmit("Rolled to next occurrence")
+                        }
                     }
                     .onFailure { enqueueOrWarn(cmd, it.message) }
             } else {
@@ -989,7 +1018,16 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     })
                 }
                 sendOrQueueCommand(cmd)
-                if (rolledOver) _events.tryEmit("Rolled to next occurrence")
+                val shouldAutoDelete = clamped >= 100L && !rolledOver && owningProject?.autoDeleteOnComplete == true
+                if (shouldAutoDelete) {
+                    _events.tryEmit("Completed — removing soon")
+                    scope.launch {
+                        kotlinx.coroutines.delay(6_000L)
+                        deleteWorkItemAwait(item)
+                    }
+                } else if (rolledOver) {
+                    _events.tryEmit("Rolled to next occurrence")
+                }
             }
         }
     }
@@ -1077,14 +1115,33 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         description: String,
         colorKey: String,
         iconKey: String,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean = false,
+        protectedProject: Boolean = false
     ) {
         scope.launch {
             if (getOrInitAuth().currentUser != null) {
                 val res = if (existingProjectId.isNullOrBlank()) {
-                    firestoreRepo.createProject(name, description, colorKey, iconKey, deadlineMillis).map { }
+                    firestoreRepo.createProject(
+                        name = name,
+                        description = description,
+                        colorKey = colorKey,
+                        iconKey = iconKey,
+                        deadlineMillis = deadlineMillis,
+                        autoDeleteOnComplete = autoDeleteOnComplete,
+                        protectedProject = protectedProject
+                    ).map { }
                 } else {
-                    firestoreRepo.updateProject(existingProjectId, name, description, colorKey, iconKey, deadlineMillis)
+                    firestoreRepo.updateProject(
+                        projectId = existingProjectId,
+                        name = name,
+                        description = description,
+                        colorKey = colorKey,
+                        iconKey = iconKey,
+                        deadlineMillis = deadlineMillis,
+                        autoDeleteOnComplete = autoDeleteOnComplete,
+                        protectedProject = protectedProject
+                    )
                 }
                 res.onSuccess { _events.tryEmit(if (existingProjectId.isNullOrBlank()) "Project created" else "Project updated") }
                     .onFailure { _events.tryEmit(it.message ?: "Save failed") }
@@ -1097,7 +1154,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     description = description,
                     colorKey = colorKey,
                     iconKey = iconKey,
-                    deadlineMillis = deadlineMillis
+                    deadlineMillis = deadlineMillis,
+                    autoDeleteOnComplete = autoDeleteOnComplete,
+                    protectedProject = protectedProject
                 )
                 if (existingProjectId.isNullOrBlank()) {
                     val tempProj = SharedProject(
@@ -1108,13 +1167,25 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                         colorKey = colorKey,
                         iconKey = iconKey,
                         deadlineMillis = deadlineMillis,
+                        autoDeleteOnComplete = autoDeleteOnComplete,
+                        protectedProject = protectedProject,
                         createdAtMillis = System.currentTimeMillis()
                     )
                     updateLocalSnapshot { it.copy(projects = listOf(tempProj) + it.projects) }
                 } else {
                     updateLocalSnapshot { snap ->
                         snap.copy(projects = snap.projects.map {
-                            if (it.id == existingProjectId) it.copy(name = name, description = description, colorKey = colorKey, iconKey = iconKey, deadlineMillis = deadlineMillis) else it
+                            if (it.id == existingProjectId) {
+                                it.copy(
+                                    name = name,
+                                    description = description,
+                                    colorKey = colorKey,
+                                    iconKey = iconKey,
+                                    deadlineMillis = deadlineMillis,
+                                    autoDeleteOnComplete = autoDeleteOnComplete,
+                                    protectedProject = protectedProject
+                                )
+                            } else it
                         })
                     }
                 }

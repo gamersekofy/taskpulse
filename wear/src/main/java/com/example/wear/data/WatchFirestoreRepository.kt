@@ -2,6 +2,7 @@ package com.example.wear.data
 
 import android.content.Context
 import android.util.Log
+import com.example.shared.PublicAliasGenerator
 import com.example.shared.ScopedEditValidationResult
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
@@ -102,7 +103,9 @@ class WatchFirestoreRepository(
         description: String,
         colorKey: String,
         iconKey: String,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean = false,
+        protectedProject: Boolean = false
     ): Result<String> = runCatching {
         val uid = requireUserId()
         val trimmedName = name.trim().take(60)
@@ -117,6 +120,8 @@ class WatchFirestoreRepository(
                 "iconKey" to WatchProjectIcon.safeValueOf(iconKey).name,
                 "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
                 "archived" to false,
+                "autoDeleteOnComplete" to autoDeleteOnComplete,
+                "protectedProject" to protectedProject,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -130,7 +135,9 @@ class WatchFirestoreRepository(
         description: String,
         colorKey: String,
         iconKey: String,
-        deadlineMillis: Long
+        deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean = false,
+        protectedProject: Boolean = false
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val trimmedName = name.trim().take(60)
@@ -143,6 +150,8 @@ class WatchFirestoreRepository(
                     "colorKey" to WatchProjectColor.safeValueOf(colorKey).name,
                     "iconKey" to WatchProjectIcon.safeValueOf(iconKey).name,
                     "deadlineMillis" to deadlineMillis.coerceAtLeast(0L),
+                    "autoDeleteOnComplete" to autoDeleteOnComplete,
+                    "protectedProject" to protectedProject,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -226,6 +235,7 @@ class WatchFirestoreRepository(
         } else 0L
 
         val docRef = db.collection("users").document(uid).collection("workItems").document()
+        val generatedPublicName = PublicAliasGenerator.generate(docRef.id)
         docRef.set(
             mapOf(
                 "userId" to uid,
@@ -257,6 +267,7 @@ class WatchFirestoreRepository(
                 "recurrenceEndAfterDays" to safeEndAfterDays,
                 "recurrenceEndAnchorMillis" to safeAnchorMillis,
                 "recurrenceSeriesFinished" to false,
+                "publicName" to generatedPublicName,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )

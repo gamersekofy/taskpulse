@@ -405,7 +405,9 @@ object PhoneWearSyncManager {
                     description = command.description,
                     color = ProjectColor.safeValueOf(command.colorKey),
                     icon = ProjectIcon.safeValueOf(command.iconKey),
-                    deadlineMillis = command.deadlineMillis
+                    deadlineMillis = command.deadlineMillis,
+                    autoDeleteOnComplete = command.autoDeleteOnComplete,
+                    protectedProject = command.protectedProject
                 )
             }
             WearCommandType.UPDATE_PROJECT -> {
@@ -416,7 +418,9 @@ object PhoneWearSyncManager {
                         description = command.description,
                         color = ProjectColor.safeValueOf(command.colorKey),
                         icon = ProjectIcon.safeValueOf(command.iconKey),
-                        deadlineMillis = command.deadlineMillis
+                        deadlineMillis = command.deadlineMillis,
+                        autoDeleteOnComplete = command.autoDeleteOnComplete,
+                        protectedProject = command.protectedProject
                     )
                 }
             }

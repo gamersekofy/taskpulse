@@ -76,13 +76,18 @@ internal val WatchWalletBreakTint = Color(0xFFB5EBD5)
 internal val WatchWalletBreakInk = Color(0xFF0A6847)
 internal val WatchWalletOvertimeInk = Color(0xFF9E1B1B)
 
-internal fun watchWalletCardStyleIndexFor(
+internal fun watchWalletRawStyleIndexFor(
     candidates: List<SharedWorkItem>,
     item: SharedWorkItem
 ): Int {
     val idx = candidates.indexOfFirst { it.id == item.id }
-    return if (idx >= 0) watchWalletCardStyleIndex(idx) else watchWalletCardStyleIndex(item.id.hashCode())
+    return if (idx >= 0) idx else item.id.hashCode()
 }
+
+internal fun watchWalletCardStyleIndexFor(
+    candidates: List<SharedWorkItem>,
+    item: SharedWorkItem
+): Int = watchWalletCardStyleIndex(watchWalletRawStyleIndexFor(candidates, item))
 
 internal fun watchWalletCardStyleFor(
     candidates: List<SharedWorkItem>,
@@ -118,16 +123,17 @@ internal fun WatchWalletHeroCard(
     val isBreak = isActiveOrPaused && staticSnap.currentPhase == "BREAK"
 
     val effects = LocalWatchVisualEffectsConfig.current
-    val foilTilt by rememberWatchFoilTiltState(
+    val foilTiltState = rememberWatchFoilTiltState(
         enabled = effects.iridescentFoil,
         reducedMotion = effects.reducedMotion,
         isAmbient = effects.isAmbient
     )
-    val baseStyleIdx = remember(focusCandidates, item.id) {
-        watchWalletCardStyleIndexFor(focusCandidates, item)
+    val rawStyleIdx = remember(focusCandidates, item.id) {
+        watchWalletRawStyleIndexFor(focusCandidates, item)
     }
+    val baseStyleIdx = remember(rawStyleIdx) { watchWalletCardStyleIndex(rawStyleIdx) }
     val baseStyle = WatchWalletCardStyles[baseStyleIdx]
-    val heroMaterial = remember(baseStyleIdx) { SharedCardMaterial.forCardStyleIndex(baseStyleIdx) }
+    val heroMaterial = remember(rawStyleIdx) { SharedCardMaterial.forCardStyleIndex(rawStyleIdx) }
     val foilEnabled = effects.iridescentFoil && !effects.isAmbient
     val cardBg by animateColorAsState(
         targetValue = if (isBreak) lerp(baseStyle.background, WatchWalletBreakTint, 0.34f) else baseStyle.background,
@@ -170,22 +176,22 @@ internal fun WatchWalletHeroCard(
             contentPadding = PaddingValues(0.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .zIndex(2f)
-                .watchCardTilt3d(maxDegrees = 3.2f, shape = cardShape)
-                .watchCardMaterialFinish(
-                    material = heroMaterial,
-                    tilt = foilTilt,
-                    cornerRadius = 24.dp,
-                    addHeroRimCatchlight = true
-                )
                 .testTag(if (isActiveOrPaused) "watch_active_wallet_card" else "watch_idle_hero_card")
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(cardShape)
+                    .watchCardMaterialFinish(
+                        material = heroMaterial,
+                        tiltProvider = { foilTiltState.value },
+                        cornerRadius = 24.dp,
+                        addHeroRimCatchlight = true
+                    )
             ) {
                 val watermarkAlpha = when {
+                    foilEnabled && heroMaterial.hasChromaticLetters && isActiveOrPaused -> 0.56f
+                    foilEnabled && heroMaterial.hasChromaticLetters -> 0.86f
                     foilEnabled && heroMaterial.hasSteelLetters && isActiveOrPaused -> 0.14f
                     foilEnabled && heroMaterial.hasSteelLetters -> 0.19f
                     foilEnabled && isActiveOrPaused -> 0.056f
@@ -201,18 +207,24 @@ internal fun WatchWalletHeroCard(
                 )
                 Text(
                     text = item.title,
-                    style = if (foilEnabled && heroMaterial.hasSteelLetters) {
-                        watermarkBaseStyle.copy(
-                            brush = buildWatchSteelLetterBrush(
-                                baseColor = cardInk,
-                                tilt = foilTilt,
+                    style = when {
+                        foilEnabled && heroMaterial.hasChromaticLetters -> watermarkBaseStyle.copy(
+                            brush = buildWatchChromaticLetterBrush(
                                 widthPx = 460f,
                                 heightPx = 160f
                             ),
                             alpha = watermarkAlpha
                         )
-                    } else {
-                        watermarkBaseStyle.copy(color = cardInk.copy(alpha = watermarkAlpha))
+                        foilEnabled && heroMaterial.hasSteelLetters -> watermarkBaseStyle.copy(
+                            brush = buildWatchSteelLetterBrush(
+                                baseColor = cardInk,
+                                tilt = androidx.compose.ui.geometry.Offset.Zero,
+                                widthPx = 460f,
+                                heightPx = 160f
+                            ),
+                            alpha = watermarkAlpha
+                        )
+                        else -> watermarkBaseStyle.copy(color = cardInk.copy(alpha = watermarkAlpha))
                     },
                     maxLines = 1,
                     softWrap = false,
@@ -436,37 +448,29 @@ internal fun WatchWalletHeroCard(
 
         if (peekCandidates.isNotEmpty()) {
             val nextCandidate = peekCandidates.first()
-            val nextStyleIdx = remember(focusCandidates, nextCandidate.id) {
-                watchWalletCardStyleIndexFor(focusCandidates, nextCandidate)
+            val nextRawStyleIdx = remember(focusCandidates, nextCandidate.id) {
+                watchWalletRawStyleIndexFor(focusCandidates, nextCandidate)
             }
+            val nextStyleIdx = remember(nextRawStyleIdx) { watchWalletCardStyleIndex(nextRawStyleIdx) }
             val nextStyle = WatchWalletCardStyles[nextStyleIdx]
-            val tuckPx = 14.dp
+            Spacer(Modifier.height(4.dp))
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.90f)
-                    .zIndex(1f)
-                    .layout { measurable, constraints ->
-                        val overlap = tuckPx.roundToPx()
-                        val placeable = measurable.measure(constraints)
-                        val height = (placeable.height - overlap).coerceAtLeast(1)
-                        layout(placeable.width, height) {
-                            placeable.placeRelative(0, -overlap)
-                        }
-                    }
-                    .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                    .fillMaxWidth(0.92f)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(16.dp))
                     .background(nextStyle.background)
                     .watchCardMaterialFinish(
-                        material = SharedCardMaterial.forCardStyleIndex(nextStyleIdx),
-                        tilt = foilTilt,
-                        cornerRadius = 18.dp,
-                        strength = 0.72f
+                        material = SharedCardMaterial.forCardStyleIndex(nextRawStyleIdx),
+                        tiltProvider = { foilTiltState.value },
+                        cornerRadius = 16.dp,
+                        strength = 0.68f
                     )
                     .border(
                         width = 1.dp,
                         color = nextStyle.ink.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
-                    .minimumInteractiveComponentSize()
                     .clickable(
                         role = Role.Button,
                         onClick = onSwitchTask
@@ -475,7 +479,7 @@ internal fun WatchWalletHeroCard(
                         contentDescription = "Switch task, ${focusCandidates.size} available"
                     }
                     .testTag("watch_hero_switch_button")
-                    .padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 7.dp)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

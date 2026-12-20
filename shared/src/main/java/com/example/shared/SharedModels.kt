@@ -41,6 +41,8 @@ data class SharedProject(
     val iconKey: String = "ROCKET",
     val deadlineMillis: Long = 0L,
     val archived: Boolean = false,
+    val autoDeleteOnComplete: Boolean = false,
+    val protectedProject: Boolean = false,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 )
@@ -76,6 +78,8 @@ data class SharedWorkItem(
     val recurrenceEndAfterDays: Long = 0L,
     val recurrenceEndAnchorMillis: Long = 0L,
     val recurrenceSeriesFinished: Boolean = false,
+    val enableDndDuringFocus: Boolean = false,
+    val publicName: String = "",
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 ) {

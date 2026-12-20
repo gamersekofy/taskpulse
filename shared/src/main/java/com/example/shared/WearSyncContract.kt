@@ -89,6 +89,9 @@ data class WearCommand(
     val recurrenceEndAfterDays: Long = 0L,
     val recurrenceEndAnchorMillis: Long = 0L,
     val archived: Boolean = false,
+    val autoDeleteOnComplete: Boolean = false,
+    val protectedProject: Boolean = false,
+    val publicName: String = "",
     val keepOverdueOnOriginalDate: Boolean = false,
     val hideOverdueInFocusSwitcher: Boolean = false,
     val hideOverdueInToday: Boolean = false,
@@ -120,6 +123,8 @@ object WearSyncCodec {
                             put("iconKey", p.iconKey)
                             put("deadlineMillis", p.deadlineMillis)
                             put("archived", p.archived)
+                            put("autoDeleteOnComplete", p.autoDeleteOnComplete)
+                            put("protectedProject", p.protectedProject)
                             put("createdAtMillis", p.createdAtMillis)
                             put("updatedAtMillis", p.updatedAtMillis)
                         }
@@ -160,6 +165,8 @@ object WearSyncCodec {
                             put("recurrenceEndAfterDays", w.recurrenceEndAfterDays)
                             put("recurrenceEndAnchorMillis", w.recurrenceEndAnchorMillis)
                             put("recurrenceSeriesFinished", w.recurrenceSeriesFinished)
+                            put("enableDndDuringFocus", w.enableDndDuringFocus)
+                            put("publicName", w.publicName)
                             put("createdAtMillis", w.createdAtMillis)
                             put("updatedAtMillis", w.updatedAtMillis)
                         }
@@ -188,6 +195,8 @@ object WearSyncCodec {
                             iconKey = obj.optString("iconKey", "ROCKET"),
                             deadlineMillis = obj.optLong("deadlineMillis", 0L),
                             archived = obj.optBoolean("archived", false),
+                            autoDeleteOnComplete = obj.optBoolean("autoDeleteOnComplete", false),
+                            protectedProject = obj.optBoolean("protectedProject", false),
                             createdAtMillis = obj.optLong("createdAtMillis", 0L),
                             updatedAtMillis = obj.optLong("updatedAtMillis", 0L)
                         )
@@ -232,6 +241,8 @@ object WearSyncCodec {
                             recurrenceEndAfterDays = obj.optLong("recurrenceEndAfterDays", 0L),
                             recurrenceEndAnchorMillis = obj.optLong("recurrenceEndAnchorMillis", 0L),
                             recurrenceSeriesFinished = obj.optBoolean("recurrenceSeriesFinished", false),
+                            enableDndDuringFocus = obj.optBoolean("enableDndDuringFocus", false),
+                            publicName = obj.optString("publicName", ""),
                             createdAtMillis = obj.optLong("createdAtMillis", 0L),
                             updatedAtMillis = obj.optLong("updatedAtMillis", 0L)
                         )
@@ -288,6 +299,9 @@ object WearSyncCodec {
             put("recurrenceEndAfterDays", cmd.recurrenceEndAfterDays)
             put("recurrenceEndAnchorMillis", cmd.recurrenceEndAnchorMillis)
             put("archived", cmd.archived)
+            put("autoDeleteOnComplete", cmd.autoDeleteOnComplete)
+            put("protectedProject", cmd.protectedProject)
+            put("publicName", cmd.publicName)
             put("keepOverdueOnOriginalDate", cmd.keepOverdueOnOriginalDate)
             put("hideOverdueInFocusSwitcher", cmd.hideOverdueInFocusSwitcher)
             put("hideOverdueInToday", cmd.hideOverdueInToday)
@@ -334,6 +348,9 @@ object WearSyncCodec {
                 recurrenceEndAfterDays = obj.optLong("recurrenceEndAfterDays", 0L),
                 recurrenceEndAnchorMillis = obj.optLong("recurrenceEndAnchorMillis", 0L),
                 archived = obj.optBoolean("archived", false),
+                autoDeleteOnComplete = obj.optBoolean("autoDeleteOnComplete", false),
+                protectedProject = obj.optBoolean("protectedProject", false),
+                publicName = obj.optString("publicName", ""),
                 keepOverdueOnOriginalDate = obj.optBoolean("keepOverdueOnOriginalDate", false),
                 hideOverdueInFocusSwitcher = obj.optBoolean("hideOverdueInFocusSwitcher", false),
                 hideOverdueInToday = obj.optBoolean("hideOverdueInToday", false),

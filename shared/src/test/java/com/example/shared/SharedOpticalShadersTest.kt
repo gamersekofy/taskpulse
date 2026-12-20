@@ -7,20 +7,28 @@ import org.junit.Test
 class SharedOpticalShadersTest {
 
     @Test
-    fun cardMaterial_alternatesAcrossFourCardDeckAndWrapsNegatives() {
+    fun cardMaterial_cyclesAcrossEightCardDeckAndWrapsNegatives() {
         assertEquals(SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.forCardStyleIndex(0))
         assertEquals(SharedCardMaterial.MEDALLION_DOME, SharedCardMaterial.forCardStyleIndex(1))
         assertEquals(SharedCardMaterial.PRISM_GLASS, SharedCardMaterial.forCardStyleIndex(2))
         assertEquals(SharedCardMaterial.PRISMATIC_STEEL, SharedCardMaterial.forCardStyleIndex(3))
+        assertEquals(SharedCardMaterial.CHROMATIC_LETTERS, SharedCardMaterial.forCardStyleIndex(4))
+        assertEquals(SharedCardMaterial.RADIAL_SUNBURST, SharedCardMaterial.forCardStyleIndex(5))
+        assertEquals(SharedCardMaterial.AURORA_SILK, SharedCardMaterial.forCardStyleIndex(6))
+        assertEquals(SharedCardMaterial.HALFTONE_SHIMMER, SharedCardMaterial.forCardStyleIndex(7))
 
-        assertEquals(SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.forCardStyleIndex(4))
-        assertEquals(SharedCardMaterial.PRISMATIC_STEEL, SharedCardMaterial.forCardStyleIndex(-1))
-        assertEquals(SharedCardMaterial.PRISM_GLASS, SharedCardMaterial.forCardStyleIndex(-2))
+        assertEquals(SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.forCardStyleIndex(8))
+        assertEquals(SharedCardMaterial.HALFTONE_SHIMMER, SharedCardMaterial.forCardStyleIndex(-1))
+        assertEquals(SharedCardMaterial.AURORA_SILK, SharedCardMaterial.forCardStyleIndex(-2))
 
         assertTrue(SharedCardMaterial.STEEL_LETTERS.hasSteelLetters)
         assertTrue(!SharedCardMaterial.MEDALLION_DOME.hasSteelLetters)
         assertTrue(!SharedCardMaterial.PRISM_GLASS.hasSteelLetters)
         assertTrue(SharedCardMaterial.PRISMATIC_STEEL.hasSteelLetters)
+        assertTrue(SharedCardMaterial.CHROMATIC_LETTERS.hasChromaticLetters)
+        assertTrue(!SharedCardMaterial.RADIAL_SUNBURST.hasChromaticLetters)
+        assertTrue(!SharedCardMaterial.AURORA_SILK.hasSteelLetters)
+        assertTrue(!SharedCardMaterial.HALFTONE_SHIMMER.hasSteelLetters)
     }
 
     @Test
@@ -92,6 +100,10 @@ class SharedOpticalShadersTest {
             SharedOpticalShaders.IRIDESCENT_FOIL_AGSL,
             SharedOpticalShaders.MEDALLION_DOME_AGSL,
             SharedOpticalShaders.PRISM_GLASS_AGSL,
+            SharedOpticalShaders.SOFT_SATIN_AGSL,
+            SharedOpticalShaders.RADIAL_SUNBURST_AGSL,
+            SharedOpticalShaders.AURORA_SILK_AGSL,
+            SharedOpticalShaders.HALFTONE_SHIMMER_AGSL,
             SharedOpticalShaders.PRISM_HALO_AGSL,
             SharedOpticalShaders.EMBER_DISSOLVE_AGSL,
             SharedOpticalShaders.BREATHING_FOCUS_ORB_AGSL
@@ -100,5 +112,6 @@ class SharedOpticalShadersTest {
             assertTrue(src.isNotBlank())
             assertTrue(src.contains("half4 main(float2 fragCoord)"))
         }
+        assertTrue(SharedOpticalShaders.MEDALLION_DOME_AGSL.contains("zero directional arrows"))
     }
 }

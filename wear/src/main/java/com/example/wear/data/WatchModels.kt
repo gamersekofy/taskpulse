@@ -98,6 +98,8 @@ data class FirestoreProjectDoc(
     val iconKey: String = "ROCKET",
     val deadlineMillis: Long = 0L,
     val archived: Boolean = false,
+    val autoDeleteOnComplete: Boolean = false,
+    val protectedProject: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -110,6 +112,8 @@ data class FirestoreProjectDoc(
         iconKey = iconKey,
         deadlineMillis = deadlineMillis,
         archived = archived,
+        autoDeleteOnComplete = autoDeleteOnComplete,
+        protectedProject = protectedProject,
         createdAtMillis = createdAt?.toDate()?.time ?: 0L,
         updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
     )
@@ -148,6 +152,7 @@ data class FirestoreWorkItemDoc(
     val recurrenceEndAfterDays: Long = 0L,
     val recurrenceEndAnchorMillis: Long = 0L,
     val recurrenceSeriesFinished: Boolean = false,
+    val publicName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -182,6 +187,7 @@ data class FirestoreWorkItemDoc(
         recurrenceEndAfterDays = recurrenceEndAfterDays,
         recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
         recurrenceSeriesFinished = recurrenceSeriesFinished,
+        publicName = publicName,
         createdAtMillis = createdAt?.toDate()?.time ?: 0L,
         updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
     )

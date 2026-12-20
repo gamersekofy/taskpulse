@@ -244,11 +244,31 @@ fun buildSteelLetterBrush(
 }
 
 /**
- * 4-card auto-assigned optical material deck driven by the single `Card finishes` toggle:
- * - Card 0: [SharedCardMaterial.STEEL_LETTERS] — satin anodized metal sheen (paired with steel letters)
- * - Card 1: [SharedCardMaterial.MEDALLION_DOME] — Apple Cash–inspired concentric disc dome with micro-arrows
- * - Card 2: [SharedCardMaterial.PRISM_GLASS] — crisp white core beam + restrained rainbow dispersion fringes
- * - Card 3: [SharedCardMaterial.PRISMATIC_STEEL] — vivid prismatic sheen (paired with steel letters)
+ * Shiny chromatic rainbow-chrome watermark typography brush for [SharedCardMaterial.CHROMATIC_LETTERS].
+ * Paired with the whisper-soft [SharedOpticalShaders.SOFT_SATIN_AGSL] card sheen so the letters shine.
+ */
+fun buildChromaticLetterBrush(
+    tilt: Offset = Offset.Zero,
+    widthPx: Float = 800f,
+    heightPx: Float = 260f
+): Brush {
+    val shift = (tilt.x * 0.34f + tilt.y * 0.20f).coerceIn(-0.38f, 0.38f)
+    val w = widthPx.coerceAtLeast(120f)
+    val h = heightPx.coerceAtLeast(60f)
+    return Brush.linearGradient(
+        0.00f to Color(0xFF47C5F6),
+        (0.20f + shift * 0.4f).coerceIn(0.06f, 0.36f) to Color(0xFF8B6BFF),
+        (0.42f + shift * 0.5f).coerceIn(0.24f, 0.58f) to Color(0xFFFF6FB1),
+        (0.64f + shift * 0.5f).coerceIn(0.46f, 0.78f) to Color(0xFFFFBC5E),
+        (0.84f + shift * 0.4f).coerceIn(0.68f, 0.94f) to Color(0xFF69E2AC),
+        1.00f to Color(0xFF47C5F6),
+        start = Offset(0f, h * 0.08f),
+        end = Offset(w, h * 0.92f)
+    )
+}
+
+/**
+ * 8-card auto-assigned optical material deck driven by the single `Card finishes` toggle.
  */
 @Composable
 fun Modifier.cardMaterialFinish(
@@ -279,6 +299,10 @@ fun Modifier.cardMaterialFinish(
     val shaderSource = when (material) {
         SharedCardMaterial.MEDALLION_DOME -> SharedOpticalShaders.MEDALLION_DOME_AGSL
         SharedCardMaterial.PRISM_GLASS -> SharedOpticalShaders.PRISM_GLASS_AGSL
+        SharedCardMaterial.CHROMATIC_LETTERS -> SharedOpticalShaders.SOFT_SATIN_AGSL
+        SharedCardMaterial.RADIAL_SUNBURST -> SharedOpticalShaders.RADIAL_SUNBURST_AGSL
+        SharedCardMaterial.AURORA_SILK -> SharedOpticalShaders.AURORA_SILK_AGSL
+        SharedCardMaterial.HALFTONE_SHIMMER -> SharedOpticalShaders.HALFTONE_SHIMMER_AGSL
         SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.PRISMATIC_STEEL -> SharedOpticalShaders.IRIDESCENT_FOIL_AGSL
     }
     val shader = remember(material) {
@@ -406,11 +430,76 @@ fun Modifier.cardMaterialFinish(
                             cornerRadius = corner
                         )
                     }
+                    SharedCardMaterial.CHROMATIC_LETTERS -> {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.14f * strength),
+                                    Color.Transparent
+                                ),
+                                start = Offset(w * (0.12f + shift), 0f),
+                                end = Offset(w * (0.88f + shift), h)
+                            ),
+                            cornerRadius = corner
+                        )
+                    }
+                    SharedCardMaterial.RADIAL_SUNBURST -> {
+                        drawRoundRect(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.04f * strength),
+                                    Color(0xFFD6CEFF).copy(alpha = 0.26f * strength),
+                                    Color.White.copy(alpha = 0.04f * strength),
+                                    Color(0xFFFFD8C8).copy(alpha = 0.26f * strength),
+                                    Color.White.copy(alpha = 0.04f * strength)
+                                ),
+                                center = Offset(w * (0.72f + combinedX * 0.05f), h * (0.54f + combinedY * 0.05f))
+                            ),
+                            cornerRadius = corner
+                        )
+                    }
+                    SharedCardMaterial.AURORA_SILK -> {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF94E6FA).copy(alpha = 0.20f * strength),
+                                    Color(0xFFD6B8FF).copy(alpha = 0.22f * strength),
+                                    Color(0xFFFFC8DC).copy(alpha = 0.20f * strength),
+                                    Color(0xFFAEF5D6).copy(alpha = 0.20f * strength)
+                                ),
+                                start = Offset(0f, h * (0.25f + combinedY * 0.2f)),
+                                end = Offset(w, h * (0.75f - combinedY * 0.2f))
+                            ),
+                            cornerRadius = corner
+                        )
+                    }
+                    SharedCardMaterial.HALFTONE_SHIMMER -> {
+                        val step = 14.dp.toPx().coerceAtLeast(10f)
+                        val waveCenter = 0.5f + shift * 0.4f
+                        var y = step * 0.5f
+                        while (y < h) {
+                            var x = step * 0.5f
+                            while (x < w) {
+                                val t = ((x / w) * 0.72f + (y / h) * 0.28f) - waveCenter
+                                val wave = (1f - (t * t * 6.5f).coerceIn(0f, 1f))
+                                if (wave > 0.1f) {
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = 0.24f * wave * strength),
+                                        radius = (1.5f + wave * 1.8f).dp.toPx(),
+                                        center = Offset(x, y)
+                                    )
+                                }
+                                x += step
+                            }
+                            y += step
+                        }
+                    }
                 }
             }
 
-            // Hairline metallic inner bevel ring (subtly prismatic on Focus hero).
-            val bevelColors = if (addHeroRimCatchlight || material == SharedCardMaterial.PRISM_GLASS) {
+            // Hairline metallic inner bevel ring (subtly prismatic on hero, prism glass, & aurora silk).
+            val bevelColors = if (addHeroRimCatchlight || material == SharedCardMaterial.PRISM_GLASS || material == SharedCardMaterial.AURORA_SILK) {
                 listOf(
                     Color(0xFF9CD8FF).copy(alpha = 0.42f),
                     Color.White.copy(alpha = 0.48f),
@@ -420,7 +509,7 @@ fun Modifier.cardMaterialFinish(
                 )
             } else {
                 listOf(
-                    Color.White.copy(alpha = if (material == SharedCardMaterial.PRISMATIC_STEEL) 0.44f else 0.36f),
+                    Color.White.copy(alpha = if (material == SharedCardMaterial.PRISMATIC_STEEL) 0.44f else 0.34f),
                     Color.White.copy(alpha = 0.06f),
                     Color.Black.copy(alpha = 0.08f)
                 )

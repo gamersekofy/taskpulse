@@ -17,8 +17,10 @@ import com.example.data.toShared
 import com.example.nlp.AiCoreTaskEnhancer
 import com.example.nlp.AiFocusCoaching
 import com.example.nlp.AiWorkloadInsight
+import com.example.security.ProjectLockController
 import com.example.shared.CompletionMilestone
 import com.example.shared.NlpProjectHeuristics
+import com.example.shared.PublicAliasGenerator
 import com.example.shared.ProjectItemSortOrder
 import com.example.shared.ProjectStatsCalculator
 import com.example.shared.SearchDueWindow
@@ -98,6 +100,13 @@ data class DashboardData(
             projects.firstOrNull { it.id == projectId }
                 ?: archivedProjects.firstOrNull { it.id == projectId }
         }
+
+    fun displayTitleFor(item: WorkItem, unlockedProjectIds: Set<String>): String =
+        PublicAliasGenerator.displayTitle(
+            item = item.toShared(),
+            project = projectFor(item.projectId)?.toShared(),
+            unlockedProjectIds = unlockedProjectIds
+        )
 }
 
 class TaskPulseViewModel(
@@ -110,6 +119,8 @@ class TaskPulseViewModel(
 
     private val _milestones = MutableSharedFlow<CompletionMilestone>(extraBufferCapacity = 8)
     val milestones: SharedFlow<CompletionMilestone> = _milestones.asSharedFlow()
+
+    val projectLockController = ProjectLockController()
 
     // Persistent UI navigation/filter/sort state across bottom-tab switches
     private val _selectedProjectId = MutableStateFlow<String?>(null)
@@ -465,6 +476,8 @@ class TaskPulseViewModel(
         _events.tryEmit(UiFeedbackEvent(message = message))
     }
 
+    private val pendingAutoDeleteJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+
     fun saveProject(
         existingProjectId: String?,
         name: String,
@@ -472,11 +485,21 @@ class TaskPulseViewModel(
         color: ProjectColor,
         icon: ProjectIcon,
         deadlineMillis: Long,
+        autoDeleteOnComplete: Boolean = false,
+        protectedProject: Boolean = false,
         onComplete: (String?) -> Unit = {}
     ) {
         viewModelScope.launch {
             if (existingProjectId.isNullOrBlank()) {
-                repository.createProject(name, description, color, icon, deadlineMillis)
+                repository.createProject(
+                    name = name,
+                    description = description,
+                    color = color,
+                    icon = icon,
+                    deadlineMillis = deadlineMillis,
+                    autoDeleteOnComplete = autoDeleteOnComplete,
+                    protectedProject = protectedProject
+                )
                     .onSuccess { newId ->
                         emitMessage("Project \"$name\" created")
                         onComplete(newId)
@@ -486,7 +509,16 @@ class TaskPulseViewModel(
                         onComplete(null)
                     }
             } else {
-                repository.updateProject(existingProjectId, name, description, color, icon, deadlineMillis)
+                repository.updateProject(
+                    projectId = existingProjectId,
+                    name = name,
+                    description = description,
+                    color = color,
+                    icon = icon,
+                    deadlineMillis = deadlineMillis,
+                    autoDeleteOnComplete = autoDeleteOnComplete,
+                    protectedProject = protectedProject
+                )
                     .onSuccess {
                         emitMessage("Project updated")
                         onComplete(existingProjectId)
@@ -803,14 +835,25 @@ class TaskPulseViewModel(
                         rolledOver = rolledOver,
                         nowMillis = nowMillis
                     )?.let { _milestones.tryEmit(it) }
+                    val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+                    val shouldAutoDelete = !rolledOver && owningProject?.autoDeleteOnComplete == true
                     val msg = when {
                         rolledOver -> {
                             val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
                             val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
                             "Rolled \"${item.title}\" to $dayLabel"
                         }
+                        shouldAutoDelete -> "Completed \"${item.title}\" — removing soon"
                         item.isRecurring -> "Series finished: \"${item.title}\""
                         else -> "Completed \"${item.title}\""
+                    }
+                    if (shouldAutoDelete) {
+                        pendingAutoDeleteJobs.remove(item.id)?.cancel()
+                        pendingAutoDeleteJobs[item.id] = viewModelScope.launch {
+                            kotlinx.coroutines.delay(6_000L)
+                            pendingAutoDeleteJobs.remove(item.id)
+                            repository.deleteWorkItem(item.id)
+                        }
                     }
                     _events.tryEmit(
                         UiFeedbackEvent(
@@ -825,6 +868,7 @@ class TaskPulseViewModel(
     }
 
     fun undoCompletion(previousItem: WorkItem) {
+        pendingAutoDeleteJobs.remove(previousItem.id)?.cancel()
         viewModelScope.launch {
             repository.restoreWorkItemSnapshot(previousItem)
                 .onSuccess { emitMessage("Undid completion for \"${previousItem.title}\"") }
@@ -908,10 +952,20 @@ class TaskPulseViewModel(
                             )
                         )
                     } else if (newPercent >= 100L) {
-                        val doneMsg = if (item.isRecurring) {
-                            "Series finished: \"${item.title}\""
-                        } else {
-                            "Completed \"${item.title}\""
+                        val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+                        val shouldAutoDelete = owningProject?.autoDeleteOnComplete == true
+                        val doneMsg = when {
+                            shouldAutoDelete -> "Completed \"${item.title}\" — removing soon"
+                            item.isRecurring -> "Series finished: \"${item.title}\""
+                            else -> "Completed \"${item.title}\""
+                        }
+                        if (shouldAutoDelete) {
+                            pendingAutoDeleteJobs.remove(item.id)?.cancel()
+                            pendingAutoDeleteJobs[item.id] = viewModelScope.launch {
+                                kotlinx.coroutines.delay(6_000L)
+                                pendingAutoDeleteJobs.remove(item.id)
+                                repository.deleteWorkItem(item.id)
+                            }
                         }
                         _events.tryEmit(
                             UiFeedbackEvent(

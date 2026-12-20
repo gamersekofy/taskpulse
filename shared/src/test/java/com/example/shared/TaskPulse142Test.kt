@@ -128,20 +128,27 @@ class TaskPulse142Test {
     }
 
     @Test
-    fun cardMaterialDeck_assignsFourDistinctMaterialsWithSteelOnCardsZeroAndThree() {
-        val deck = (0..3).map { SharedCardMaterial.forCardStyleIndex(it) }
+    fun cardMaterialDeck_assignsEightDistinctMaterialsWithSteelOnCardsZeroAndThree() {
+        val deck = (0..7).map { SharedCardMaterial.forCardStyleIndex(it) }
         assertEquals(
             listOf(
                 SharedCardMaterial.STEEL_LETTERS,
                 SharedCardMaterial.MEDALLION_DOME,
                 SharedCardMaterial.PRISM_GLASS,
-                SharedCardMaterial.PRISMATIC_STEEL
+                SharedCardMaterial.PRISMATIC_STEEL,
+                SharedCardMaterial.CHROMATIC_LETTERS,
+                SharedCardMaterial.RADIAL_SUNBURST,
+                SharedCardMaterial.AURORA_SILK,
+                SharedCardMaterial.HALFTONE_SHIMMER
             ),
             deck
         )
-        assertEquals(listOf(true, false, false, true), deck.map { it.hasSteelLetters })
-        assertEquals(SharedCardMaterial.PRISMATIC_STEEL, SharedCardMaterial.forCardStyleIndex(-1))
-        assertEquals(SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.forCardStyleIndex(4))
+        assertEquals(
+            listOf(true, false, false, true, false, false, false, false),
+            deck.map { it.hasSteelLetters }
+        )
+        assertEquals(SharedCardMaterial.HALFTONE_SHIMMER, SharedCardMaterial.forCardStyleIndex(-1))
+        assertEquals(SharedCardMaterial.STEEL_LETTERS, SharedCardMaterial.forCardStyleIndex(8))
     }
 
     @Test

@@ -5,7 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -58,9 +58,13 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.example.shared.ProjectItemSortOrder
+import com.example.shared.PublicAliasGenerator
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedWorkItem
 import com.example.shared.SharedWorkspaceFilter
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.Instant
 import java.time.ZoneId
 import com.example.wear.auth.WatchAuthHelper
@@ -158,7 +162,7 @@ private sealed interface WatchLaunchTarget {
     data class HomeTab(override val requestId: Long, val pageIndex: Int) : WatchLaunchTarget
 }
 
-class WatchMainActivity : ComponentActivity() {
+class WatchMainActivity : FragmentActivity() {
 
     private var isAmbientState by mutableStateOf(false)
     private var ambientTickMillisState by mutableLongStateOf(System.currentTimeMillis())
@@ -259,7 +263,46 @@ private fun WatchAppRoot(
     }
 
     val dashboardData by watchViewModel.dashboardData.collectAsStateWithLifecycle()
+    val unlockedProjectIds by watchViewModel.projectLockController.unlockedProjectIds.collectAsStateWithLifecycle()
+    val realWatchItemFor: (SharedWorkItem) -> SharedWorkItem = { candidate ->
+        dashboardData.workItems.firstOrNull { it.id == candidate.id }
+            ?: dashboardData.archivedWorkItems.firstOrNull { it.id == candidate.id }
+            ?: candidate
+    }
+    val maskWatchItemIfLocked: (SharedWorkItem) -> SharedWorkItem = { item ->
+        val proj = dashboardData.projectFor(item.projectId)
+        if (proj != null && PublicAliasGenerator.isProjectLocked(proj, unlockedProjectIds)) {
+            item.copy(
+                title = PublicAliasGenerator.displayTitle(
+                    item = item,
+                    project = proj,
+                    unlockedProjectIds = unlockedProjectIds
+                ),
+                notes = ""
+            )
+        } else {
+            item
+        }
+    }
+    val displayDashboardData = remember(dashboardData, unlockedProjectIds) {
+        dashboardData.copy(
+            workItems = dashboardData.workItems.map(maskWatchItemIfLocked),
+            activeRunningItem = dashboardData.activeRunningItem?.let(maskWatchItemIfLocked),
+            pausedItem = dashboardData.pausedItem?.let(maskWatchItemIfLocked)
+        )
+    }
     val userPreferences by watchViewModel.userPreferences.collectAsStateWithLifecycle()
+    val hostActivity = context as? FragmentActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                watchViewModel.projectLockController.lockAll()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val projectFilters by watchViewModel.projectFilters.collectAsStateWithLifecycle()
     val projectSortOrders by watchViewModel.projectSortOrders.collectAsStateWithLifecycle()
     val hideOverdueInToday by watchViewModel.hideOverdueInToday.collectAsStateWithLifecycle()
@@ -338,10 +381,24 @@ private fun WatchAppRoot(
     ) {
         if (activeItem != null && activeItem.statusEnum() == WatchWorkStatus.IN_PROGRESS) {
             serviceSyncedThisSession = true
+            val owningProject = dashboardData.projectFor(activeItem.projectId)
+            val isProtectedLocked = owningProject?.protectedProject == true && owningProject.id !in unlockedProjectIds
+            val notifItem = if (isProtectedLocked) {
+                activeItem.copy(
+                    title = PublicAliasGenerator.displayTitle(
+                        item = activeItem,
+                        project = owningProject,
+                        unlockedProjectIds = unlockedProjectIds
+                    )
+                )
+            } else {
+                activeItem
+            }
+            val notifProjectName = if (isProtectedLocked) "Protected" else dashboardData.projectNameFor(activeItem.projectId)
             WatchPomodoroForegroundService.syncActiveSession(
                 context = context,
-                item = activeItem,
-                projectName = dashboardData.projectNameFor(activeItem.projectId)
+                item = notifItem,
+                projectName = notifProjectName
             )
         } else if (serviceSyncedThisSession) {
             serviceSyncedThisSession = false
@@ -543,37 +600,37 @@ private fun WatchAppRoot(
                                     LazyPagerPage(page = page, pagerState = pagerState) {
                                         when (page) {
                                             0 -> WatchFocusPage(
-                                                data = dashboardData,
+                                                data = displayDashboardData,
                                                 isAmbient = isAmbient,
                                                 hasNotificationPermission = hasNotificationPermission,
                                                 selectedFocusCandidateId = selectedFocusCandidateId,
                                                 hideOverdueInFocusSwitcher = userPreferences.hideOverdueInFocusSwitcher,
                                                 onRequestNotificationPermission = requestNotificationPermission,
-                                                onStartSession = startFocusWithPermission,
+                                                onStartSession = { startFocusWithPermission(realWatchItemFor(it)) },
                                                 onPauseSession = {
                                                     haptics.select()
-                                                    watchViewModel.pauseSession(it)
+                                                    watchViewModel.pauseSession(realWatchItemFor(it))
                                                 },
-                                                onAdvancePhase = { watchViewModel.advancePhase(it) },
-                                                onCompleteSession = { watchViewModel.completeSession(it) },
+                                                onAdvancePhase = { watchViewModel.advancePhase(realWatchItemFor(it)) },
+                                                onCompleteSession = { watchViewModel.completeSession(realWatchItemFor(it)) },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onOpenAccount = { navController.navigate(WatchRoutes.ACCOUNT) },
                                                 onOpenFocusSwitcher = { navController.navigate(WatchRoutes.FOCUS_SWITCHER) },
-                                                onContinueToday = { watchViewModel.continueToday(it) },
-                                                onMoveToTomorrow = { watchViewModel.moveToTomorrow(it) },
-                                                onResetSession = { watchViewModel.resetSession(it) },
+                                                onContinueToday = { watchViewModel.continueToday(realWatchItemFor(it)) },
+                                                onMoveToTomorrow = { watchViewModel.moveToTomorrow(realWatchItemFor(it)) },
+                                                onResetSession = { watchViewModel.resetSession(realWatchItemFor(it)) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
 
                                             1 -> WatchTodayPage(
-                                                data = dashboardData,
+                                                data = displayDashboardData,
                                                 hideOverdue = hideOverdueInToday,
                                                 onToggleHideOverdue = {
                                                     watchViewModel.setHideOverdueInToday(!hideOverdueInToday)
                                                 },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                                onToggleFocus = toggleFocusWithPermission,
+                                                onToggleFocus = { toggleFocusWithPermission(realWatchItemFor(it)) },
                                                 onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
                                                 onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) },
                                                 isRefreshing = isRefreshing,
@@ -581,7 +638,7 @@ private fun WatchAppRoot(
                                             )
 
                                             2 -> WatchSchedulePage(
-                                                data = dashboardData,
+                                                data = displayDashboardData,
                                                 keepOverdueOnOriginalDate = userPreferences.keepOverdueOnOriginalDate,
                                                 pickedDateMillis = pickedScheduleDateMillis,
                                                 onConsumePickedDate = {
@@ -591,17 +648,30 @@ private fun WatchAppRoot(
                                                     navController.navigate(WatchRoutes.scheduleDatePicker(seedMillis))
                                                 },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                                onToggleFocus = toggleFocusWithPermission,
-                                                onContinueToday = { watchViewModel.continueToday(it) },
-                                                onMoveToTomorrow = { watchViewModel.moveToTomorrow(it) },
-                                                onResetSession = { watchViewModel.resetSession(it) },
+                                                onToggleFocus = { toggleFocusWithPermission(realWatchItemFor(it)) },
+                                                onContinueToday = { watchViewModel.continueToday(realWatchItemFor(it)) },
+                                                onMoveToTomorrow = { watchViewModel.moveToTomorrow(realWatchItemFor(it)) },
+                                                onResetSession = { watchViewModel.resetSession(realWatchItemFor(it)) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
 
                                             3 -> WatchProjectsPage(
                                                 data = dashboardData,
-                                                onOpenProject = { navController.navigate(WatchRoutes.projectDetail(it)) },
+                                                onOpenProject = { projId ->
+                                                    val proj = dashboardData.projectFor(projId)
+                                                    if (proj != null && proj.protectedProject && proj.id !in unlockedProjectIds && hostActivity != null) {
+                                                        watchViewModel.projectLockController.authenticateAndUnlock(
+                                                            activity = hostActivity,
+                                                            projectId = proj.id,
+                                                            title = "Unlock ${proj.name}",
+                                                            onUnlocked = { navController.navigate(WatchRoutes.projectDetail(projId)) },
+                                                            onError = { showBanner(it) }
+                                                        )
+                                                    } else {
+                                                        navController.navigate(WatchRoutes.projectDetail(projId))
+                                                    }
+                                                },
                                                 onOpenArchived = { navController.navigate(WatchRoutes.ARCHIVED_PROJECTS) },
                                                 onArchiveProject = { proj ->
                                                     watchViewModel.setProjectArchived(proj.id, archived = true)
@@ -612,12 +682,12 @@ private fun WatchAppRoot(
                                             )
 
                                             else -> WatchSearchPage(
-                                                data = dashboardData,
+                                                data = displayDashboardData,
                                                 searchFilter = searchFilter,
                                                 onUpdateSearchFilter = { watchViewModel.setSearchFilter(it) },
                                                 onClearSearchFilters = { watchViewModel.clearSearchFilters() },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                                                onToggleFocus = toggleFocusWithPermission,
+                                                onToggleFocus = { toggleFocusWithPermission(realWatchItemFor(it)) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
@@ -687,35 +757,60 @@ private fun WatchAppRoot(
                         val itemId = entry.arguments?.getString("itemId").orEmpty()
                         WatchWorkItemDetailScreen(
                             itemId = itemId,
-                            data = dashboardData,
+                            data = displayDashboardData,
                             isAmbient = isAmbient,
-                            onStartSession = startFocusWithPermission,
+                            onStartSession = { startFocusWithPermission(realWatchItemFor(it)) },
                             onPauseSession = {
                                 haptics.select()
-                                watchViewModel.pauseSession(it)
+                                watchViewModel.pauseSession(realWatchItemFor(it))
                             },
-                            onRewindPhase = { watchViewModel.rewindPhase(it) },
-                            onAdvancePhase = { watchViewModel.advancePhase(it) },
-                            onCompleteSession = { watchViewModel.completeSession(it) },
-                            onReopenItem = { watchViewModel.reopenWorkItem(it) },
-                            onPostponeItem = { watchViewModel.postponeWorkItem(it) },
-                            onDuplicateItem = { watchViewModel.duplicateWorkItem(it) },
+                            onRewindPhase = { watchViewModel.rewindPhase(realWatchItemFor(it)) },
+                            onAdvancePhase = { watchViewModel.advancePhase(realWatchItemFor(it)) },
+                            onCompleteSession = { watchViewModel.completeSession(realWatchItemFor(it)) },
+                            onReopenItem = { watchViewModel.reopenWorkItem(realWatchItemFor(it)) },
+                            onPostponeItem = { watchViewModel.postponeWorkItem(realWatchItemFor(it)) },
+                            onDuplicateItem = { watchViewModel.duplicateWorkItem(realWatchItemFor(it)) },
                             onOpenProgressStepper = { item ->
                                 navController.navigate(WatchRoutes.itemProgress(item.id))
                             },
                             onEditItem = { item ->
-                                navController.navigate(WatchRoutes.editItem(itemId = item.id, projectId = item.projectId))
+                                val real = realWatchItemFor(item)
+                                val proj = dashboardData.projectFor(real.projectId)
+                                if (proj != null && proj.protectedProject && proj.id !in unlockedProjectIds && hostActivity != null) {
+                                    watchViewModel.projectLockController.authenticateAndUnlock(
+                                        activity = hostActivity,
+                                        projectId = proj.id,
+                                        title = "Unlock ${proj.name}",
+                                        onUnlocked = {
+                                            navController.navigate(WatchRoutes.editItem(itemId = real.id, projectId = real.projectId))
+                                        },
+                                        onError = { showBanner(it) }
+                                    )
+                                } else {
+                                    navController.navigate(WatchRoutes.editItem(itemId = real.id, projectId = real.projectId))
+                                }
                             },
                             onDeleteItem = { item ->
-                                watchViewModel.deleteWorkItem(item)
+                                watchViewModel.deleteWorkItem(realWatchItemFor(item))
                                 navController.popBackStack()
                             },
                             onOpenProject = { projId ->
-                                navController.navigate(WatchRoutes.projectDetail(projId))
+                                val proj = dashboardData.projectFor(projId)
+                                if (proj != null && proj.protectedProject && proj.id !in unlockedProjectIds && hostActivity != null) {
+                                    watchViewModel.projectLockController.authenticateAndUnlock(
+                                        activity = hostActivity,
+                                        projectId = proj.id,
+                                        title = "Unlock ${proj.name}",
+                                        onUnlocked = { navController.navigate(WatchRoutes.projectDetail(projId)) },
+                                        onError = { showBanner(it) }
+                                    )
+                                } else {
+                                    navController.navigate(WatchRoutes.projectDetail(projId))
+                                }
                             },
-                            onContinueToday = { watchViewModel.continueToday(it) },
-                            onMoveToTomorrow = { watchViewModel.moveToTomorrow(it) },
-                            onResetSession = { watchViewModel.resetSession(it) },
+                            onContinueToday = { watchViewModel.continueToday(realWatchItemFor(it)) },
+                            onMoveToTomorrow = { watchViewModel.moveToTomorrow(realWatchItemFor(it)) },
+                            onResetSession = { watchViewModel.resetSession(realWatchItemFor(it)) },
                             mediaPlayerDetailView = userPreferences.mediaPlayerDetailView
                         )
                     }
@@ -747,8 +842,17 @@ private fun WatchAppRoot(
                         val existing = editId?.let { dashboardData.projectFor(it) }
                         WatchProjectEditorScreen(
                             existingProject = existing,
-                            onSave = { name, desc, colorKey, iconKey, deadlineMillis ->
-                                watchViewModel.saveProject(editId, name, desc, colorKey, iconKey, deadlineMillis)
+                            onSave = { name, desc, colorKey, iconKey, deadlineMillis, autoDelete, protectedProj ->
+                                watchViewModel.saveProject(
+                                    existingProjectId = editId,
+                                    name = name,
+                                    description = desc,
+                                    colorKey = colorKey,
+                                    iconKey = iconKey,
+                                    deadlineMillis = deadlineMillis,
+                                    autoDeleteOnComplete = autoDelete,
+                                    protectedProject = protectedProj
+                                )
                                 navController.popBackStack()
                             }
                         )
@@ -931,8 +1035,8 @@ private fun WatchAppRoot(
 
                     composable(WatchRoutes.FOCUS_SWITCHER) {
                         WatchFocusSwitcherScreen(
-                            data = dashboardData,
-                            selectedCandidateId = selectedFocusCandidateId ?: dashboardData.pausedItem?.id,
+                            data = displayDashboardData,
+                            selectedCandidateId = selectedFocusCandidateId ?: displayDashboardData.pausedItem?.id,
                             hideOverdueInFocusSwitcher = userPreferences.hideOverdueInFocusSwitcher,
                             onSelectCandidate = { item ->
                                 watchViewModel.selectFocusCandidate(item.id)

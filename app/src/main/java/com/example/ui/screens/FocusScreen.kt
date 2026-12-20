@@ -457,7 +457,8 @@ private fun FocusHeroSection(
                     onContinueToday = { onContinueToday?.invoke(heroItem) },
                     onMoveToTomorrow = { onMoveToTomorrow?.invoke(heroItem) },
                     onResetSession = { onResetSession(heroItem) },
-                    showDateActions = onContinueToday != null && onMoveToTomorrow != null
+                    showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                    testTagPrefix = "paused_hero_${heroItem.id}"
                 )
             }
         }

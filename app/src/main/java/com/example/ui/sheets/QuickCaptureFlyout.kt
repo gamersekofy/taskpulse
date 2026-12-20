@@ -142,6 +142,7 @@ import com.example.shared.NlpParsedTask
 import com.example.shared.NlpTokenCategory
 import com.example.shared.OfflineNlpTaskParser
 import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTimeFormatting
 import com.example.ui.DashboardData
 import com.example.ui.TimeFormatting
 import com.example.ui.components.LocalSheetFocusTracker
@@ -182,6 +183,7 @@ fun QuickCaptureFlyoutSheet(
     defaultBreakMinutes: Int,
     defaultWorkPeriods: Int,
     defaultProjectId: String? = null,
+    defaultDateIsToday: Boolean = false,
     onDismiss: () -> Unit,
     onQuickCreate: (parsed: NlpParsedTask, notes: String) -> Unit,
     onRefine: (WorkItemDraft) -> Unit
@@ -343,6 +345,7 @@ fun QuickCaptureFlyoutSheet(
                                 defaultBreakMinutes = defaultBreakMinutes,
                                 defaultWorkPeriods = defaultWorkPeriods,
                                 defaultProjectId = defaultProjectId,
+                                defaultDateIsToday = defaultDateIsToday,
                                 handleWindowEscape = true,
                                 onQuickCreate = { parsed, notes ->
                                     onQuickCreate(parsed, notes)
@@ -373,6 +376,7 @@ internal fun QuickCaptureFlyoutContent(
     defaultBreakMinutes: Int = 5,
     defaultWorkPeriods: Int = 2,
     defaultProjectId: String? = null,
+    defaultDateIsToday: Boolean = false,
     handleWindowEscape: Boolean = false,
     onQuickCreate: (parsed: NlpParsedTask, notes: String) -> Unit,
     onRefine: (WorkItemDraft) -> Unit,
@@ -388,9 +392,11 @@ internal fun QuickCaptureFlyoutContent(
     val keyboardController = LocalSoftwareKeyboardController.current
     val titleFocusRequester = remember { FocusRequester() }
 
-    var inputValue by remember { mutableStateOf(TextFieldValue("")) }
-    var notesText by remember { mutableStateOf("") }
-    var showNotesField by remember { mutableStateOf(false) }
+    var inputValue by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(""))
+    }
+    var notesText by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var showNotesField by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var isFocused by remember { mutableStateOf(false) }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
@@ -399,15 +405,23 @@ internal fun QuickCaptureFlyoutContent(
     var showAddedHint by remember { mutableStateOf(false) }
 
     // Fallback overrides only used when explicitly needed (e.g. caller defaultProjectId or >1y custom dates)
-    var fallbackProjectId by remember(defaultProjectId) { mutableStateOf(defaultProjectId) }
-    var manualScheduleFallbackMillis by remember { mutableStateOf<Long?>(null) }
-    var manualScheduleFallbackHasTime by remember { mutableStateOf(false) }
-    var manualDeadlineFallbackMillis by remember { mutableStateOf<Long?>(null) }
-    var manualDeadlineFallbackHasTime by remember { mutableStateOf(false) }
+    var fallbackProjectId by androidx.compose.runtime.saveable.rememberSaveable(defaultProjectId) {
+        mutableStateOf(defaultProjectId)
+    }
+    var manualScheduleFallbackMillis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
+    var manualScheduleFallbackHasTime by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var manualDeadlineFallbackMillis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
+    var manualDeadlineFallbackHasTime by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+
+    // Non-destructive NLP dismissal: keeps words like "today" intact in the text field when dismissed.
+    var scheduleDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var dismissedScheduleToken by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var deadlineDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var dismissedDeadlineToken by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
 
     // Unified single floating popup state (chips OR '#' mention picker) anchored ABOVE the composer
     var activeChipPopup by remember { mutableStateOf<QuickCapturePopup?>(null) }
-    var customPickerTarget by remember { mutableStateOf<String?>(null) } // "SCHEDULE" | "DEADLINE"
+    var customPickerTarget by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) } // "SCHEDULE" | "DEADLINE"
 
     LaunchedEffect(autoFocus) {
         if (autoFocus) {
@@ -471,17 +485,61 @@ internal fun QuickCaptureFlyoutContent(
         baseParsed.suggestedProjectName != null -> baseParsed.suggestedProjectName
         else -> null
     }
-    val resolvedScheduleMillis: Long = manualScheduleFallbackMillis ?: baseParsed.scheduledStartMillis
-    val resolvedScheduleHasTime: Boolean = if (manualScheduleFallbackMillis != null) {
-        manualScheduleFallbackHasTime
-    } else {
-        baseParsed.scheduleHasTime
+    val isScheduleTokenSuppressed = remember(
+        offlineParsed.highlightSpans,
+        rawInput,
+        scheduleDismissed,
+        dismissedScheduleToken
+    ) {
+        if (!scheduleDismissed) return@remember false
+        val token = dismissedScheduleToken ?: return@remember true
+        val matched = offlineParsed.highlightSpans.firstOrNull { it.category == NlpTokenCategory.SCHEDULE }
+            ?: return@remember true
+        val safeStart = matched.start.coerceIn(0, rawInput.length)
+        val safeEnd = matched.endExclusive.coerceIn(safeStart, rawInput.length)
+        rawInput.substring(safeStart, safeEnd).equals(token, ignoreCase = true)
     }
-    val resolvedDeadlineMillis: Long = manualDeadlineFallbackMillis ?: baseParsed.deadlineMillis
-    val resolvedDeadlineHasTime: Boolean = if (manualDeadlineFallbackMillis != null) {
-        manualDeadlineFallbackHasTime
-    } else {
-        baseParsed.deadlineHasTime
+
+    val isDeadlineTokenSuppressed = remember(
+        offlineParsed.highlightSpans,
+        rawInput,
+        deadlineDismissed,
+        dismissedDeadlineToken
+    ) {
+        if (!deadlineDismissed) return@remember false
+        val token = dismissedDeadlineToken ?: return@remember true
+        val matched = offlineParsed.highlightSpans.firstOrNull { it.category == NlpTokenCategory.DEADLINE }
+            ?: return@remember true
+        val safeStart = matched.start.coerceIn(0, rawInput.length)
+        val safeEnd = matched.endExclusive.coerceIn(safeStart, rawInput.length)
+        rawInput.substring(safeStart, safeEnd).equals(token, ignoreCase = true)
+    }
+
+    val defaultTodayMillis = remember(defaultDateIsToday, nowMillis / 60_000L) {
+        if (defaultDateIsToday) SharedTimeFormatting.endOfDayForMillis(nowMillis) else 0L
+    }
+
+    val resolvedScheduleMillis: Long = when {
+        manualScheduleFallbackMillis != null -> manualScheduleFallbackMillis ?: 0L
+        isScheduleTokenSuppressed -> 0L
+        baseParsed.scheduledStartMillis > 0L -> baseParsed.scheduledStartMillis
+        else -> defaultTodayMillis
+    }
+    val resolvedScheduleHasTime: Boolean = when {
+        manualScheduleFallbackMillis != null -> manualScheduleFallbackHasTime
+        isScheduleTokenSuppressed -> false
+        baseParsed.scheduledStartMillis > 0L -> baseParsed.scheduleHasTime
+        else -> false
+    }
+    val resolvedDeadlineMillis: Long = when {
+        manualDeadlineFallbackMillis != null -> manualDeadlineFallbackMillis ?: 0L
+        isDeadlineTokenSuppressed -> 0L
+        else -> baseParsed.deadlineMillis
+    }
+    val resolvedDeadlineHasTime: Boolean = when {
+        manualDeadlineFallbackMillis != null -> manualDeadlineFallbackHasTime
+        isDeadlineTokenSuppressed -> false
+        else -> baseParsed.deadlineHasTime
     }
     val resolvedPomodoroPeriods: Long = if (baseParsed.durationExplicit) {
         baseParsed.pomodoroWorkPeriods
@@ -504,7 +562,33 @@ internal fun QuickCaptureFlyoutContent(
         (resolvedPomodoroPeriods - 1L).coerceAtLeast(0L)
     }
 
+    val activeHighlightSpans = remember(
+        offlineParsed.highlightSpans,
+        isScheduleTokenSuppressed,
+        isDeadlineTokenSuppressed
+    ) {
+        offlineParsed.highlightSpans.filterNot { span ->
+            (span.category == NlpTokenCategory.SCHEDULE && isScheduleTokenSuppressed) ||
+                (span.category == NlpTokenCategory.DEADLINE && isDeadlineTokenSuppressed)
+        }
+    }
+
+    val resolvedTitle = remember(
+        rawInput,
+        baseParsed.title,
+        activeHighlightSpans,
+        isScheduleTokenSuppressed,
+        isDeadlineTokenSuppressed
+    ) {
+        if (!isScheduleTokenSuppressed && !isDeadlineTokenSuppressed) {
+            baseParsed.title
+        } else {
+            stripOnlyActiveHighlightSpans(rawInput, activeHighlightSpans).ifBlank { baseParsed.title }
+        }
+    }
+
     val activeParsed = baseParsed.copy(
+        title = resolvedTitle,
         matchedProjectId = resolvedProjectId,
         suggestedProjectName = resolvedSuggestedProject,
         scheduledStartMillis = resolvedScheduleMillis,
@@ -516,10 +600,6 @@ internal fun QuickCaptureFlyoutContent(
         pomodoroBreakCount = resolvedBreakCount,
         pomodoroBreakMinutes = resolvedBreakMinutes
     )
-
-    val activeHighlightSpans = remember(offlineParsed.highlightSpans) {
-        offlineParsed.highlightSpans
-    }
 
     val titleLength = activeParsed.title.length
     val isTitleOverLimit = titleLength > MAX_QUICK_CAPTURE_TITLE_LENGTH
@@ -536,6 +616,10 @@ internal fun QuickCaptureFlyoutContent(
             aiEnhanced = null
             manualScheduleFallbackMillis = null
             manualDeadlineFallbackMillis = null
+            scheduleDismissed = false
+            dismissedScheduleToken = null
+            deadlineDismissed = false
+            dismissedDeadlineToken = null
             fallbackProjectId = defaultProjectId
             addedFeedbackNonce++
             titleFocusRequester.requestFocus()
@@ -551,6 +635,36 @@ internal fun QuickCaptureFlyoutContent(
     }
 
     fun applyCategoryToken(category: NlpTokenCategory, tokenText: String?) {
+        // Non-destructive dismissal: suppress parsed date/deadline token without erasing user words.
+        if (tokenText == null && (category == NlpTokenCategory.SCHEDULE || category == NlpTokenCategory.DEADLINE)) {
+            val matched = offlineParsed.highlightSpans.firstOrNull { it.category == category }
+            val capturedToken = matched?.let {
+                val safeStart = it.start.coerceIn(0, inputValue.text.length)
+                val safeEnd = it.endExclusive.coerceIn(safeStart, inputValue.text.length)
+                inputValue.text.substring(safeStart, safeEnd)
+            }
+            if (category == NlpTokenCategory.SCHEDULE) {
+                scheduleDismissed = true
+                dismissedScheduleToken = capturedToken
+                manualScheduleFallbackMillis = null
+            } else {
+                deadlineDismissed = true
+                dismissedDeadlineToken = capturedToken
+                manualDeadlineFallbackMillis = null
+            }
+            titleFocusRequester.requestFocus()
+            keyboardController?.show()
+            haptics.select()
+            return
+        }
+
+        if (category == NlpTokenCategory.SCHEDULE) {
+            scheduleDismissed = false
+            dismissedScheduleToken = null
+        } else if (category == NlpTokenCategory.DEADLINE) {
+            deadlineDismissed = false
+            dismissedDeadlineToken = null
+        }
         inputValue = replaceOrInsertCategoryToken(
             currentText = inputValue.text,
             spans = activeHighlightSpans,
@@ -1942,3 +2056,22 @@ internal fun clampHighlightHorizontalPads(
     val clampedRight = rawRight + rightPad
     return clampedLeft to clampedRight
 }
+
+internal fun stripOnlyActiveHighlightSpans(
+    rawInput: String,
+    activeSpans: List<NlpHighlightSpan>
+): String {
+    if (activeSpans.isEmpty()) return rawInput.trim().replace(Regex("""\s{2,}"""), " ")
+    val sorted = activeSpans.sortedBy { it.start }
+    val sb = StringBuilder()
+    var cursor = 0
+    for (span in sorted) {
+        val s = span.start.coerceIn(cursor, rawInput.length)
+        val e = span.endExclusive.coerceIn(s, rawInput.length)
+        if (s > cursor) sb.append(rawInput.substring(cursor, s))
+        cursor = e
+    }
+    if (cursor < rawInput.length) sb.append(rawInput.substring(cursor))
+    return sb.toString().trim().replace(Regex("""\s{2,}"""), " ")
+}
+

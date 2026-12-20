@@ -149,7 +149,9 @@ internal fun WatchWalletTaskCard(
     project: SharedProject?,
     style: WatchWalletCardStyle,
     styleIndex: Int = 0,
+    rawStyleIndex: Int = styleIndex,
     foilTilt: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Zero,
+    tiltProvider: (() -> androidx.compose.ui.geometry.Offset)? = null,
     selected: Boolean,
     isPaused: Boolean,
     isOverdue: Boolean,
@@ -166,7 +168,7 @@ internal fun WatchWalletTaskCard(
     val overdueInk = Color(0xFF9E1B1B)
     val foilEnabled = LocalWatchVisualEffectsConfig.current.iridescentFoil &&
         !LocalWatchVisualEffectsConfig.current.isAmbient
-    val cardMaterial = SharedCardMaterial.forCardStyleIndex(styleIndex)
+    val cardMaterial = SharedCardMaterial.forCardStyleIndex(rawStyleIndex)
 
     Card(
         onClick = onClick,
@@ -183,15 +185,20 @@ internal fun WatchWalletTaskCard(
         ),
         contentPadding = PaddingValues(0.dp),
         modifier = modifier
-            .watchCardTilt3d(maxDegrees = 3.2f, shape = cardShape)
-            .watchCardMaterialFinish(material = cardMaterial, tilt = foilTilt, cornerRadius = 22.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(cardShape)
+                .watchCardMaterialFinish(
+                    material = cardMaterial,
+                    tilt = foilTilt,
+                    tiltProvider = tiltProvider,
+                    cornerRadius = 22.dp
+                )
         ) {
             val watermarkAlpha = when {
+                foilEnabled && cardMaterial.hasChromaticLetters -> 0.88f
                 foilEnabled && cardMaterial.hasSteelLetters -> (style.watermarkAlpha * 1.45f).coerceAtMost(0.36f)
                 foilEnabled -> style.watermarkAlpha * 0.88f
                 else -> style.watermarkAlpha
@@ -204,8 +211,16 @@ internal fun WatchWalletTaskCard(
             )
             Text(
                 text = item.title,
-                style = if (foilEnabled && cardMaterial.hasSteelLetters) {
-                    watermarkBaseStyle.copy(
+                style = when {
+                    foilEnabled && cardMaterial.hasChromaticLetters -> watermarkBaseStyle.copy(
+                        brush = buildWatchChromaticLetterBrush(
+                            tilt = foilTilt,
+                            widthPx = 420f,
+                            heightPx = 140f
+                        ),
+                        alpha = watermarkAlpha
+                    )
+                    foilEnabled && cardMaterial.hasSteelLetters -> watermarkBaseStyle.copy(
                         brush = buildWatchSteelLetterBrush(
                             baseColor = style.ink,
                             tilt = foilTilt,
@@ -214,8 +229,7 @@ internal fun WatchWalletTaskCard(
                         ),
                         alpha = watermarkAlpha
                     )
-                } else {
-                    watermarkBaseStyle.copy(color = style.ink.copy(alpha = watermarkAlpha))
+                    else -> watermarkBaseStyle.copy(color = style.ink.copy(alpha = watermarkAlpha))
                 },
                 maxLines = 1,
                 softWrap = false,

@@ -317,7 +317,7 @@ fun WatchFocusPage(
                             haptics.select()
                             onOpenFocusSwitcher()
                         },
-                        modifier = Modifier.transformedHeight(this, transformationSpec)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
 
@@ -931,7 +931,7 @@ fun WatchFocusSwitcherScreen(
 ) {
     val haptics = rememberWatchHaptics()
     val effects = LocalWatchVisualEffectsConfig.current
-    val foilTilt by rememberWatchFoilTiltState(
+    val foilTiltState = rememberWatchFoilTiltState(
         enabled = effects.iridescentFoil,
         reducedMotion = effects.reducedMotion,
         isAmbient = effects.isAmbient
@@ -1052,7 +1052,8 @@ fun WatchFocusSwitcherScreen(
                         project = project,
                         style = style,
                         styleIndex = styleIdx,
-                        foilTilt = foilTilt,
+                        rawStyleIndex = index,
+                        tiltProvider = { foilTiltState.value },
                         selected = selected,
                         isPaused = isPaused,
                         isOverdue = isOverdue,
@@ -1719,12 +1720,25 @@ private fun WatchProjectCard(
             ) {
                 WatchProjectBadge(color = accent, icon = stats.icon, size = 28.dp)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stats.project.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (stats.project.protectedProject) {
+                            Icon(
+                                imageVector = com.example.wear.ui.icons.WatchSyncAndEditorIcons.Lock,
+                                contentDescription = "Protected project",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = stats.project.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
                         text = if (stats.project.archived) {
                             "Archived • ${stats.doneCount}/${stats.totalCount} items"

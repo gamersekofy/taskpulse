@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.data.WorkItem
 import com.example.shared.SharedRecurrenceEngine
 import com.example.ui.components.PausedSessionContinueBar
@@ -43,12 +44,12 @@ class TaskPulse142Test {
 
         assertTrue(composeRule.onAllNodesWithText("When I Want to Work").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("Deadline").fetchSemanticsNodes().isEmpty())
-        composeRule.onNodeWithTag("editor_more_options_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("editor_more_options_toggle").performScrollTo().assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Due by").fetchSemanticsNodes().isEmpty())
 
         composeRule.onNodeWithTag("editor_more_options_toggle").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Due by").assertIsDisplayed()
+        composeRule.onNodeWithText("Due by").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -71,7 +72,7 @@ class TaskPulse142Test {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Due by").assertIsDisplayed()
+        composeRule.onNodeWithText("Due by").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -91,8 +92,14 @@ class TaskPulse142Test {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("test_paused_options_toggle").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("test_paused_continue_today").performClick()
+        composeRule.onNodeWithTag("test_paused_options_toggle").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("test_paused_move_tomorrow").performClick()
+        composeRule.onNodeWithTag("test_paused_options_toggle").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("test_paused_reset_session").performClick()
 
         assertEquals(1, todayClicks)
