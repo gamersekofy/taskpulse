@@ -89,6 +89,7 @@ class WearSyncCodecRoundTripTest {
         recurrenceSeriesFinished = true,
         enableDndDuringFocus = true,
         publicName = "Cedar Block",
+        cardFinishOverride = "AURORA_SILK",
         createdAtMillis = 8_888_888L,
         updatedAtMillis = 9_999_999L
     )
@@ -127,6 +128,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.recurrenceSeriesFinished", expected.recurrenceSeriesFinished, actual.recurrenceSeriesFinished)
         assertEquals("$label.enableDndDuringFocus", expected.enableDndDuringFocus, actual.enableDndDuringFocus)
         assertEquals("$label.publicName", expected.publicName, actual.publicName)
+        assertEquals("$label.cardFinishOverride", expected.cardFinishOverride, actual.cardFinishOverride)
         assertEquals("$label.createdAtMillis", expected.createdAtMillis, actual.createdAtMillis)
         assertEquals("$label.updatedAtMillis", expected.updatedAtMillis, actual.updatedAtMillis)
     }
@@ -167,6 +169,7 @@ class WearSyncCodecRoundTripTest {
             autoDeleteOnComplete = true,
             protectedProject = true,
             publicName = "Cedar Block",
+            cardFinishOverride = "HALFTONE_SHIMMER",
             keepOverdueOnOriginalDate = true,
             hideOverdueInFocusSwitcher = true,
             hideOverdueInToday = true,
@@ -208,6 +211,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals("$label.autoDeleteOnComplete", expected.autoDeleteOnComplete, actual.autoDeleteOnComplete)
         assertEquals("$label.protectedProject", expected.protectedProject, actual.protectedProject)
         assertEquals("$label.publicName", expected.publicName, actual.publicName)
+        assertEquals("$label.cardFinishOverride", expected.cardFinishOverride, actual.cardFinishOverride)
         assertEquals("$label.keepOverdueOnOriginalDate", expected.keepOverdueOnOriginalDate, actual.keepOverdueOnOriginalDate)
         assertEquals("$label.hideOverdueInFocusSwitcher", expected.hideOverdueInFocusSwitcher, actual.hideOverdueInFocusSwitcher)
         assertEquals("$label.hideOverdueInToday", expected.hideOverdueInToday, actual.hideOverdueInToday)
@@ -224,7 +228,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "SharedWorkItem gained a field: extend sentinelWorkItem() AND assertWorkItemEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            34,
+            35,
             SharedWorkItem::class.java.declaredFields.count { it.name != "Companion" }
         )
         assertEquals(
@@ -236,7 +240,7 @@ class WearSyncCodecRoundTripTest {
         assertEquals(
             "WearCommand gained a field: extend sentinelCommand() AND assertCommandEquals(), " +
                 "then add it to WearSyncCodec.encode/decode.",
-            37,
+            38,
             WearCommand::class.java.declaredFields.count { it.name != "Companion" }
         )
     }

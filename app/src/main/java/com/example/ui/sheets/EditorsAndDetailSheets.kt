@@ -72,6 +72,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -773,7 +774,8 @@ fun WorkItemEditorSheet(
         recurrenceEndAfterDays: Long,
         recurrenceEndAnchorMillis: Long
     ) -> Unit,
-    onEnableDndDuringFocusCommit: (Boolean) -> Unit = {}
+    onEnableDndDuringFocusCommit: (Boolean) -> Unit = {},
+    onCardFinishOverrideCommit: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -812,6 +814,9 @@ fun WorkItemEditorSheet(
     val priority = WorkPriority.safeValueOf(priorityName)
     var enableDndDuringFocus by rememberSaveable(itemKey) {
         mutableStateOf(existingItem?.enableDndDuringFocus ?: false)
+    }
+    var cardFinishOverride by rememberSaveable(itemKey) {
+        mutableStateOf(existingItem?.cardFinishOverride.orEmpty())
     }
     var hasDndPolicyAccess by remember {
         mutableStateOf(com.example.liveupdates.FocusDndController.hasNotificationPolicyAccess(context))
@@ -1839,6 +1844,51 @@ fun WorkItemEditorSheet(
                             }
                         }
                     }
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Card finish",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Auto cycles through all 8 finishes in the wallet deck, or pin one for this task.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("editor_card_finish_row")
+                        ) {
+                            FilterChip(
+                                selected = cardFinishOverride.isBlank(),
+                                onClick = {
+                                    haptics.select()
+                                    cardFinishOverride = ""
+                                },
+                                label = { Text("Auto") },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("editor_card_finish_AUTO")
+                            )
+                            com.example.shared.SharedCardMaterial.entries.forEach { material ->
+                                FilterChip(
+                                    selected = cardFinishOverride == material.name,
+                                    onClick = {
+                                        haptics.select()
+                                        cardFinishOverride = material.name
+                                    },
+                                    label = { Text(material.label) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("editor_card_finish_${material.name}")
+                                )
+                            }
+                        }
+                    }
                 }
             }
                         }
@@ -2057,6 +2107,7 @@ fun WorkItemEditorSheet(
                             0L
                         }
                         onEnableDndDuringFocusCommit(enableDndDuringFocus)
+                        onCardFinishOverrideCommit(cardFinishOverride)
                         onSave(
                             selectedProjectId,
                             title.trim(),

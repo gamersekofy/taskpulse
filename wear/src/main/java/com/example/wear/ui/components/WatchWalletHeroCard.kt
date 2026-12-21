@@ -1,9 +1,14 @@
 package com.example.wear.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,10 +31,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,12 +121,16 @@ internal fun WatchWalletHeroCard(
     onComplete: () -> Unit,
     onInspect: () -> Unit,
     onSwitchTask: () -> Unit,
+    onContinueToday: (() -> Unit)? = null,
+    onMoveToTomorrow: (() -> Unit)? = null,
+    onResetSession: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val status = item.statusEnum()
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
     val isPaused = status == WatchWorkStatus.PAUSED
     val isActiveOrPaused = isRunning || isPaused
+    var showPausedControls by rememberSaveable(item.id, item.status) { mutableStateOf(false) }
 
     val staticSnap = remember(item) { item.snapshot(0L) }
     val isBreak = isActiveOrPaused && staticSnap.currentPhase == "BREAK"
@@ -133,7 +146,9 @@ internal fun WatchWalletHeroCard(
     }
     val baseStyleIdx = remember(rawStyleIdx) { watchWalletCardStyleIndex(rawStyleIdx) }
     val baseStyle = WatchWalletCardStyles[baseStyleIdx]
-    val heroMaterial = remember(rawStyleIdx) { SharedCardMaterial.forCardStyleIndex(rawStyleIdx) }
+    val heroMaterial = remember(item.cardFinishOverride, rawStyleIdx) {
+        SharedCardMaterial.resolveForItem(item.cardFinishOverride, rawStyleIdx)
+    }
     val foilEnabled = effects.iridescentFoil && !effects.isAmbient
     val cardBg by animateColorAsState(
         targetValue = if (isBreak) lerp(baseStyle.background, WatchWalletBreakTint, 0.34f) else baseStyle.background,
@@ -176,6 +191,7 @@ internal fun WatchWalletHeroCard(
             contentPadding = PaddingValues(0.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .zIndex(3f)
                 .testTag(if (isActiveOrPaused) "watch_active_wallet_card" else "watch_idle_hero_card")
         ) {
             Box(
@@ -282,6 +298,52 @@ internal fun WatchWalletHeroCard(
                             cardInk = cardInk,
                             cardBg = cardBg
                         )
+                        if (isPaused && onResetSession != null) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(cardInk.copy(alpha = if (showPausedControls) 0.22f else 0.12f))
+                                    .clickable(role = Role.Button) {
+                                        showPausedControls = !showPausedControls
+                                    }
+                                    .testTag("watch_paused_options_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showPausedControls) Icons.Rounded.Close else WatchTimerAndNotificationIcons.Schedule,
+                                    contentDescription = if (showPausedControls) "Hide paused options" else "Paused options",
+                                    tint = cardInk,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (isPaused && onResetSession != null) {
+                        AnimatedVisibility(
+                            visible = showPausedControls,
+                            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                        ) {
+                            WatchPausedContinueRow(
+                                onContinueToday = {
+                                    showPausedControls = false
+                                    onContinueToday?.invoke()
+                                },
+                                onMoveToTomorrow = {
+                                    showPausedControls = false
+                                    onMoveToTomorrow?.invoke()
+                                },
+                                onResetSession = {
+                                    showPausedControls = false
+                                    onResetSession()
+                                },
+                                showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                                collapsible = false
+                            )
+                        }
                     }
 
                     Text(
@@ -447,93 +509,137 @@ internal fun WatchWalletHeroCard(
         }
 
         if (peekCandidates.isNotEmpty()) {
+            val tuckOverlap = 16.dp
             val nextCandidate = peekCandidates.first()
             val nextRawStyleIdx = remember(focusCandidates, nextCandidate.id) {
                 watchWalletRawStyleIndexFor(focusCandidates, nextCandidate)
             }
             val nextStyleIdx = remember(nextRawStyleIdx) { watchWalletCardStyleIndex(nextRawStyleIdx) }
             val nextStyle = WatchWalletCardStyles[nextStyleIdx]
-            Spacer(Modifier.height(4.dp))
+            val backCandidate = peekCandidates.getOrNull(1)
+            val backRawStyleIdx = backCandidate?.let { cand ->
+                remember(focusCandidates, cand.id) { watchWalletRawStyleIndexFor(focusCandidates, cand) }
+            }
+            val backStyle = backRawStyleIdx?.let { WatchWalletCardStyles[watchWalletCardStyleIndex(it)] }
+
+            val peekShape = RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = 22.dp,
+                bottomEnd = 22.dp
+            )
+            val backShape = RoundedCornerShape(
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = 18.dp,
+                bottomEnd = 18.dp
+            )
+
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(nextStyle.background)
-                    .watchCardMaterialFinish(
-                        material = SharedCardMaterial.forCardStyleIndex(nextRawStyleIdx),
-                        tiltProvider = { foilTiltState.value },
-                        cornerRadius = 16.dp,
-                        strength = 0.68f
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = nextStyle.ink.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(16.dp)
-                    )
+                    .fillMaxWidth()
+                    .zIndex(1f)
+                    .layout { measurable, constraints ->
+                        val tuckPx = tuckOverlap.roundToPx()
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, (placeable.height - tuckPx).coerceAtLeast(0)) {
+                            placeable.placeRelative(0, -tuckPx)
+                        }
+                    }
                     .clickable(
                         role = Role.Button,
                         onClick = onSwitchTask
                     )
-                    .semantics {
+                    .semantics(mergeDescendants = true) {
                         contentDescription = "Switch task, ${focusCandidates.size} available"
                     }
-                    .testTag("watch_hero_switch_button")
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                    .testTag("watch_hero_switch_button"),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                if (backCandidate != null && backStyle != null && backRawStyleIdx != null) {
                     Box(
                         modifier = Modifier
-                            .size(16.dp)
-                            .clip(nextStyle.badgeShape)
-                            .background(nextStyle.ink)
-                    )
-                    Text(
-                        text = nextCandidate.title,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = nextStyle.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        imageVector = WatchSyncAndEditorIcons.SwapHoriz,
-                        contentDescription = null,
-                        tint = nextStyle.ink.copy(alpha = 0.8f),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = focusCandidates.size.toString(),
-                        style = TextStyle(
-                            fontFamily = WatchJetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp,
-                            color = nextStyle.ink
-                        ),
-                        maxLines = 1
+                            .fillMaxWidth(0.84f)
+                            .padding(top = 34.dp)
+                            .height(tuckOverlap + 10.dp)
+                            .clip(backShape)
+                            .background(backStyle.background)
+                            .watchCardMaterialFinish(
+                                material = SharedCardMaterial.resolveForItem(backCandidate.cardFinishOverride, backRawStyleIdx),
+                                tiltProvider = { foilTiltState.value },
+                                cornerRadius = 18.dp,
+                                strength = 0.58f
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = backStyle.ink.copy(alpha = 0.12f),
+                                shape = backShape
+                            )
+                            .zIndex(1f)
                     )
                 }
-            }
 
-            if (peekCandidates.size >= 2) {
-                val thirdStyle = remember(focusCandidates, peekCandidates[1].id) {
-                    watchWalletCardStyleFor(focusCandidates, peekCandidates[1])
-                }
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.78f)
-                        .zIndex(0f)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
-                        .background(thirdStyle.background.copy(alpha = 0.88f))
-                )
+                        .fillMaxWidth(0.93f)
+                        .height(tuckOverlap + 30.dp)
+                        .clip(peekShape)
+                        .background(nextStyle.background)
+                        .watchCardMaterialFinish(
+                            material = SharedCardMaterial.resolveForItem(nextCandidate.cardFinishOverride, nextRawStyleIdx),
+                            tiltProvider = { foilTiltState.value },
+                            cornerRadius = 22.dp,
+                            strength = 0.68f
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = nextStyle.ink.copy(alpha = 0.14f),
+                            shape = peekShape
+                        )
+                        .padding(top = tuckOverlap, start = 11.dp, end = 11.dp)
+                        .zIndex(2f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clip(nextStyle.badgeShape)
+                                .background(nextStyle.ink)
+                        )
+                        Text(
+                            text = nextCandidate.title,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = nextStyle.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = WatchSyncAndEditorIcons.SwapHoriz,
+                            contentDescription = null,
+                            tint = nextStyle.ink.copy(alpha = 0.8f),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = focusCandidates.size.toString(),
+                            style = TextStyle(
+                                fontFamily = WatchJetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp,
+                                color = nextStyle.ink
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }

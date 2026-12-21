@@ -502,6 +502,7 @@ fun WatchProjectDetailScreen(
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         readOnly = isReadOnly,
+                        showPublicAliasSubtext = !isInbox && project?.protectedProject == true,
                         onInspect = {
                             haptics.select()
                             onInspectItem(item)

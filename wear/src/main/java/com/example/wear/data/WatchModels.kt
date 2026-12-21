@@ -153,6 +153,7 @@ data class FirestoreWorkItemDoc(
     val recurrenceEndAnchorMillis: Long = 0L,
     val recurrenceSeriesFinished: Boolean = false,
     val publicName: String = "",
+    val cardFinishOverride: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -188,6 +189,7 @@ data class FirestoreWorkItemDoc(
         recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
         recurrenceSeriesFinished = recurrenceSeriesFinished,
         publicName = publicName,
+        cardFinishOverride = cardFinishOverride,
         createdAtMillis = createdAt?.toDate()?.time ?: 0L,
         updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
     )
@@ -225,7 +227,8 @@ data class WatchDashboardData(
     val pendingQueueCount: Int = 0,
     val isPhoneConnected: Boolean = false,
     val isDirectCloudSignedIn: Boolean = false,
-    val isSyncing: Boolean = false
+    val isSyncing: Boolean = false,
+    val isBootstrapping: Boolean = false
 ) {
     val isReady: Boolean
         get() = isDirectCloudSignedIn ||

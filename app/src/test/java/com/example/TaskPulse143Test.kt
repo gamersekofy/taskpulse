@@ -4,9 +4,11 @@ import com.example.data.Project
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.nlp.AiCoreTaskEnhancer
 import com.example.nlp.LocalScheduleChatEngine
 import com.example.shared.NlpHighlightSpan
 import com.example.shared.NlpTokenCategory
+import com.example.shared.ProjectStatsCalculator
 import com.example.shared.PublicAliasGenerator
 import com.example.shared.SharedCardMaterial
 import com.example.shared.SharedProject
@@ -131,5 +133,117 @@ class TaskPulse143Test {
 
         assertTrue(openProject.toShared().autoDeleteOnComplete)
         assertTrue(secretProject.toShared().protectedProject)
+    }
+
+    @Test
+    fun aiCoreParseChatJson_handlesFencesEmptyCreateTasksAndPlainText() {
+        val fenced = """
+            ```json
+            {"intent":"chat","reply":"Hey there! What would you like to plan today?","tasks":[]}
+            ```
+        """.trimIndent()
+        val parsedChat = AiCoreTaskEnhancer.parseChatJson(fenced)!!
+        assertEquals("chat", parsedChat.intent)
+        assertEquals("Hey there! What would you like to plan today?", parsedChat.replyText)
+        assertTrue(parsedChat.taskInputs.isEmpty())
+
+        val emptyCreate = """{"intent":"create_tasks","reply":"Tell me what task to add.","tasks":[]}"""
+        val downgraded = AiCoreTaskEnhancer.parseChatJson(emptyCreate)!!
+        assertEquals("chat", downgraded.intent)
+        assertTrue(downgraded.taskInputs.isEmpty())
+
+        val plain = AiCoreTaskEnhancer.parseChatJson("Hi! I can help you review today's schedule.")!!
+        assertEquals("chat", plain.intent)
+        assertEquals("Hi! I can help you review today's schedule.", plain.replyText)
+        assertTrue(plain.taskInputs.isEmpty())
+    }
+
+    @Test
+    fun localScheduleChatEngine_greetingsStayConversationalAndExplicitTasksCreateDrafts() = runBlocking {
+        val now = 1_766_200_000_000L
+        val data = DashboardData(
+            projects = emptyList(),
+            workItems = emptyList(),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        listOf("Hello", "Hi!", "Thanks!", "How are you?").forEach { greeting ->
+            val reply = LocalScheduleChatEngine.respond(
+                userPrompt = greeting,
+                data = data,
+                nowMillis = now,
+                unlockedProjectIds = emptySet(),
+                aiCoreAvailable = false
+            )
+            assertTrue("Expected no task draft for '$greeting'", reply.drafts.isEmpty())
+            assertTrue("Expected conversational reply for '$greeting'", reply.text.isNotBlank())
+        }
+
+        val draftReply = LocalScheduleChatEngine.respond(
+            userPrompt = "Add write slides tomorrow 3pm",
+            data = data,
+            nowMillis = now,
+            unlockedProjectIds = emptySet(),
+            aiCoreAvailable = false
+        )
+        assertTrue("Expected draft for explicit task prompt", draftReply.drafts.isNotEmpty())
+    }
+
+    @Test
+    fun maskedWorkspaceContext_hidesProtectedTitlesAndProjectNamesWhenLocked() {
+        val now = 1_766_200_000_000L
+        val secretProject = Project(
+            id = "proj_vault",
+            name = "TopSecretProject",
+            protectedProject = true
+        )
+        val secretTask = WorkItem(
+            id = "t_secret",
+            projectId = "proj_vault",
+            title = "SuperPrivateTaskTitle",
+            publicName = "Amber Block",
+            status = WorkStatus.TODO.name,
+            scheduledStartMillis = now
+        )
+        val data = DashboardData(
+            projects = listOf(secretProject),
+            workItems = listOf(secretTask),
+            projectsWithStats = emptyList(),
+            activeRunningItem = null,
+            pausedItem = null
+        )
+
+        val masked = LocalScheduleChatEngine.buildMaskedWorkspaceContext(
+            data = data,
+            nowMillis = now,
+            unlockedProjectIds = emptySet()
+        )
+        assertFalse(masked.contains("TopSecretProject", ignoreCase = true))
+        assertFalse(masked.contains("SuperPrivateTaskTitle", ignoreCase = true))
+        assertTrue(masked.contains("Amber Block"))
+    }
+
+    @Test
+    fun focusCandidatesWithCapEight_exposesAllEightCardFinishes() {
+        val now = 1_766_200_000_000L
+        val items = (0 until 10).map { i ->
+            SharedWorkItem(
+                id = "t_$i",
+                title = "Task $i",
+                status = WorkStatus.TODO.name,
+                scheduledStartMillis = now + i * 60_000L
+            )
+        }
+        val selected = ProjectStatsCalculator.selectFocusCandidates(
+            workItems = items,
+            nowMillis = now,
+            maxCount = 8,
+            includeOverdue = true
+        )
+        assertEquals(8, selected.size)
+        val finishes = selected.indices.map { SharedCardMaterial.forCardStyleIndex(it) }.toSet()
+        assertEquals(SharedCardMaterial.entries.toSet(), finishes)
     }
 }

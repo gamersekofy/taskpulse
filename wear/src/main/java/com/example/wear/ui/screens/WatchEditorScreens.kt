@@ -73,11 +73,13 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.compose.foundation.BorderStroke
 import com.example.shared.NlpParsedTask
 import com.example.shared.SchedulingValidators
+import com.example.shared.SharedCardMaterial
 import com.example.shared.SharedProject
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkItem
 import com.example.wear.data.WatchProjectColor
+import com.example.wear.ui.icons.WatchCategoryIcons
 import com.example.wear.data.WatchProjectIcon
 import com.example.wear.data.WatchWorkPriority
 import com.example.wear.ui.LocalIs24HourFormat
@@ -515,7 +517,8 @@ fun WatchWorkItemEditorScreen(
         recurrenceIntervalDays: Long,
         recurrenceMaxCount: Long,
         recurrenceEndAfterDays: Long,
-        recurrenceEndAnchorMillis: Long
+        recurrenceEndAnchorMillis: Long,
+        cardFinishOverride: String
     ) -> Unit
 ) {
     val haptics = rememberWatchHaptics()
@@ -603,17 +606,22 @@ fun WatchWorkItemEditorScreen(
             existingItem?.recurrenceEndAnchorMillis ?: draft?.recurrenceEndAnchorMillis ?: 0L
         )
     }
+    var cardFinishOverride by remember(draftKey) {
+        mutableStateOf(SharedCardMaterial.fromOverrideOrNull(existingItem?.cardFinishOverride)?.name.orEmpty())
+    }
     var showDeadlinePicker by remember(draftKey) { mutableStateOf(false) }
     var showSchedulePicker by remember(draftKey) { mutableStateOf(false) }
     var showProjectPicker by remember(draftKey) { mutableStateOf(false) }
     var showRecurrenceScreen by remember(draftKey) { mutableStateOf(false) }
+    var showCardFinishPicker by remember(draftKey) { mutableStateOf(false) }
     var showRecurrenceInfoDialog by remember(draftKey) { mutableStateOf(false) }
     var moreOptionsExpanded by remember(draftKey) {
         val hasDeadline = (existingItem?.deadlineMillis ?: draft?.deadlineMillis ?: 0L) > 0L
         val hasRepeat = SharedRecurrenceEngine.sanitizeType(
             existingItem?.recurrenceType ?: draft?.recurrenceType ?: SharedRecurrenceEngine.RECURRENCE_NONE
         ) != SharedRecurrenceEngine.RECURRENCE_NONE
-        mutableStateOf(hasDeadline || hasRepeat)
+        val hasFinishOverride = SharedCardMaterial.fromOverrideOrNull(existingItem?.cardFinishOverride) != null
+        mutableStateOf(hasDeadline || hasRepeat || hasFinishOverride)
     }
     val deadlinePickerState = rememberWatchDateTimePickerState(initialMillis = deadlineMillis)
     val schedulePickerState = rememberWatchDateTimePickerState(initialMillis = scheduledStartMillis)
@@ -708,6 +716,18 @@ fun WatchWorkItemEditorScreen(
                     scheduleHasTime = false
                 }
                 showRecurrenceScreen = false
+            }
+        )
+        return
+    }
+
+    if (showCardFinishPicker) {
+        BackHandler { showCardFinishPicker = false }
+        WatchCardFinishPickerSubScreen(
+            selectedFinishName = cardFinishOverride,
+            onSelect = { nextFinish ->
+                cardFinishOverride = nextFinish
+                showCardFinishPicker = false
             }
         )
         return
@@ -842,7 +862,8 @@ fun WatchWorkItemEditorScreen(
                             recurrenceIntervalDays,
                             recurrenceMaxCount,
                             recurrenceEndAfterDays,
-                            resolvedAnchor
+                            resolvedAnchor,
+                            cardFinishOverride
                         )
                     }
                 },
@@ -1433,6 +1454,45 @@ fun WatchWorkItemEditorScreen(
                         boundLabel != null -> { { Text(boundLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                         isRepeating -> { { Text("Tap to change schedule") } }
                         else -> null
+                    }
+                )
+            }
+
+            item(key = "wi_card_finish_label") {
+                Text(
+                    text = "CARD FINISH",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+
+            item(key = "wi_card_finish_button") {
+                val activeMaterial = SharedCardMaterial.fromOverrideOrNull(cardFinishOverride)
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        showCardFinishPicker = true
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_item_card_finish_button"),
+                    icon = { Icon(WatchCategoryIcons.Palette, contentDescription = null) },
+                    label = {
+                        Text(
+                            text = activeMaterial?.label ?: "Auto",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = if (activeMaterial == null) "Matches deck order" else "Tap to change finish",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 )
             }
@@ -2216,3 +2276,108 @@ private fun PomodoroStepperSubScreen(
         )
     }
 }
+
+@Composable
+private fun WatchCardFinishPickerSubScreen(
+    selectedFinishName: String,
+    onSelect: (String) -> Unit
+) {
+    val haptics = rememberWatchHaptics()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val rotaryFocusRequester = rememberRotaryFocusRequester()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = WatchListDefaults.edgeAwareContentPadding(contentPadding),
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .rotaryScrollableList(listState, rotaryFocusRequester)
+                .testTag("watch_card_finish_picker")
+        ) {
+            item(key = "cf_header") {
+                Text(
+                    text = "Card Finish",
+                    style = watchHeroSerifStyle(),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            item(key = "cf_auto") {
+                val isSelected = selectedFinishName.isBlank()
+                FilledTonalButton(
+                    onClick = {
+                        haptics.select()
+                        onSelect("")
+                    },
+                    colors = if (isSelected) {
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        ButtonDefaults.filledTonalButtonColors()
+                    },
+                    transformation = rememberSurfaceTransformation(transformationSpec),
+                    modifier = Modifier
+                        .transformedHeight(this, transformationSpec)
+                        .fillMaxWidth()
+                        .testTag("watch_card_finish_AUTO"),
+                    icon = {
+                        if (isSelected) {
+                            Icon(Icons.Rounded.Check, contentDescription = "Selected")
+                        } else {
+                            Icon(WatchSyncAndEditorIcons.AutoAwesome, contentDescription = null)
+                        }
+                    },
+                    label = { Text("Auto", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Uses wallet deck order", maxLines = 1) }
+                )
+            }
+            SharedCardMaterial.entries.forEach { material ->
+                item(key = "cf_${material.name}") {
+                    val isSelected = selectedFinishName == material.name
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.select()
+                            onSelect(material.name)
+                        },
+                        colors = if (isSelected) {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors()
+                        },
+                        transformation = rememberSurfaceTransformation(transformationSpec),
+                        modifier = Modifier
+                            .transformedHeight(this, transformationSpec)
+                            .fillMaxWidth()
+                            .testTag("watch_card_finish_${material.name}"),
+                        icon = {
+                            if (isSelected) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Selected")
+                            } else {
+                                Icon(WatchCategoryIcons.Palette, contentDescription = null)
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = material.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -70,10 +70,24 @@ data class AiFocusCoaching(
     val usedAiCore: Boolean
 )
 
+data class AiCoreChatTurn(
+    val isUser: Boolean,
+    val text: String
+)
+
+data class AiCoreChatResult(
+    val intent: String,
+    val replyText: String,
+    val taskInputs: List<String> = emptyList(),
+    val usedAiCore: Boolean = false,
+    val fallbackReason: String? = null
+)
+
 object AiCoreTaskEnhancer {
 
     private const val TAG = "AiCoreTaskEnhancer"
     private const val AICORE_TIMEOUT_MS = 8_000L
+    private const val AICORE_CHAT_TIMEOUT_MS = 20_000L
 
     fun parseInstant(
         input: String,
@@ -103,7 +117,7 @@ object AiCoreTaskEnhancer {
         }
 
         val featureStatus = withContext(Dispatchers.IO) {
-            withTimeoutOrNull(2500L) {
+            withTimeoutOrNull(4_000L) {
                 try {
                     Generation.getClient().checkStatus()
                 } catch (e: CancellationException) {
@@ -516,6 +530,38 @@ object AiCoreTaskEnhancer {
                 null
             }
         }
+
+        suspend fun promptChatJson(prompt: String, maxTokens: Int = 360): Pair<String?, String?> {
+            return try {
+                val model = Generation.getClient()
+                val status = model.checkStatus()
+                if (status != FeatureStatus.AVAILABLE) {
+                    val label = when (status) {
+                        FeatureStatus.DOWNLOADABLE -> "Model not downloaded yet"
+                        FeatureStatus.DOWNLOADING -> "Model still downloading"
+                        else -> "On-device AI unavailable"
+                    }
+                    Log.d(TAG, "AICore chat skipped: status=$status ($label)")
+                    return null to label
+                }
+                val req = generateContentRequest(TextPart(prompt)) {
+                    temperature = 0.35f
+                    maxOutputTokens = maxTokens
+                }
+                val text = model.generateContent(req).candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+                if (text == null) {
+                    Log.d(TAG, "AICore chat returned empty text")
+                    null to "AI returned an empty reply"
+                } else {
+                    text to null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "AICore chat failed: ${t.message}", t)
+                null to "On-device AI error"
+            }
+        }
     }
 
     suspend fun isAiCoreAvailableOnDevice(): Boolean {
@@ -899,5 +945,157 @@ object AiCoreTaskEnhancer {
             message = message,
             usedAiCore = true
         )
+    }
+
+    suspend fun chatWithAiCore(
+        userPrompt: String,
+        maskedScheduleContext: String,
+        recentHistory: List<AiCoreChatTurn>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): AiCoreChatResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return AiCoreChatResult(
+                intent = "chat",
+                replyText = "",
+                usedAiCore = false,
+                fallbackReason = "Android version unsupported"
+            )
+        }
+        val prompt = buildChatPrompt(
+            userPrompt = userPrompt,
+            maskedScheduleContext = maskedScheduleContext,
+            recentHistory = recentHistory,
+            nowMillis = nowMillis
+        )
+        val outcome = withContext(Dispatchers.IO) {
+            withTimeoutOrNull(AICORE_CHAT_TIMEOUT_MS) {
+                AiCoreClientHelper.promptChatJson(prompt, maxTokens = 360)
+            }
+        } ?: return AiCoreChatResult(
+            intent = "chat",
+            replyText = "",
+            usedAiCore = false,
+            fallbackReason = "On-device AI timed out"
+        )
+
+        val (rawText, errorReason) = outcome
+        if (rawText.isNullOrBlank()) {
+            return AiCoreChatResult(
+                intent = "chat",
+                replyText = "",
+                usedAiCore = false,
+                fallbackReason = errorReason ?: "On-device AI unavailable"
+            )
+        }
+
+        val parsed = parseChatJson(rawText)
+        return parsed ?: AiCoreChatResult(
+            intent = "chat",
+            replyText = "",
+            usedAiCore = false,
+            fallbackReason = "Could not parse AI reply"
+        )
+    }
+
+    internal fun buildChatPrompt(
+        userPrompt: String,
+        maskedScheduleContext: String,
+        recentHistory: List<AiCoreChatTurn>,
+        nowMillis: Long
+    ): String {
+        val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", Locale.US).format(nowMillis)
+        val historyBlock = recentHistory.takeLast(6).joinToString("\n") { turn ->
+            val speaker = if (turn.isUser) "User" else "Assistant"
+            "$speaker: ${turn.text.replace('\n', ' ').take(220)}"
+        }
+        return buildString {
+            appendLine("You are TaskPulse Planner, a warm, concise, smart on-device productivity assistant.")
+            appendLine("Rules:")
+            appendLine("1. Classify the user's message into intent: \"chat\", \"report\", \"query\", or \"create_tasks\".")
+            appendLine("2. Casual greetings (e.g. 'Hello', 'Hi', 'Thanks'), small talk, or general questions MUST use intent \"chat\" with tasks: []. Never turn greetings into tasks.")
+            appendLine("3. Schedule questions and daily summaries MUST use intent \"report\" or \"query\" with tasks: [], strictly grounded in Schedule Context below. Never invent tasks that are not listed.")
+            appendLine("4. Use intent \"create_tasks\" ONLY when the user explicitly asks to add, create, schedule, plan, or remind them about actionable tasks. Put short task phrases (keeping date/time/duration/project cues) in tasks.")
+            appendLine("5. Locked private projects are already masked with neutral aliases in Schedule Context — repeat those exact aliases as-is.")
+            appendLine("6. Keep reply concise, helpful, and natural (1-4 short sentences or crisp bullets). No emojis.")
+            appendLine("7. Output ONLY valid raw JSON (no markdown fences): {\"intent\":\"chat|report|query|create_tasks\",\"reply\":\"...\",\"tasks\":[]}")
+            append("Now: ").appendLine(nowStr)
+            appendLine("Schedule Context:")
+            appendLine(maskedScheduleContext.ifBlank { "No open tasks." })
+            if (historyBlock.isNotBlank()) {
+                appendLine("Recent conversation:")
+                appendLine(historyBlock)
+            }
+            append("User: ").append(userPrompt)
+        }
+    }
+
+    internal fun parseChatJson(rawText: String): AiCoreChatResult? {
+        val stripped = rawText
+            .replace("```json", "", ignoreCase = true)
+            .replace("```", "")
+            .trim()
+        if (stripped.isBlank()) return null
+
+        val firstBrace = stripped.indexOf('{')
+        val lastBrace = stripped.lastIndexOf('}')
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            val jsonCandidate = stripped.substring(firstBrace, lastBrace + 1)
+            val parsed = try {
+                val obj = JSONObject(jsonCandidate)
+                val rawIntent = obj.optString("intent", "chat").trim().lowercase(Locale.US)
+                val normalizedIntent = when (rawIntent) {
+                    "create_tasks", "create_task", "add_task", "add_tasks", "tasks", "task" -> "create_tasks"
+                    "report", "summary", "daily_report" -> "report"
+                    "query", "schedule_query", "question" -> "query"
+                    else -> "chat"
+                }
+                val reply = obj.optString("reply", "").trim()
+                    .takeUnless { it.equals("null", ignoreCase = true) }
+                    .orEmpty()
+                val tasksArr = obj.optJSONArray("tasks")
+                val tasks = buildList {
+                    if (tasksArr != null) {
+                        for (i in 0 until tasksArr.length()) {
+                            val t = tasksArr.optString(i, "").trim()
+                            if (t.isNotBlank() && !t.equals("null", ignoreCase = true)) {
+                                add(t)
+                            }
+                        }
+                    }
+                }.take(4)
+                val effectiveIntent = if (normalizedIntent == "create_tasks" && tasks.isEmpty()) "chat" else normalizedIntent
+                val effectiveReply = reply.ifBlank {
+                    when {
+                        effectiveIntent == "create_tasks" && tasks.size == 1 -> "I prepared a task draft below. Review or approve it when ready."
+                        effectiveIntent == "create_tasks" -> "I prepared ${tasks.size} task drafts below."
+                        else -> ""
+                    }
+                }
+                if (effectiveReply.isBlank() && tasks.isEmpty()) {
+                    null
+                } else {
+                    AiCoreChatResult(
+                        intent = effectiveIntent,
+                        replyText = effectiveReply,
+                        taskInputs = if (effectiveIntent == "create_tasks") tasks else emptyList(),
+                        usedAiCore = true
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (parsed != null) return parsed
+        }
+
+        // If Gemini Nano answered conversationally in plain text without JSON, preserve it safely as chat (zero spurious tasks).
+        if (!stripped.startsWith("{") && !stripped.startsWith("[") && stripped.length >= 2) {
+            return AiCoreChatResult(
+                intent = "chat",
+                replyText = stripped.take(600),
+                taskInputs = emptyList(),
+                usedAiCore = true
+            )
+        }
+        return null
     }
 }

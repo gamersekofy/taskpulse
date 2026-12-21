@@ -1,9 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -36,6 +42,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreTime
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Pause
@@ -650,9 +658,13 @@ fun WorkItemExpressiveCard(
     onPostpone: (() -> Unit)? = null,
     onDuplicate: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onContinueToday: (() -> Unit)? = null,
+    onMoveToTomorrow: (() -> Unit)? = null,
+    onResetSession: (() -> Unit)? = null,
     readOnly: Boolean = false,
     compactMetadata: Boolean = false,
     hideTodayAnytime: Boolean = false,
+    showPublicAliasSubtext: Boolean = false,
     cardPosition: CardGroupPosition = CardGroupPosition.SINGLE,
     modifier: Modifier = Modifier
 ) {
@@ -761,6 +773,8 @@ fun WorkItemExpressiveCard(
     }
 
     var showContextMenu by remember { mutableStateOf(false) }
+    var showPausedControls by remember(item.id, item.status) { mutableStateOf(false) }
+    val showPausedTrigger = item.statusEnum == WorkStatus.PAUSED && onResetSession != null
 
     Card(
         shape = cardShape,
@@ -850,6 +864,27 @@ fun WorkItemExpressiveCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            if (showPublicAliasSubtext && item.publicName.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.testTag("work_item_alias_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "Alias: ${item.publicName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -880,6 +915,25 @@ fun WorkItemExpressiveCard(
                                 Text(
                                     text = if (isRunning) "Pause" else "Focus",
                                     style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+
+                        if (showPausedTrigger) {
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    showPausedControls = !showPausedControls
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("paused_${item.id}_options_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showPausedControls) Icons.Rounded.Close else Icons.Rounded.MoreTime,
+                                    contentDescription = if (showPausedControls) "Hide paused options" else "Paused options",
+                                    tint = if (showPausedControls) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -1016,6 +1070,32 @@ fun WorkItemExpressiveCard(
                                 }
                             }
                         }
+                    }
+                }
+
+                if (showPausedTrigger) {
+                    AnimatedVisibility(
+                        visible = showPausedControls,
+                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                    ) {
+                        PausedSessionContinueBar(
+                            onContinueToday = {
+                                showPausedControls = false
+                                onContinueToday?.invoke()
+                            },
+                            onMoveToTomorrow = {
+                                showPausedControls = false
+                                onMoveToTomorrow?.invoke()
+                            },
+                            onResetSession = {
+                                showPausedControls = false
+                                onResetSession?.invoke()
+                            },
+                            showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                            collapsible = false,
+                            testTagPrefix = "paused_${item.id}"
+                        )
                     }
                 }
 

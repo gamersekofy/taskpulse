@@ -425,6 +425,7 @@ private fun AuthenticatedTaskPulse(
     var activeNfcRipple by remember { mutableStateOf<NfcRippleEvent?>(null) }
     var activeNfcRippleProgress by remember { mutableFloatStateOf(0f) }
     val pendingEditorDndEnabled = remember { mutableStateOf(false) }
+    val pendingEditorCardFinishOverride = remember { mutableStateOf("") }
 
     LaunchedEffect(nfcRepository, user.uid) {
         val repo = nfcRepository ?: return@LaunchedEffect
@@ -2055,7 +2056,8 @@ private fun AuthenticatedTaskPulse(
                     recurrenceMaxCount = recurrenceMaxCount,
                     recurrenceEndAfterDays = recurrenceEndAfterDays,
                     recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
-                    enableDndDuringFocus = pendingEditorDndEnabled.value
+                    enableDndDuringFocus = pendingEditorDndEnabled.value,
+                    cardFinishOverride = pendingEditorCardFinishOverride.value
                 ) { ok ->
                     if (ok) {
                         showWorkItemEditor = false
@@ -2065,6 +2067,9 @@ private fun AuthenticatedTaskPulse(
             },
             onEnableDndDuringFocusCommit = { enabled ->
                 pendingEditorDndEnabled.value = enabled
+            },
+            onCardFinishOverrideCommit = { finish ->
+                pendingEditorCardFinishOverride.value = finish
             }
         )
     }
@@ -2086,7 +2091,7 @@ private fun AuthenticatedTaskPulse(
             ProjectStatsCalculator.selectFocusCandidates(
                 workItems = data.workItems.map { it.toShared() },
                 nowMillis = walletBucketNowMillis,
-                maxCount = 6,
+                maxCount = 8,
                 includeOverdue = !userPrefs.hideOverdueInFocusSwitcher
             ).mapNotNull { itemsById[it.id] }
         }

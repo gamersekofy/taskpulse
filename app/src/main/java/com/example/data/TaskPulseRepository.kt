@@ -230,7 +230,8 @@ class TaskPulseRepository(
         recurrenceEndAfterDays: Long = 0L,
         recurrenceEndAnchorMillis: Long = 0L,
         enableDndDuringFocus: Boolean = false,
-        publicName: String = ""
+        publicName: String = "",
+        cardFinishOverride: String = ""
     ): Result<String> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems"
         return try {
@@ -301,6 +302,7 @@ class TaskPulseRepository(
                 "publicName" to publicName.ifBlank {
                     com.example.shared.PublicAliasGenerator.generate(seed = "${docRef.id}_$trimmedTitle")
                 }.take(40),
+                "cardFinishOverride" to (com.example.shared.SharedCardMaterial.fromOverrideOrNull(cardFinishOverride)?.name ?: ""),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -334,7 +336,8 @@ class TaskPulseRepository(
         recurrenceMaxCount: Long = existingItem.recurrenceMaxCount,
         recurrenceEndAfterDays: Long = existingItem.recurrenceEndAfterDays,
         recurrenceEndAnchorMillis: Long = existingItem.recurrenceEndAnchorMillis,
-        enableDndDuringFocus: Boolean = existingItem.enableDndDuringFocus
+        enableDndDuringFocus: Boolean = existingItem.enableDndDuringFocus,
+        cardFinishOverride: String = existingItem.cardFinishOverride
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workItems/${existingItem.id}"
         return try {
@@ -411,6 +414,7 @@ class TaskPulseRepository(
                     "recurrenceEndAnchorMillis" to safeAnchorMillis,
                     "recurrenceSeriesFinished" to false,
                     "enableDndDuringFocus" to enableDndDuringFocus,
+                    "cardFinishOverride" to (com.example.shared.SharedCardMaterial.fromOverrideOrNull(cardFinishOverride)?.name ?: ""),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -516,7 +520,8 @@ class TaskPulseRepository(
             recurrenceMaxCount = item.recurrenceMaxCount,
             recurrenceEndAfterDays = item.recurrenceEndAfterDays,
             recurrenceEndAnchorMillis = freshAnchor,
-            enableDndDuringFocus = item.enableDndDuringFocus
+            enableDndDuringFocus = item.enableDndDuringFocus,
+            cardFinishOverride = item.cardFinishOverride
         )
     }
 

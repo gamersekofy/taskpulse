@@ -78,6 +78,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     @Volatile
     private var initialCacheLoaded: Boolean = false
     @Volatile
+    private var initialHydrationComplete: Boolean = false
+    @Volatile
     private var remoteMinusLocalOffsetMillis: Long = 0L
     @Volatile
     private var lastLiveTimerUpdatedAtMillis: Long = 0L
@@ -118,7 +120,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         scope.launch {
             refreshQueueCountCache()
             val cached = localStore.readSnapshot()
-            if (cached.projects.isNotEmpty() || cached.workItems.isNotEmpty() || (cachedQueueCount ?: 0) > 0) {
+            if (cached.userId.isNotBlank() || cached.projects.isNotEmpty() || cached.workItems.isNotEmpty() || (cachedQueueCount ?: 0) > 0) {
                 lastPhoneSnapshot = cached
                 recomputeDashboard()
             }
@@ -129,6 +131,14 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                 startDirectFirestore(u.uid, u.displayName.orEmpty(), u.email.orEmpty())
             }
             initializeWearableListeners()
+            // Ensure cold start does not stay stuck on "Connect TaskPulse" while Wearable binds.
+            scope.launch {
+                kotlinx.coroutines.delay(1_200L)
+                if (!initialHydrationComplete) {
+                    initialHydrationComplete = true
+                    recomputeDashboard()
+                }
+            }
             preferencesStore.preferences.collect {
                 recomputeDashboard()
             }
@@ -199,8 +209,33 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         scope.launch {
             refreshPhoneNodes()
             fetchInitialPhoneDataItem()
+            if (phoneNodeIds.isEmpty()) {
+                kotlinx.coroutines.delay(1_000L)
+                refreshPhoneNodes()
+            }
             flushPendingQueue()
+            if (phoneNodeIds.isNotEmpty()) {
+                sendMessageToPhone(WearSyncContract.PATH_REQUEST_SYNC, ByteArray(0))
+                fetchInitialPhoneDataItem()
+            }
             requestClockSync()
+            initialHydrationComplete = true
+            recomputeDashboard()
+        }
+    }
+
+    fun onAppResumed() {
+        scope.launch {
+            refreshPhoneNodes()
+            if (phoneNodeIds.isNotEmpty()) {
+                flushPendingQueue()
+                sendMessageToPhone(WearSyncContract.PATH_REQUEST_SYNC, ByteArray(0))
+                fetchInitialPhoneDataItem()
+                requestClockSync()
+            } else {
+                fetchInitialPhoneDataItem()
+            }
+            recomputeDashboard()
         }
     }
 
@@ -635,7 +670,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             pendingQueueCount = queueCount,
             isPhoneConnected = phoneConnected,
             isDirectCloudSignedIn = directSignedIn,
-            isSyncing = false
+            isSyncing = false,
+            isBootstrapping = !initialHydrationComplete
         )
     }
 
@@ -1272,7 +1308,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         recurrenceIntervalDays: Long = 1L,
         recurrenceMaxCount: Long = 0L,
         recurrenceEndAfterDays: Long = 0L,
-        recurrenceEndAnchorMillis: Long = 0L
+        recurrenceEndAnchorMillis: Long = 0L,
+        cardFinishOverride: String = existingItem?.cardFinishOverride ?: ""
     ) {
         scope.launch {
             val isRecActive = SharedRecurrenceEngine.isRecurring(recurrenceType, recurrenceDaysMask, recurrenceIntervalDays)
@@ -1293,14 +1330,14 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                         projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
                         pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount,
                         deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays,
-                        safeMaxCount, safeEndAfterDays, safeAnchor
+                        safeMaxCount, safeEndAfterDays, safeAnchor, cardFinishOverride
                     ).map { }
                 } else {
                     firestoreRepo.updateWorkItemDetails(
                         existingItem, projectId, title, notes, priorityKey, scheduledStartMillis, scheduleHasTime,
                         pomodoroWorkMinutes, pomodoroBreakMinutes, pomodoroWorkPeriods, pomodoroBreakCount,
                         deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays,
-                        safeMaxCount, safeEndAfterDays, safeAnchor
+                        safeMaxCount, safeEndAfterDays, safeAnchor, cardFinishOverride
                     )
                 }
                 res.onSuccess { _events.tryEmit(if (existingItem == null) "Work item added" else "Work item updated") }
@@ -1327,7 +1364,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     recurrenceIntervalDays = recurrenceIntervalDays,
                     recurrenceMaxCount = safeMaxCount,
                     recurrenceEndAfterDays = safeEndAfterDays,
-                    recurrenceEndAnchorMillis = safeAnchor
+                    recurrenceEndAnchorMillis = safeAnchor,
+                    cardFinishOverride = cardFinishOverride
                 )
                 val safeDuration = (pomodoroWorkPeriods.coerceIn(1L, 12L) * pomodoroWorkMinutes.coerceIn(1L, 120L)).coerceIn(1L, 1440L)
                 if (existingItem == null) {
@@ -1355,7 +1393,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                         recurrenceCompletedCount = 0L,
                         recurrenceEndAfterDays = safeEndAfterDays,
                         recurrenceEndAnchorMillis = safeAnchor,
-                        recurrenceSeriesFinished = false
+                        recurrenceSeriesFinished = false,
+                        cardFinishOverride = cardFinishOverride
                     )
                     updateLocalSnapshot { it.copy(workItems = it.workItems + tempItem) }
                 } else {
@@ -1383,7 +1422,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                                     recurrenceCompletedCount = if (isRecActive) it.recurrenceCompletedCount else 0L,
                                     recurrenceEndAfterDays = safeEndAfterDays,
                                     recurrenceEndAnchorMillis = safeAnchor,
-                                    recurrenceSeriesFinished = false
+                                    recurrenceSeriesFinished = false,
+                                    cardFinishOverride = cardFinishOverride
                                 )
                             } else it
                         })

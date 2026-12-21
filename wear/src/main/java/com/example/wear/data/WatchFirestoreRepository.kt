@@ -202,7 +202,8 @@ class WatchFirestoreRepository(
         recurrenceIntervalDays: Long = 1L,
         recurrenceMaxCount: Long = 0L,
         recurrenceEndAfterDays: Long = 0L,
-        recurrenceEndAnchorMillis: Long = 0L
+        recurrenceEndAnchorMillis: Long = 0L,
+        cardFinishOverride: String = ""
     ): Result<String> = runCatching {
         val uid = requireUserId()
         val cleanProjectId = projectId.trim()
@@ -268,6 +269,7 @@ class WatchFirestoreRepository(
                 "recurrenceEndAnchorMillis" to safeAnchorMillis,
                 "recurrenceSeriesFinished" to false,
                 "publicName" to generatedPublicName,
+                "cardFinishOverride" to (com.example.shared.SharedCardMaterial.fromOverrideOrNull(cardFinishOverride)?.name ?: ""),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -294,7 +296,8 @@ class WatchFirestoreRepository(
         recurrenceIntervalDays: Long = existingItem.recurrenceIntervalDays,
         recurrenceMaxCount: Long = existingItem.recurrenceMaxCount,
         recurrenceEndAfterDays: Long = existingItem.recurrenceEndAfterDays,
-        recurrenceEndAnchorMillis: Long = existingItem.recurrenceEndAnchorMillis
+        recurrenceEndAnchorMillis: Long = existingItem.recurrenceEndAnchorMillis,
+        cardFinishOverride: String = existingItem.cardFinishOverride
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val cleanProjectId = projectId.trim()
@@ -362,6 +365,7 @@ class WatchFirestoreRepository(
                     "recurrenceEndAfterDays" to safeEndAfterDays,
                     "recurrenceEndAnchorMillis" to safeAnchorMillis,
                     "recurrenceSeriesFinished" to false,
+                    "cardFinishOverride" to (com.example.shared.SharedCardMaterial.fromOverrideOrNull(cardFinishOverride)?.name ?: ""),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -589,7 +593,8 @@ class WatchFirestoreRepository(
             recurrenceIntervalDays = item.recurrenceIntervalDays,
             recurrenceMaxCount = item.recurrenceMaxCount,
             recurrenceEndAfterDays = item.recurrenceEndAfterDays,
-            recurrenceEndAnchorMillis = freshAnchor
+            recurrenceEndAnchorMillis = freshAnchor,
+            cardFinishOverride = item.cardFinishOverride
         )
     }
 

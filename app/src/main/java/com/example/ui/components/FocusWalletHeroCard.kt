@@ -1,10 +1,15 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,7 +36,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.MoreTime
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -45,6 +52,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +61,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -131,9 +142,13 @@ fun FocusWalletHeroCard(
     onOpenLiveUpdateSettings: () -> Unit,
     onInspectItem: () -> Unit,
     onOpenSwitcher: () -> Unit,
+    onContinueToday: (() -> Unit)? = null,
+    onMoveToTomorrow: (() -> Unit)? = null,
+    onResetSession: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberExpressiveHaptics()
+    var showPausedControls by rememberSaveable(item.id, item.status) { mutableStateOf(false) }
     val effects = LocalVisualEffectsConfig.current
     val foilEnabled = effects.iridescentFoil
     val foilTilt by rememberFoilTiltState(enabled = foilEnabled, reducedMotion = effects.reducedMotion)
@@ -152,8 +167,8 @@ fun FocusWalletHeroCard(
     }
     val baseStyleIdx = remember(rawStyleIdx) { walletCardStyleIndex(rawStyleIdx) }
     val baseStyle = WalletCardStyles[baseStyleIdx]
-    val heroMaterial = remember(rawStyleIdx) {
-        SharedCardMaterial.forCardStyleIndex(rawStyleIdx)
+    val heroMaterial = remember(item.cardFinishOverride, rawStyleIdx) {
+        SharedCardMaterial.resolveForItem(item.cardFinishOverride, rawStyleIdx)
     }
     val targetBg = if (isBreak) {
         lerp(baseStyle.background, if (darkTheme) WalletBreakTintDark else WalletBreakTintLight, 0.34f)
@@ -361,6 +376,51 @@ fun FocusWalletHeroCard(
                                 label = expiryTag,
                                 ink = cardInk,
                                 emphasized = isOverdue
+                            )
+                        }
+
+                        if (item.statusEnum == WorkStatus.PAUSED && onResetSession != null) {
+                            IconButton(
+                                onClick = {
+                                    haptics.select()
+                                    showPausedControls = !showPausedControls
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("paused_hero_${item.id}_options_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showPausedControls) Icons.Rounded.Close else Icons.Rounded.MoreTime,
+                                    contentDescription = if (showPausedControls) "Hide paused options" else "Paused options",
+                                    tint = cardInk.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (item.statusEnum == WorkStatus.PAUSED && onResetSession != null) {
+                        AnimatedVisibility(
+                            visible = showPausedControls,
+                            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                        ) {
+                            PausedSessionContinueBar(
+                                onContinueToday = {
+                                    showPausedControls = false
+                                    onContinueToday?.invoke()
+                                },
+                                onMoveToTomorrow = {
+                                    showPausedControls = false
+                                    onMoveToTomorrow?.invoke()
+                                },
+                                onResetSession = {
+                                    showPausedControls = false
+                                    onResetSession()
+                                },
+                                showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                                collapsible = false,
+                                testTagPrefix = "paused_hero_${item.id}"
                             )
                         }
                     }
@@ -786,7 +846,7 @@ fun FocusWalletHeroCard(
                                 translationY = hoverPeekFactor * 4.dp.toPx()
                             }
                             .cardMaterialFinish(
-                                material = SharedCardMaterial.forCardStyleIndex(backRawStyleIdx ?: backStyleIdx),
+                                material = SharedCardMaterial.resolveForItem(backCandidate?.cardFinishOverride, backRawStyleIdx ?: backStyleIdx),
                                 enabled = foilEnabled,
                                 tilt = foilTilt,
                                 cornerRadius = 24.dp,
@@ -810,7 +870,7 @@ fun FocusWalletHeroCard(
                             translationY = hoverPeekFactor * 2.5.dp.toPx()
                         }
                         .cardMaterialFinish(
-                            material = SharedCardMaterial.forCardStyleIndex(frontRawStyleIdx),
+                            material = SharedCardMaterial.resolveForItem(frontCandidate.cardFinishOverride, frontRawStyleIdx),
                             enabled = foilEnabled,
                             tilt = foilTilt,
                             cornerRadius = 26.dp,

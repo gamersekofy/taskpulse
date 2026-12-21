@@ -256,7 +256,8 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         recurrenceIntervalDays: Long = 1L,
         recurrenceMaxCount: Long = existingItem?.recurrenceMaxCount ?: 0L,
         recurrenceEndAfterDays: Long = existingItem?.recurrenceEndAfterDays ?: 0L,
-        recurrenceEndAnchorMillis: Long = existingItem?.recurrenceEndAnchorMillis ?: 0L
+        recurrenceEndAnchorMillis: Long = existingItem?.recurrenceEndAnchorMillis ?: 0L,
+        cardFinishOverride: String = existingItem?.cardFinishOverride ?: ""
     ) = coordinator.saveWorkItem(
         existingItem = existingItem,
         projectId = projectId,
@@ -276,8 +277,11 @@ class WatchViewModel(application: Application) : AndroidViewModel(application) {
         recurrenceIntervalDays = recurrenceIntervalDays,
         recurrenceMaxCount = recurrenceMaxCount,
         recurrenceEndAfterDays = recurrenceEndAfterDays,
-        recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
+        recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
+        cardFinishOverride = cardFinishOverride
     )
+
+    fun onAppResumed() = coordinator.onAppResumed()
 
     fun onSignedOut() = coordinator.onDirectSignOut()
 }

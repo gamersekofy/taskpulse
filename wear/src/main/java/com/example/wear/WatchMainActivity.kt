@@ -269,14 +269,14 @@ private fun WatchAppRoot(
             ?: dashboardData.archivedWorkItems.firstOrNull { it.id == candidate.id }
             ?: candidate
     }
-    val maskWatchItemIfLocked: (SharedWorkItem) -> SharedWorkItem = { item ->
+    val maskWatchItemAlways: (SharedWorkItem) -> SharedWorkItem = { item ->
         val proj = dashboardData.projectFor(item.projectId)
-        if (proj != null && PublicAliasGenerator.isProjectLocked(proj, unlockedProjectIds)) {
+        if (proj != null && PublicAliasGenerator.isProjectLocked(proj, emptySet())) {
             item.copy(
                 title = PublicAliasGenerator.displayTitle(
                     item = item,
                     project = proj,
-                    unlockedProjectIds = unlockedProjectIds
+                    unlockedProjectIds = emptySet()
                 ),
                 notes = ""
             )
@@ -284,11 +284,11 @@ private fun WatchAppRoot(
             item
         }
     }
-    val displayDashboardData = remember(dashboardData, unlockedProjectIds) {
+    val displayDashboardData = remember(dashboardData) {
         dashboardData.copy(
-            workItems = dashboardData.workItems.map(maskWatchItemIfLocked),
-            activeRunningItem = dashboardData.activeRunningItem?.let(maskWatchItemIfLocked),
-            pausedItem = dashboardData.pausedItem?.let(maskWatchItemIfLocked)
+            workItems = dashboardData.workItems.map(maskWatchItemAlways),
+            activeRunningItem = dashboardData.activeRunningItem?.let(maskWatchItemAlways),
+            pausedItem = dashboardData.pausedItem?.let(maskWatchItemAlways)
         )
     }
     val userPreferences by watchViewModel.userPreferences.collectAsStateWithLifecycle()
@@ -296,8 +296,10 @@ private fun WatchAppRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                watchViewModel.projectLockController.lockAll()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> watchViewModel.onAppResumed()
+                Lifecycle.Event.ON_STOP -> watchViewModel.projectLockController.lockAll()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -382,19 +384,19 @@ private fun WatchAppRoot(
         if (activeItem != null && activeItem.statusEnum() == WatchWorkStatus.IN_PROGRESS) {
             serviceSyncedThisSession = true
             val owningProject = dashboardData.projectFor(activeItem.projectId)
-            val isProtectedLocked = owningProject?.protectedProject == true && owningProject.id !in unlockedProjectIds
-            val notifItem = if (isProtectedLocked) {
+            val isProtectedProject = owningProject?.protectedProject == true
+            val notifItem = if (isProtectedProject) {
                 activeItem.copy(
                     title = PublicAliasGenerator.displayTitle(
                         item = activeItem,
                         project = owningProject,
-                        unlockedProjectIds = unlockedProjectIds
+                        unlockedProjectIds = emptySet()
                     )
                 )
             } else {
                 activeItem
             }
-            val notifProjectName = if (isProtectedLocked) "Protected" else dashboardData.projectNameFor(activeItem.projectId)
+            val notifProjectName = if (isProtectedProject) "Protected" else dashboardData.projectNameFor(activeItem.projectId)
             WatchPomodoroForegroundService.syncActiveSession(
                 context = context,
                 item = notifItem,
@@ -426,6 +428,18 @@ private fun WatchAppRoot(
     }
 
     val navController = rememberSwipeDismissableNavController()
+    val currentBackStackEntry by navController.currentBackStackEntryFlow.collectAsStateWithLifecycle(initialValue = null)
+    val currentRoute = currentBackStackEntry?.destination?.route
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != null &&
+            currentRoute != WatchRoutes.PROJECT_DETAIL &&
+            currentRoute != WatchRoutes.EDIT_PROJECT &&
+            currentRoute != WatchRoutes.EDIT_ITEM &&
+            currentRoute != WatchRoutes.ITEM_PROGRESS
+        ) {
+            watchViewModel.projectLockController.lockAll()
+        }
+    }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
 
     LaunchedEffect(launchTarget?.requestId) {
@@ -925,7 +939,7 @@ private fun WatchAppRoot(
                             initialProjectId = projectId,
                             allWorkItems = dashboardData.workItems,
                             initialDraft = if (existing == null) pendingQuickAddDraft else null,
-                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays, recurrenceMaxCount, recurrenceEndAfterDays, recurrenceEndAnchorMillis ->
+                            onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays, recurrenceMaxCount, recurrenceEndAfterDays, recurrenceEndAnchorMillis, cardFinishOverride ->
                                 watchViewModel.saveWorkItem(
                                     existingItem = existing,
                                     projectId = projId,
@@ -945,7 +959,8 @@ private fun WatchAppRoot(
                                     recurrenceIntervalDays = recurrenceIntervalDays,
                                     recurrenceMaxCount = recurrenceMaxCount,
                                     recurrenceEndAfterDays = recurrenceEndAfterDays,
-                                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis
+                                    recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
+                                    cardFinishOverride = cardFinishOverride
                                 )
                                 watchViewModel.setPendingQuickAddDraft(null)
                                 navController.popBackStack()

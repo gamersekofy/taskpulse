@@ -43,6 +43,14 @@ enum class SharedCardMaterial(
             val normalized = ((styleIndex % entries.size) + entries.size) % entries.size
             return entries[normalized]
         }
+
+        fun fromOverrideOrNull(raw: String?): SharedCardMaterial? {
+            if (raw.isNullOrBlank()) return null
+            return entries.firstOrNull { it.name == raw.trim() }
+        }
+
+        fun resolveForItem(cardFinishOverride: String?, styleIndex: Int): SharedCardMaterial =
+            fromOverrideOrNull(cardFinishOverride) ?: forCardStyleIndex(styleIndex)
     }
 }
 

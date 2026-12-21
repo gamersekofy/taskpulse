@@ -71,15 +71,18 @@ import com.example.nlp.ChatRole
 import com.example.nlp.LocalScheduleChatEngine
 import com.example.nlp.ScheduleChatDraftTask
 import com.example.nlp.ScheduleChatMessage
+import com.example.shared.NlpParseSource
 import com.example.shared.NlpParsedTask
 import com.example.ui.components.PulseModalBottomSheet
 import com.example.ui.components.rememberExpressiveHaptics
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Experimental on-device scheduling chat sheet.
- * Always runs locally (deterministic reports/queries + optional AICore Gemini Nano extraction).
- * Never leaks protected project task titles outside unlocked projects.
+ * Runs conversational Gemini Nano via AICore when available, with a greeting-aware local fallback
+ * for unsupported devices or timeouts. Never leaks protected project task titles outside unlocked projects.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,11 +110,26 @@ fun ScheduleChatSheet(
         }
     }
     val aiReady = aiCoreEnabled && aiStatus == AiCoreSupportStatus.AVAILABLE
+    val engineBadgeText = when {
+        !aiCoreEnabled -> "Local Planner"
+        aiStatus == AiCoreSupportStatus.AVAILABLE -> "On-Device AI"
+        aiStatus == AiCoreSupportStatus.DOWNLOADABLE -> "Model downloadable"
+        aiStatus == AiCoreSupportStatus.DOWNLOADING -> "Downloading model"
+        else -> "Local Planner"
+    }
 
     val suggestionChips = remember(data.workItems, data.projects, unlockedProjectIds, nowMillis / 60_000L) {
         LocalScheduleChatEngine.buildSuggestionChips(data, nowMillis, unlockedProjectIds)
     }
-    val messages = remember { mutableStateListOf<ScheduleChatMessage>() }
+    var savedMessagesJson by rememberSaveable { mutableStateOf("[]") }
+    val messages = remember {
+        mutableStateListOf<ScheduleChatMessage>().apply {
+            addAll(decodeChatMessages(savedMessagesJson))
+        }
+    }
+    LaunchedEffect(messages.size, messages.lastOrNull()?.id, messages.lastOrNull()?.drafts) {
+        savedMessagesJson = encodeChatMessages(messages)
+    }
     var promptText by rememberSaveable { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
 
@@ -120,7 +138,9 @@ fun ScheduleChatSheet(
         if (text.isEmpty() || isThinking) return
         haptics.select()
         promptText = ""
+        val priorHistory = messages.toList()
         messages.add(ScheduleChatMessage(role = ChatRole.USER, text = text))
+        savedMessagesJson = encodeChatMessages(messages)
         isThinking = true
         scope.launch {
             val reply = LocalScheduleChatEngine.respond(
@@ -128,9 +148,11 @@ fun ScheduleChatSheet(
                 data = data,
                 nowMillis = nowMillis,
                 unlockedProjectIds = unlockedProjectIds,
-                aiCoreAvailable = aiReady
+                aiCoreAvailable = aiReady,
+                history = priorHistory
             )
             messages.add(reply)
+            savedMessagesJson = encodeChatMessages(messages)
             isThinking = false
             listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
         }
@@ -181,7 +203,7 @@ fun ScheduleChatSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (aiReady) "On-Device AI" else "Local Planner",
+                            text = engineBadgeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("chat_engine_badge")
@@ -207,10 +229,23 @@ fun ScheduleChatSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Ask about your schedule, get a daily report, or draft tasks.",
+                            text = "Ask about your schedule, chat, get a daily report, or draft tasks.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (aiCoreEnabled && aiStatus == AiCoreSupportStatus.DOWNLOADABLE) {
+                            Text(
+                                text = "Gemini Nano is supported here once downloaded by Android system services. Local Planner is active in the meantime.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (aiCoreEnabled && aiStatus == AiCoreSupportStatus.DOWNLOADING) {
+                            Text(
+                                text = "Gemini Nano is downloading in the background. Local Planner is active in the meantime.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(end = 4.dp)
@@ -246,6 +281,7 @@ fun ScheduleChatSheet(
                                             if (it.id == draftId) it.copy(approved = true) else it
                                         }
                                     )
+                                    savedMessagesJson = encodeChatMessages(messages)
                                 }
                             },
                             onEditDraft = { draft ->
@@ -275,6 +311,7 @@ fun ScheduleChatSheet(
                                             if (it.id == draftId) it.copy(dismissed = true) else it
                                         }
                                     )
+                                    savedMessagesJson = encodeChatMessages(messages)
                                 }
                             }
                         )
@@ -355,6 +392,20 @@ private fun ChatBubble(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
             )
         }
+        if (!isUser && (message.usedOnDeviceAi || !message.fallbackNote.isNullOrBlank())) {
+            val caption = when {
+                message.usedOnDeviceAi -> "Answered on-device with Gemini Nano"
+                else -> "Local fallback · ${message.fallbackNote}"
+            }
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(horizontal = 6.dp)
+                    .testTag("chat_reply_engine_note")
+            )
+        }
 
         message.drafts.filterNot { it.dismissed }.forEach { draft ->
             Surface(
@@ -427,3 +478,89 @@ private fun ChatBubble(
         }
     }
 }
+
+private fun encodeChatMessages(messages: List<ScheduleChatMessage>): String = runCatching {
+    JSONArray().apply {
+        messages.takeLast(40).forEach { msg ->
+            put(JSONObject().apply {
+                put("id", msg.id)
+                put("role", msg.role.name)
+                put("text", msg.text)
+                put("usedOnDeviceAi", msg.usedOnDeviceAi)
+                put("fallbackNote", msg.fallbackNote ?: "")
+                put("drafts", JSONArray().apply {
+                    msg.drafts.forEach { d ->
+                        put(JSONObject().apply {
+                            put("id", d.id)
+                            put("approved", d.approved)
+                            put("dismissed", d.dismissed)
+                            put("rawInput", d.parsed.rawInput)
+                            put("title", d.parsed.title)
+                            put("matchedProjectId", d.parsed.matchedProjectId ?: "")
+                            put("suggestedProjectName", d.parsed.suggestedProjectName ?: "")
+                            put("priority", d.parsed.priority)
+                            put("scheduledStartMillis", d.parsed.scheduledStartMillis)
+                            put("scheduleHasTime", d.parsed.scheduleHasTime)
+                            put("deadlineMillis", d.parsed.deadlineMillis)
+                            put("deadlineHasTime", d.parsed.deadlineHasTime)
+                            put("pomodoroWorkMinutes", d.parsed.pomodoroWorkMinutes)
+                            put("pomodoroBreakMinutes", d.parsed.pomodoroBreakMinutes)
+                            put("pomodoroWorkPeriods", d.parsed.pomodoroWorkPeriods)
+                            put("pomodoroBreakCount", d.parsed.pomodoroBreakCount)
+                        })
+                    }
+                })
+            })
+        }
+    }.toString()
+}.getOrDefault("[]")
+
+private fun decodeChatMessages(raw: String): List<ScheduleChatMessage> = runCatching {
+    val arr = JSONArray(raw)
+    buildList {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val role = if (obj.optString("role") == ChatRole.USER.name) ChatRole.USER else ChatRole.ASSISTANT
+            val draftsArr = obj.optJSONArray("drafts") ?: JSONArray()
+            val drafts = buildList {
+                for (j in 0 until draftsArr.length()) {
+                    val d = draftsArr.optJSONObject(j) ?: continue
+                    val title = d.optString("title", "").takeIf { it.isNotBlank() } ?: continue
+                    add(
+                        ScheduleChatDraftTask(
+                            id = d.optString("id"),
+                            approved = d.optBoolean("approved", false),
+                            dismissed = d.optBoolean("dismissed", false),
+                            parsed = NlpParsedTask(
+                                rawInput = d.optString("rawInput", title),
+                                title = title,
+                                matchedProjectId = d.optString("matchedProjectId").takeIf { it.isNotBlank() },
+                                suggestedProjectName = d.optString("suggestedProjectName").takeIf { it.isNotBlank() },
+                                priority = d.optString("priority", "MEDIUM"),
+                                scheduledStartMillis = d.optLong("scheduledStartMillis", 0L),
+                                scheduleHasTime = d.optBoolean("scheduleHasTime", true),
+                                deadlineMillis = d.optLong("deadlineMillis", 0L),
+                                deadlineHasTime = d.optBoolean("deadlineHasTime", false),
+                                pomodoroWorkMinutes = d.optLong("pomodoroWorkMinutes", 25L),
+                                pomodoroBreakMinutes = d.optLong("pomodoroBreakMinutes", 5L),
+                                pomodoroWorkPeriods = d.optLong("pomodoroWorkPeriods", 1L),
+                                pomodoroBreakCount = d.optLong("pomodoroBreakCount", 0L),
+                                source = NlpParseSource.OFFLINE
+                            )
+                        )
+                    )
+                }
+            }
+            add(
+                ScheduleChatMessage(
+                    id = obj.optString("id"),
+                    role = role,
+                    text = obj.optString("text"),
+                    usedOnDeviceAi = obj.optBoolean("usedOnDeviceAi", false),
+                    fallbackNote = obj.optString("fallbackNote").takeIf { it.isNotBlank() },
+                    drafts = drafts
+                )
+            )
+        }
+    }
+}.getOrDefault(emptyList())

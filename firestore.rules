@@ -67,6 +67,13 @@ service cloud.firestore {
       return recType in ['NONE', 'WEEKLY_DAYS', 'INTERVAL_DAYS'];
     }
 
+    function isValidCardFinishOverride(finish) {
+      return finish in [
+        '', 'STEEL_LETTERS', 'MEDALLION_DOME', 'PRISM_GLASS', 'PRISMATIC_STEEL',
+        'CHROMATIC_LETTERS', 'RADIAL_SUNBURST', 'AURORA_SILK', 'HALFTONE_SHIMMER'
+      ];
+    }
+
     function isValidWorkItem(data, userId) {
       return data.userId is string &&
              data.userId == userId &&
@@ -100,6 +107,7 @@ service cloud.firestore {
              (!('recurrenceSeriesFinished' in data) || data.recurrenceSeriesFinished is bool) &&
              (!('enableDndDuringFocus' in data) || data.enableDndDuringFocus is bool) &&
              (!('publicName' in data) || (data.publicName is string && data.publicName.size() <= 40)) &&
+             (!('cardFinishOverride' in data) || (data.cardFinishOverride is string && isValidCardFinishOverride(data.cardFinishOverride))) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -162,7 +170,7 @@ service cloud.firestore {
                          'recurrenceIntervalDays', 'recurrenceMaxCount',
                          'recurrenceCompletedCount', 'recurrenceEndAfterDays',
                          'recurrenceEndAnchorMillis', 'recurrenceSeriesFinished',
-                         'enableDndDuringFocus', 'publicName',
+                         'enableDndDuringFocus', 'publicName', 'cardFinishOverride',
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidWorkItem(incoming(), userId) &&
@@ -187,7 +195,7 @@ service cloud.firestore {
                              'recurrenceIntervalDays', 'recurrenceMaxCount',
                              'recurrenceCompletedCount', 'recurrenceEndAfterDays',
                              'recurrenceEndAnchorMillis', 'recurrenceSeriesFinished',
-                             'enableDndDuringFocus', 'publicName',
+                             'enableDndDuringFocus', 'publicName', 'cardFinishOverride',
                              'updatedAt'
                            ]) &&
                            (incoming().projectId == '' || exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId)))

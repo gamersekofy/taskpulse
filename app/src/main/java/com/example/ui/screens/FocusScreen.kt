@@ -117,7 +117,7 @@ fun FocusScreen(
         ProjectStatsCalculator.selectFocusCandidates(
             workItems = data.workItems.map { it.toShared() },
             nowMillis = nowMillis,
-            maxCount = 6,
+            maxCount = 8,
             includeOverdue = !hideOverdueInFocusSwitcher
         ).mapNotNull { itemsById[it.id] }
     }
@@ -450,17 +450,11 @@ private fun FocusHeroSection(
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onOpenLiveUpdateSettings = onOpenLiveUpdateSettings,
                 onInspectItem = { onInspectItem(heroItem) },
-                onOpenSwitcher = onOpenSwitcher
+                onOpenSwitcher = onOpenSwitcher,
+                onContinueToday = onContinueToday?.let { cb -> { cb(heroItem) } },
+                onMoveToTomorrow = onMoveToTomorrow?.let { cb -> { cb(heroItem) } },
+                onResetSession = onResetSession?.let { cb -> { cb(heroItem) } }
             )
-            if (heroItem.statusEnum == WorkStatus.PAUSED && onResetSession != null) {
-                PausedSessionContinueBar(
-                    onContinueToday = { onContinueToday?.invoke(heroItem) },
-                    onMoveToTomorrow = { onMoveToTomorrow?.invoke(heroItem) },
-                    onResetSession = { onResetSession(heroItem) },
-                    showDateActions = onContinueToday != null && onMoveToTomorrow != null,
-                    testTagPrefix = "paused_hero_${heroItem.id}"
-                )
-            }
         }
     } else {
         FocusWalletEmptyCard(

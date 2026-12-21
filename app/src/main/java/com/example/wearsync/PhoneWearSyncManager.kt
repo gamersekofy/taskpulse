@@ -449,7 +449,8 @@ object PhoneWearSyncManager {
                     recurrenceIntervalDays = command.recurrenceIntervalDays,
                     recurrenceMaxCount = command.recurrenceMaxCount,
                     recurrenceEndAfterDays = command.recurrenceEndAfterDays,
-                    recurrenceEndAnchorMillis = command.recurrenceEndAnchorMillis
+                    recurrenceEndAnchorMillis = command.recurrenceEndAnchorMillis,
+                    cardFinishOverride = command.cardFinishOverride
                 )
             }
             WearCommandType.UPDATE_WORK_ITEM -> {
@@ -473,7 +474,8 @@ object PhoneWearSyncManager {
                         recurrenceIntervalDays = command.recurrenceIntervalDays,
                         recurrenceMaxCount = command.recurrenceMaxCount,
                         recurrenceEndAfterDays = command.recurrenceEndAfterDays,
-                        recurrenceEndAnchorMillis = command.recurrenceEndAnchorMillis
+                        recurrenceEndAnchorMillis = command.recurrenceEndAnchorMillis,
+                        cardFinishOverride = command.cardFinishOverride
                     )
                 }
             }

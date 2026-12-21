@@ -757,3 +757,46 @@ test("Projects support autoDeleteOnComplete/protectedProject and WorkItems suppo
     })
   );
 });
+
+test("WorkItem supports optional allow-listed cardFinishOverride on create and update", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const projRef = aliceDb.collection("users").doc(ALICE_UID).collection("projects").doc("proj_finish");
+  const taskRef = aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_finish");
+
+  await assertSucceeds(projRef.set(sampleProject()));
+  await assertSucceeds(
+    taskRef.set({
+      ...sampleWorkItem(ALICE_UID, "proj_finish"),
+      cardFinishOverride: "AURORA_SILK",
+    })
+  );
+
+  await assertSucceeds(
+    taskRef.update({
+      cardFinishOverride: "HALFTONE_SHIMMER",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertSucceeds(
+    taskRef.update({
+      cardFinishOverride: "",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  await assertFails(
+    taskRef.update({
+      cardFinishOverride: "INVALID_SHADER",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("workItems").doc("task_finish_bad").set({
+      ...sampleWorkItem(ALICE_UID, "proj_finish"),
+      cardFinishOverride: 42,
+    })
+  );
+});
+

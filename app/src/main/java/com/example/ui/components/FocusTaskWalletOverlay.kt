@@ -482,13 +482,13 @@ fun FocusTaskWalletOverlay(
                             }
                         }
                     } else {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
                             Column(
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .weight(1f)
+                                    .fillMaxWidth()
                                     .verticalScroll(portraitScrollState)
-                                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp)
-                                    .navigationBarsPadding()
+                                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
                                     .testTag("focus_wallet_scroll_container"),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
@@ -530,17 +530,21 @@ fun FocusTaskWalletOverlay(
                                 )
                             }
 
-                            WalletConfirmButton(
-                                isCurrent = isCurrent,
-                                onClick = {
-                                    haptics.confirm()
-                                    onSelectCandidate(previewed)
-                                },
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
                                     .navigationBarsPadding()
-                                    .padding(horizontal = 24.dp, vertical = 16.dp)
-                            )
+                                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                WalletConfirmButton(
+                                    isCurrent = isCurrent,
+                                    onClick = {
+                                        haptics.confirm()
+                                        onSelectCandidate(previewed)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -562,7 +566,9 @@ private fun WalletTaskCard(
     nowMillis: Long,
     onClick: () -> Unit
 ) {
-    val cardMaterial = remember(rawStyleIndex) { SharedCardMaterial.forCardStyleIndex(rawStyleIndex) }
+    val cardMaterial = remember(candidate.cardFinishOverride, rawStyleIndex) {
+        SharedCardMaterial.resolveForItem(candidate.cardFinishOverride, rawStyleIndex)
+    }
     val cardHeight by animateDpAsState(
         targetValue = if (isExpanded) 200.dp else 58.dp,
         animationSpec = spring(

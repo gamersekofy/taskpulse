@@ -1545,6 +1545,7 @@ private fun ProjectDetailPane(
                     onDuplicate = if (isReadOnly) null else ({ onDuplicateItem(item) }),
                     onDelete = if (isReadOnly) null else ({ onDeleteItem(item) }),
                     readOnly = isReadOnly,
+                    showPublicAliasSubtext = !isInbox && project.protectedProject,
                     cardPosition = CardGroupPosition.forIndex(idx, filteredItems.size)
                 )
             }

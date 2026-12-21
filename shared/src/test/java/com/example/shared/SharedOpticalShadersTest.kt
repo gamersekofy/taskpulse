@@ -32,6 +32,34 @@ class SharedOpticalShadersTest {
     }
 
     @Test
+    fun cardMaterial_resolveForItemHonorsValidOverrideAndFallsBackToDeck() {
+        assertEquals(
+            SharedCardMaterial.RADIAL_SUNBURST,
+            SharedCardMaterial.resolveForItem("RADIAL_SUNBURST", styleIndex = 0)
+        )
+        assertEquals(
+            SharedCardMaterial.CHROMATIC_LETTERS,
+            SharedCardMaterial.resolveForItem(" CHROMATIC_LETTERS ", styleIndex = 2)
+        )
+        assertEquals(
+            SharedCardMaterial.PRISM_GLASS,
+            SharedCardMaterial.resolveForItem("", styleIndex = 2)
+        )
+        assertEquals(
+            SharedCardMaterial.HALFTONE_SHIMMER,
+            SharedCardMaterial.resolveForItem("INVALID_FINISH", styleIndex = 7)
+        )
+        assertEquals(
+            null,
+            SharedCardMaterial.fromOverrideOrNull("   ")
+        )
+        assertEquals(
+            SharedCardMaterial.MEDALLION_DOME,
+            SharedCardMaterial.fromOverrideOrNull("MEDALLION_DOME")
+        )
+    }
+
+    @Test
     fun taskDeletionEffect_safeValueOfDefaultsToSparks() {
         assertEquals(SharedTaskDeletionEffect.SPARKS, SharedTaskDeletionEffect.safeValueOf(null))
         assertEquals(SharedTaskDeletionEffect.SPARKS, SharedTaskDeletionEffect.safeValueOf("UNKNOWN"))

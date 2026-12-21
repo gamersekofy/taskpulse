@@ -113,7 +113,6 @@ import com.example.wear.ui.components.WatchBreathingFocusOrbBackdrop
 import com.example.wear.ui.components.WatchGlowingProgressRing
 import com.example.wear.ui.components.WatchLinearProgressBar
 import com.example.wear.ui.components.WatchOverdueChip
-import com.example.wear.ui.components.WatchPausedContinueRow
 import com.example.wear.ui.components.WatchPomodoroSlotStrip
 import com.example.wear.ui.components.WatchProjectBadge
 import com.example.wear.ui.components.WatchPullToRefreshContainer
@@ -121,7 +120,6 @@ import com.example.wear.ui.components.WatchShimmerSkeleton
 import com.example.wear.ui.components.WatchWalletCardStyles
 import com.example.wear.ui.components.WatchWalletHeroCard
 import com.example.wear.ui.components.WatchWalletTaskCard
-import com.example.wear.ui.components.rememberWatchFoilTiltState
 import com.example.wear.ui.components.WatchWorkItemCard
 import com.example.wear.ui.components.formatWatchWalletExpiryTag
 import com.example.wear.ui.components.rememberSurfaceTransformation
@@ -131,6 +129,7 @@ import com.example.wear.ui.theme.WatchUrgentCriticalColor
 import com.example.wear.ui.theme.rememberWatchHaptics
 import com.example.wear.ui.theme.watchCountdownLargeStyle
 import com.example.wear.ui.theme.watchHeroSerifStyle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -179,7 +178,7 @@ fun WatchFocusPage(
         ProjectStatsCalculator.selectFocusCandidates(
             workItems = data.workItems,
             nowMillis = nowForFocus,
-            maxCount = 6,
+            maxCount = 8,
             includeOverdue = !hideOverdueInFocusSwitcher
         )
     }
@@ -276,7 +275,11 @@ fun WatchFocusPage(
                     .clipToBounds()
                     .rotaryScrollableList(listState, rotaryFocusRequester)
             ) {
-            if (activeItem == null && data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
+            if (data.isBootstrapping && !data.isReady && displayHero == null) {
+                item(key = "focus_bootstrap_shimmer") {
+                    WatchShimmerSkeleton()
+                }
+            } else if (activeItem == null && data.syncMode == SyncConnectionMode.NEEDS_SETUP && !data.isReady) {
                 item(key = "setup_banner") {
                     WatchUnlinkedBannerCard(
                         transformation = rememberSurfaceTransformation(transformationSpec),
@@ -317,19 +320,11 @@ fun WatchFocusPage(
                             haptics.select()
                             onOpenFocusSwitcher()
                         },
+                        onContinueToday = onContinueToday?.let { cb -> { cb(displayHero) } },
+                        onMoveToTomorrow = onMoveToTomorrow?.let { cb -> { cb(displayHero) } },
+                        onResetSession = onResetSession?.let { cb -> { cb(displayHero) } },
                         modifier = Modifier.fillMaxWidth()
                     )
-                }
-
-                if (displayHero.statusEnum() == WatchWorkStatus.PAUSED && onResetSession != null) {
-                    item(key = "wallet_hero_continue") {
-                        WatchPausedContinueRow(
-                            onContinueToday = { onContinueToday?.invoke(displayHero) },
-                            onMoveToTomorrow = { onMoveToTomorrow?.invoke(displayHero) },
-                            onResetSession = { onResetSession(displayHero) },
-                            showDateActions = onContinueToday != null && onMoveToTomorrow != null
-                        )
-                    }
                 }
 
                 if (!hasNotificationPermission) {
@@ -930,16 +925,11 @@ fun WatchFocusSwitcherScreen(
     onPickRandom: ((SharedWorkItem, List<SharedWorkItem>) -> Unit)? = null
 ) {
     val haptics = rememberWatchHaptics()
-    val effects = LocalWatchVisualEffectsConfig.current
-    val foilTiltState = rememberWatchFoilTiltState(
-        enabled = effects.iridescentFoil,
-        reducedMotion = effects.reducedMotion,
-        isAmbient = effects.isAmbient
-    )
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val rotaryFocusRequester = rememberRotaryFocusRequester()
     LaunchedEffect(Unit) {
+        delay(120L)
         runCatching { rotaryFocusRequester.requestFocus() }
     }
     val now by rememberNow(periodMillis = 60_000L)
@@ -947,7 +937,7 @@ fun WatchFocusSwitcherScreen(
         ProjectStatsCalculator.selectFocusCandidates(
             workItems = data.workItems,
             nowMillis = now,
-            maxCount = 6,
+            maxCount = 8,
             includeOverdue = !hideOverdueInFocusSwitcher
         )
     }
@@ -1053,7 +1043,7 @@ fun WatchFocusSwitcherScreen(
                         style = style,
                         styleIndex = styleIdx,
                         rawStyleIndex = index,
-                        tiltProvider = { foilTiltState.value },
+                        tiltProvider = { Offset(0.18f, -0.14f) },
                         selected = selected,
                         isPaused = isPaused,
                         isOverdue = isOverdue,
@@ -1950,29 +1940,19 @@ fun WatchSchedulePage(
                         items = inProgressItems,
                         key = { "sched_in_progress_${it.id}" }
                     ) { item ->
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            WatchWorkItemCard(
-                                item = item,
-                                project = data.projectFor(item.projectId),
-                                transformation = rememberSurfaceTransformation(transformationSpec),
-                                onInspect = {
-                                    haptics.select()
-                                    onInspectItem(item)
-                                },
-                                onToggleFocus = { onToggleFocus(item) }
-                            )
-                            if (onResetSession != null) {
-                                WatchPausedContinueRow(
-                                    onContinueToday = { onContinueToday?.invoke(item) },
-                                    onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
-                                    onResetSession = { onResetSession(item) },
-                                    showDateActions = onContinueToday != null && onMoveToTomorrow != null
-                                )
-                            }
-                        }
+                        WatchWorkItemCard(
+                            item = item,
+                            project = data.projectFor(item.projectId),
+                            transformation = rememberSurfaceTransformation(transformationSpec),
+                            onContinueToday = onContinueToday?.let { cb -> { cb(item) } },
+                            onMoveToTomorrow = onMoveToTomorrow?.let { cb -> { cb(item) } },
+                            onResetSession = onResetSession?.let { cb -> { cb(item) } },
+                            onInspect = {
+                                haptics.select()
+                                onInspectItem(item)
+                            },
+                            onToggleFocus = { onToggleFocus(item) }
+                        )
                     }
                 }
 

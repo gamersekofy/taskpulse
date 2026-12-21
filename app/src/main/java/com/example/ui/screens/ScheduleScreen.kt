@@ -510,17 +510,11 @@ fun ScheduleScreen(
                                         onPostpone = { onPostponeItem(item) },
                                         onDuplicate = { onDuplicateItem(item) },
                                         onDelete = { onDeleteItem(item) },
+                                        onContinueToday = onContinueToday?.let { cb -> { cb(item) } },
+                                        onMoveToTomorrow = onMoveToTomorrow?.let { cb -> { cb(item) } },
+                                        onResetSession = onResetSession?.let { cb -> { cb(item) } },
                                         cardPosition = CardGroupPosition.forIndex(idx, inProgressItems.size)
                                     )
-                                    if (onResetSession != null) {
-                                        PausedSessionContinueBar(
-                                            onContinueToday = { onContinueToday?.invoke(item) },
-                                            onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
-                                            onResetSession = { onResetSession(item) },
-                                            showDateActions = onContinueToday != null && onMoveToTomorrow != null,
-                                            testTagPrefix = "paused_${item.id}"
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -940,17 +934,11 @@ fun ScheduleScreen(
                                     onDelete = {
                                         showUnscheduledSheet = false
                                         onDeleteItem(item)
-                                    }
+                                    },
+                                    onContinueToday = onContinueToday?.let { cb -> { cb(item) } },
+                                    onMoveToTomorrow = onMoveToTomorrow?.let { cb -> { cb(item) } },
+                                    onResetSession = onResetSession?.let { cb -> { cb(item) } }
                                 )
-                                if (onResetSession != null) {
-                                    PausedSessionContinueBar(
-                                        onContinueToday = { onContinueToday?.invoke(item) },
-                                        onMoveToTomorrow = { onMoveToTomorrow?.invoke(item) },
-                                        onResetSession = { onResetSession(item) },
-                                        showDateActions = onContinueToday != null && onMoveToTomorrow != null,
-                                        testTagPrefix = "paused_sheet_${item.id}"
-                                    )
-                                }
                             }
                         }
                     }

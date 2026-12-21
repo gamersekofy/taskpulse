@@ -290,6 +290,7 @@ data class WorkItem(
     val recurrenceSeriesFinished: Boolean = false,
     val enableDndDuringFocus: Boolean = false,
     val publicName: String = "",
+    val cardFinishOverride: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -488,6 +489,7 @@ fun WorkItem.toShared(): SharedWorkItem = SharedWorkItem(
     recurrenceSeriesFinished = recurrenceSeriesFinished,
     enableDndDuringFocus = enableDndDuringFocus,
     publicName = publicName,
+    cardFinishOverride = cardFinishOverride,
     createdAtMillis = createdAt?.toDate()?.time ?: 0L,
     updatedAtMillis = updatedAt?.toDate()?.time ?: 0L
 )

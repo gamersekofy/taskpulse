@@ -168,7 +168,7 @@ internal fun WatchWalletTaskCard(
     val overdueInk = Color(0xFF9E1B1B)
     val foilEnabled = LocalWatchVisualEffectsConfig.current.iridescentFoil &&
         !LocalWatchVisualEffectsConfig.current.isAmbient
-    val cardMaterial = SharedCardMaterial.forCardStyleIndex(rawStyleIndex)
+    val cardMaterial = SharedCardMaterial.resolveForItem(item.cardFinishOverride, rawStyleIndex)
 
     Card(
         onClick = onClick,

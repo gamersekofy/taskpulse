@@ -5,6 +5,11 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,14 +28,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
 import com.example.wear.ui.icons.WatchTimerAndNotificationIcons
+import com.example.wear.ui.theme.rememberWatchHaptics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -336,6 +345,10 @@ fun WatchWorkItemCard(
     transformation: SurfaceTransformation,
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
+    showPublicAliasSubtext: Boolean = false,
+    onContinueToday: (() -> Unit)? = null,
+    onMoveToTomorrow: (() -> Unit)? = null,
+    onResetSession: (() -> Unit)? = null,
     onInspect: () -> Unit,
     onToggleFocus: () -> Unit
 ) {
@@ -351,6 +364,9 @@ fun WatchWorkItemCard(
     val isRunning = status == WatchWorkStatus.IN_PROGRESS
     val isPaused = status == WatchWorkStatus.PAUSED
     val isDone = status == WatchWorkStatus.DONE
+    val haptics = rememberWatchHaptics()
+    var showPausedControls by rememberSaveable(item.id, item.status) { mutableStateOf(false) }
+    val hasPausedControls = isPaused && !isDone && !readOnly && onResetSession != null
     val nowForOverdue by rememberNow(periodMillis = 60_000L)
     val isOverdue = !isDone && SharedWorkspaceFilter.isWorkItemOverdue(item, nowForOverdue)
 
@@ -402,6 +418,27 @@ fun WatchWorkItemCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (showPublicAliasSubtext && item.publicName.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.testTag("watch_work_item_alias_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = WatchSyncAndEditorIcons.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = "Alias: ${item.publicName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -425,6 +462,36 @@ fun WatchWorkItemCard(
                     }
                 }
 
+                if (hasPausedControls) {
+                    IconButton(
+                        onClick = {
+                            haptics.select()
+                            showPausedControls = !showPausedControls
+                        },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (showPausedControls) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (showPausedControls) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("watch_paused_${item.id}_options_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (showPausedControls) Icons.Rounded.Close else WatchTimerAndNotificationIcons.Schedule,
+                            contentDescription = if (showPausedControls) "Hide paused options" else "Paused options",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
                 if (!isDone && !readOnly) {
                     IconButton(
                         onClick = onToggleFocus,
@@ -440,6 +507,31 @@ fun WatchWorkItemCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+            }
+
+            if (hasPausedControls) {
+                AnimatedVisibility(
+                    visible = showPausedControls,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                ) {
+                    WatchPausedContinueRow(
+                        onContinueToday = {
+                            showPausedControls = false
+                            onContinueToday?.invoke()
+                        },
+                        onMoveToTomorrow = {
+                            showPausedControls = false
+                            onMoveToTomorrow?.invoke()
+                        },
+                        onResetSession = {
+                            showPausedControls = false
+                            onResetSession?.invoke()
+                        },
+                        showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                        collapsible = false
+                    )
                 }
             }
 

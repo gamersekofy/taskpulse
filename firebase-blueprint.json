@@ -199,6 +199,21 @@
           "type": "string",
           "description": "Optional neutral alias shown outside an unlocked protected project (0-40 characters)."
         },
+        "cardFinishOverride": {
+          "type": "string",
+          "enum": [
+            "",
+            "STEEL_LETTERS",
+            "MEDALLION_DOME",
+            "PRISM_GLASS",
+            "PRISMATIC_STEEL",
+            "CHROMATIC_LETTERS",
+            "RADIAL_SUNBURST",
+            "AURORA_SILK",
+            "HALFTONE_SHIMMER"
+          ],
+          "description": "Optional manual wallet card finish override (empty string means Auto)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

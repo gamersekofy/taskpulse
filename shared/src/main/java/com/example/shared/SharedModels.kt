@@ -80,6 +80,7 @@ data class SharedWorkItem(
     val recurrenceSeriesFinished: Boolean = false,
     val enableDndDuringFocus: Boolean = false,
     val publicName: String = "",
+    val cardFinishOverride: String = "",
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 ) {

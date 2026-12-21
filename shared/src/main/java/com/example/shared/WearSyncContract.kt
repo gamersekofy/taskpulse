@@ -92,6 +92,7 @@ data class WearCommand(
     val autoDeleteOnComplete: Boolean = false,
     val protectedProject: Boolean = false,
     val publicName: String = "",
+    val cardFinishOverride: String = "",
     val keepOverdueOnOriginalDate: Boolean = false,
     val hideOverdueInFocusSwitcher: Boolean = false,
     val hideOverdueInToday: Boolean = false,
@@ -167,6 +168,7 @@ object WearSyncCodec {
                             put("recurrenceSeriesFinished", w.recurrenceSeriesFinished)
                             put("enableDndDuringFocus", w.enableDndDuringFocus)
                             put("publicName", w.publicName)
+                            put("cardFinishOverride", w.cardFinishOverride)
                             put("createdAtMillis", w.createdAtMillis)
                             put("updatedAtMillis", w.updatedAtMillis)
                         }
@@ -243,6 +245,7 @@ object WearSyncCodec {
                             recurrenceSeriesFinished = obj.optBoolean("recurrenceSeriesFinished", false),
                             enableDndDuringFocus = obj.optBoolean("enableDndDuringFocus", false),
                             publicName = obj.optString("publicName", ""),
+                            cardFinishOverride = obj.optString("cardFinishOverride", ""),
                             createdAtMillis = obj.optLong("createdAtMillis", 0L),
                             updatedAtMillis = obj.optLong("updatedAtMillis", 0L)
                         )
@@ -302,6 +305,7 @@ object WearSyncCodec {
             put("autoDeleteOnComplete", cmd.autoDeleteOnComplete)
             put("protectedProject", cmd.protectedProject)
             put("publicName", cmd.publicName)
+            put("cardFinishOverride", cmd.cardFinishOverride)
             put("keepOverdueOnOriginalDate", cmd.keepOverdueOnOriginalDate)
             put("hideOverdueInFocusSwitcher", cmd.hideOverdueInFocusSwitcher)
             put("hideOverdueInToday", cmd.hideOverdueInToday)
@@ -351,6 +355,7 @@ object WearSyncCodec {
                 autoDeleteOnComplete = obj.optBoolean("autoDeleteOnComplete", false),
                 protectedProject = obj.optBoolean("protectedProject", false),
                 publicName = obj.optString("publicName", ""),
+                cardFinishOverride = obj.optString("cardFinishOverride", ""),
                 keepOverdueOnOriginalDate = obj.optBoolean("keepOverdueOnOriginalDate", false),
                 hideOverdueInFocusSwitcher = obj.optBoolean("hideOverdueInFocusSwitcher", false),
                 hideOverdueInToday = obj.optBoolean("hideOverdueInToday", false),

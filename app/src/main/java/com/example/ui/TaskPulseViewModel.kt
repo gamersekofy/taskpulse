@@ -589,6 +589,7 @@ class TaskPulseViewModel(
         recurrenceEndAfterDays: Long = existingItem?.recurrenceEndAfterDays ?: 0L,
         recurrenceEndAnchorMillis: Long = existingItem?.recurrenceEndAnchorMillis ?: 0L,
         enableDndDuringFocus: Boolean = existingItem?.enableDndDuringFocus ?: false,
+        cardFinishOverride: String = existingItem?.cardFinishOverride ?: "",
         onComplete: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -612,7 +613,8 @@ class TaskPulseViewModel(
                     recurrenceMaxCount = recurrenceMaxCount,
                     recurrenceEndAfterDays = recurrenceEndAfterDays,
                     recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
-                    enableDndDuringFocus = enableDndDuringFocus
+                    enableDndDuringFocus = enableDndDuringFocus,
+                    cardFinishOverride = cardFinishOverride
                 ).onSuccess {
                     emitMessage("Added \"$title\"")
                     onComplete(true)
@@ -641,7 +643,8 @@ class TaskPulseViewModel(
                     recurrenceMaxCount = recurrenceMaxCount,
                     recurrenceEndAfterDays = recurrenceEndAfterDays,
                     recurrenceEndAnchorMillis = recurrenceEndAnchorMillis,
-                    enableDndDuringFocus = enableDndDuringFocus
+                    enableDndDuringFocus = enableDndDuringFocus,
+                    cardFinishOverride = cardFinishOverride
                 ).onSuccess {
                     emitMessage("Work item updated")
                     onComplete(true)
