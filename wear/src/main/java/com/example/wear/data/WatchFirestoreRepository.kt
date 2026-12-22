@@ -105,12 +105,14 @@ class WatchFirestoreRepository(
         iconKey: String,
         deadlineMillis: Long,
         autoDeleteOnComplete: Boolean = false,
-        protectedProject: Boolean = false
+        protectedProject: Boolean = false,
+        explicitDocId: String? = null
     ): Result<String> = runCatching {
         val uid = requireUserId()
         val trimmedName = name.trim().take(60)
         require(trimmedName.isNotEmpty()) { "Project name cannot be empty." }
-        val docRef = db.collection("users").document(uid).collection("projects").document()
+        val projectsCol = db.collection("users").document(uid).collection("projects")
+        val docRef = if (!explicitDocId.isNullOrBlank()) projectsCol.document(explicitDocId) else projectsCol.document()
         docRef.set(
             mapOf(
                 "userId" to uid,
@@ -203,7 +205,8 @@ class WatchFirestoreRepository(
         recurrenceMaxCount: Long = 0L,
         recurrenceEndAfterDays: Long = 0L,
         recurrenceEndAnchorMillis: Long = 0L,
-        cardFinishOverride: String = ""
+        cardFinishOverride: String = "",
+        explicitDocId: String? = null
     ): Result<String> = runCatching {
         val uid = requireUserId()
         val cleanProjectId = projectId.trim()
@@ -235,7 +238,8 @@ class WatchFirestoreRepository(
             )
         } else 0L
 
-        val docRef = db.collection("users").document(uid).collection("workItems").document()
+        val itemsCol = db.collection("users").document(uid).collection("workItems")
+        val docRef = if (!explicitDocId.isNullOrBlank()) itemsCol.document(explicitDocId) else itemsCol.document()
         val generatedPublicName = PublicAliasGenerator.generate(docRef.id)
         docRef.set(
             mapOf(

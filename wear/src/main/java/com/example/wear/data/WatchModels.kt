@@ -228,7 +228,8 @@ data class WatchDashboardData(
     val isPhoneConnected: Boolean = false,
     val isDirectCloudSignedIn: Boolean = false,
     val isSyncing: Boolean = false,
-    val isBootstrapping: Boolean = false
+    val isBootstrapping: Boolean = false,
+    val revision: Long = 0L
 ) {
     val isReady: Boolean
         get() = isDirectCloudSignedIn ||

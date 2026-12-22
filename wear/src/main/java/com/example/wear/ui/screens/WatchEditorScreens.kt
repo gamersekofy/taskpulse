@@ -499,6 +499,8 @@ fun WatchWorkItemEditorScreen(
     initialProjectId: String?,
     allWorkItems: List<SharedWorkItem> = emptyList(),
     initialDraft: NlpParsedTask? = null,
+    initialScheduledStartMillis: Long = 0L,
+    initialScheduleHasTime: Boolean = true,
     onSave: (
         projectId: String,
         title: String,
@@ -527,7 +529,7 @@ fun WatchWorkItemEditorScreen(
     val rotaryFocusRequester = rememberRotaryFocusRequester()
 
     val draft = if (existingItem == null) initialDraft else null
-    val draftKey = existingItem?.id ?: draft?.rawInput
+    val draftKey = Triple(existingItem?.id ?: draft?.rawInput, initialScheduledStartMillis, initialScheduleHasTime)
 
     val defaultProjectId = remember(
         existingItem?.id,
@@ -555,10 +557,10 @@ fun WatchWorkItemEditorScreen(
         mutableStateOf(existingItem?.priority ?: draft?.priority ?: WatchWorkPriority.MEDIUM.name)
     }
     var scheduledStartMillis by remember(draftKey) {
-        mutableLongStateOf(existingItem?.scheduledStartMillis ?: draft?.scheduledStartMillis ?: 0L)
+        mutableLongStateOf(existingItem?.scheduledStartMillis ?: draft?.scheduledStartMillis ?: initialScheduledStartMillis)
     }
     var scheduleHasTime by remember(draftKey) {
-        mutableStateOf(existingItem?.scheduleHasTime ?: draft?.scheduleHasTime ?: true)
+        mutableStateOf(existingItem?.scheduleHasTime ?: draft?.scheduleHasTime ?: initialScheduleHasTime)
     }
     var deadlineMillis by remember(draftKey) {
         mutableLongStateOf(existingItem?.deadlineMillis ?: draft?.deadlineMillis ?: 0L)

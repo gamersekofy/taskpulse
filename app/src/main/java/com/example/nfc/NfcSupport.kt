@@ -16,6 +16,7 @@ import android.view.Surface
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import com.example.data.NfcTagActionType
+import com.example.data.NfcTagRecord
 import com.example.settings.NfcRippleOrigin
 import java.io.IOException
 import java.util.UUID
@@ -25,8 +26,20 @@ data class NfcHardwareStatus(
     val hasHardware: Boolean = false,
     val isEnabled: Boolean = false,
     val antennaInfoSupported: Boolean = false,
-    val rawCoilPortraitUv: Offset? = null
+    val rawCoilPortraitUv: Offset? = null,
+    val rawCoilPortraitUvs: List<Offset> = emptyList()
 ) {
+    /**
+     * All discovered NFC coil positions in portrait normalized UV space, preserving compatibility
+     * with older callers that only populate [rawCoilPortraitUv].
+     */
+    val effectiveCoilPortraitUvs: List<Offset>
+        get() = when {
+            rawCoilPortraitUvs.isNotEmpty() -> rawCoilPortraitUvs
+            rawCoilPortraitUv != null -> listOf(rawCoilPortraitUv)
+            else -> emptyList()
+        }
+
     companion object {
         val Unsupported = NfcHardwareStatus()
     }
@@ -39,6 +52,21 @@ data class NfcPayload(
     val tagId: String = ""
 )
 
+enum class NfcGuidanceZone {
+    BOTTOM,
+    TOP,
+    CENTER
+}
+
+@Immutable
+data class NfcGuidancePlacement(
+    val zone: NfcGuidanceZone,
+    /** Normalized vertical center (0..1) used when [zone] is [NfcGuidanceZone.CENTER]. */
+    val centerBiasY: Float = 0.5f,
+    /** True when a coil lies close to the top bar so the action/close controls tuck into the card. */
+    val dockHeaderInCard: Boolean = false
+)
+
 /**
  * Checks whether the device physically declares NFC hardware and exposes a default NfcAdapter.
  */
@@ -49,7 +77,7 @@ fun hasNfcHardware(context: Context): Boolean = runCatching {
 }.getOrDefault(false)
 
 /**
- * Reads live NFC adapter enabled state and Android 14+ NfcAntennaInfo coil coordinates.
+ * Reads live NFC adapter enabled state and all Android 14+ NfcAntennaInfo coil coordinates.
  * Call again on ON_RESUME so toggling NFC in system settings is reflected immediately.
  */
 fun queryNfcHardwareStatus(context: Context): NfcHardwareStatus {
@@ -68,31 +96,37 @@ fun queryNfcHardwareStatus(context: Context): NfcHardwareStatus {
             hasHardware = true,
             isEnabled = enabled,
             antennaInfoSupported = false,
-            rawCoilPortraitUv = null
+            rawCoilPortraitUv = null,
+            rawCoilPortraitUvs = emptyList()
         )
     }
 
-    val portraitUv = runCatching {
-        val info = adapter.nfcAntennaInfo ?: return@runCatching null
+    val portraitUvs = runCatching {
+        val info = adapter.nfcAntennaInfo ?: return@runCatching emptyList()
         val antennas = info.availableNfcAntennas
         if (antennas.isEmpty() || info.deviceWidth <= 0 || info.deviceHeight <= 0) {
-            return@runCatching null
+            return@runCatching emptyList()
         }
-        val first = antennas[0]
-        mapAntennaMmToNormalizedUv(
-            locationXMm = first.locationX,
-            locationYMm = first.locationY,
-            deviceWidthMm = info.deviceWidth,
-            deviceHeightMm = info.deviceHeight,
-            displayRotation = Surface.ROTATION_0
-        )
-    }.getOrNull()
+        antennas.mapNotNull { antenna ->
+            mapAntennaMmToNormalizedUv(
+                locationXMm = antenna.locationX,
+                locationYMm = antenna.locationY,
+                deviceWidthMm = info.deviceWidth,
+                deviceHeightMm = info.deviceHeight,
+                displayRotation = Surface.ROTATION_0
+            )
+        }.distinctBy {
+            // Collapse virtually identical HAL entries reported by some OEMs.
+            (it.x * 100f).toInt() to (it.y * 100f).toInt()
+        }
+    }.getOrDefault(emptyList())
 
     return NfcHardwareStatus(
         hasHardware = true,
         isEnabled = enabled,
-        antennaInfoSupported = portraitUv != null,
-        rawCoilPortraitUv = portraitUv
+        antennaInfoSupported = portraitUvs.isNotEmpty(),
+        rawCoilPortraitUv = portraitUvs.firstOrNull(),
+        rawCoilPortraitUvs = portraitUvs
     )
 }
 
@@ -126,18 +160,96 @@ fun rotatePortraitUv(portraitUv: Offset, displayRotation: Int): Offset {
 }
 
 /**
- * Resolves the normalized ripple origin UV for the user's preferred style, safely falling back
+ * Resolves all normalized ripple origins for the user's preferred style, safely falling back
  * to the top-center edge (0.5, 0.0) when NFC coil coordinates are unavailable.
+ */
+fun resolveNfcRippleOrigins(
+    preference: NfcRippleOrigin,
+    status: NfcHardwareStatus,
+    displayRotation: Int
+): List<Offset> {
+    if (preference == NfcRippleOrigin.NFC_COIL) {
+        val portraitUvs = status.effectiveCoilPortraitUvs
+        if (portraitUvs.isNotEmpty()) {
+            return portraitUvs.map { rotatePortraitUv(it, displayRotation) }
+        }
+    }
+    return listOf(TOP_EDGE_ORIGIN)
+}
+
+/**
+ * Resolves the primary normalized ripple origin UV for single-origin callers.
  */
 fun resolveNfcRippleOrigin(
     preference: NfcRippleOrigin,
     status: NfcHardwareStatus,
     displayRotation: Int
-): Offset {
-    if (preference == NfcRippleOrigin.NFC_COIL && status.rawCoilPortraitUv != null) {
-        return rotatePortraitUv(status.rawCoilPortraitUv, displayRotation)
+): Offset = resolveNfcRippleOrigins(preference, status, displayRotation).first()
+
+/**
+ * Computes the clearest unobstructed vertical region for the NFC write guidance card and action
+ * bar so controls never collide with any discovered coil beacon or outline guide (single or dual).
+ */
+fun computeNfcGuidancePlacement(
+    coilOriginsUv: List<Offset>,
+    cardHeightFraction: Float = 0.28f,
+    topChromeFraction: Float = 0.12f,
+    beaconPaddingFraction: Float = 0.09f
+): NfcGuidancePlacement {
+    if (coilOriginsUv.isEmpty()) {
+        return NfcGuidancePlacement(zone = NfcGuidanceZone.BOTTOM, centerBiasY = 0.5f, dockHeaderInCard = false)
     }
-    return TOP_EDGE_ORIGIN
+    val sortedY = coilOriginsUv
+        .map { it.y.coerceIn(0.06f, 0.90f) }
+        .sorted()
+    val minCoilY = sortedY.first()
+    val maxCoilY = sortedY.last()
+
+    val topClear = (minCoilY - beaconPaddingFraction).coerceAtLeast(0f)
+    val bottomClear = (1f - (maxCoilY + beaconPaddingFraction)).coerceAtLeast(0f)
+    val dockHeaderInCard = minCoilY < (topChromeFraction + beaconPaddingFraction)
+
+    var bestInteriorGap = 0f
+    var bestInteriorCenter = 0.5f
+    for (i in 0 until sortedY.lastIndex) {
+        val start = (sortedY[i] + beaconPaddingFraction).coerceIn(0f, 1f)
+        val end = (sortedY[i + 1] - beaconPaddingFraction).coerceIn(0f, 1f)
+        val gap = (end - start).coerceAtLeast(0f)
+        if (gap > bestInteriorGap) {
+            bestInteriorGap = gap
+            bestInteriorCenter = (start + end) * 0.5f
+        }
+    }
+
+    val comfortableHeight = cardHeightFraction.coerceIn(0.18f, 0.55f) + 0.02f
+    val zone = when {
+        bottomClear >= comfortableHeight -> NfcGuidanceZone.BOTTOM
+        topClear >= comfortableHeight && !dockHeaderInCard -> NfcGuidanceZone.TOP
+        bestInteriorGap >= comfortableHeight -> NfcGuidanceZone.CENTER
+        topClear >= comfortableHeight -> NfcGuidanceZone.TOP
+        bestInteriorGap > bottomClear && bestInteriorGap > topClear -> NfcGuidanceZone.CENTER
+        topClear > bottomClear -> NfcGuidanceZone.TOP
+        else -> NfcGuidanceZone.BOTTOM
+    }
+    return NfcGuidancePlacement(
+        zone = zone,
+        centerBiasY = bestInteriorCenter.coerceIn(0.25f, 0.75f),
+        dockHeaderInCard = dockHeaderInCard
+    )
+}
+
+/**
+ * Finds an existing saved NFC rule that matches the scanned tag's TaskPulse ID, excluding the
+ * rule currently being edited so rewriting the same card doesn't trigger a false duplicate warning.
+ */
+fun findMatchingNfcRule(
+    existingTags: List<NfcTagRecord>,
+    existingPayload: NfcPayload?,
+    editingTagId: String?
+): NfcTagRecord? {
+    val existingId = existingPayload?.tagId?.trim().orEmpty()
+    if (existingId.isEmpty()) return null
+    return existingTags.firstOrNull { it.id == existingId && it.id != editingTagId }
 }
 
 val TOP_EDGE_ORIGIN = Offset(0.5f, 0.0f)
@@ -248,6 +360,31 @@ object NfcUriCodec {
         }
         return null
     }
+
+    /**
+     * Reads any existing TaskPulse NDEF payload currently programmed on [tag] without throwing.
+     * Prefers cached NDEF data to avoid unnecessary RF disconnects before writing.
+     */
+    fun readExistingPayloadFromTag(tag: Tag): NfcPayload? = runCatching {
+        val ndef = Ndef.get(tag) ?: return@runCatching null
+        val cached = ndef.cachedNdefMessage
+        if (cached != null) {
+            cached.records.forEach { record ->
+                decode(record.toUri())?.let { return@runCatching it }
+            }
+            return@runCatching null
+        }
+        ndef.connect()
+        try {
+            val msg = ndef.ndefMessage ?: return@runCatching null
+            msg.records.forEach { record ->
+                decode(record.toUri())?.let { return@runCatching it }
+            }
+            null
+        } finally {
+            runCatching { ndef.close() }
+        }
+    }.getOrNull()
 
     fun writePayloadToTag(tag: Tag, message: NdefMessage): Result<Unit> = runCatching {
         val payloadSize = message.toByteArray().size

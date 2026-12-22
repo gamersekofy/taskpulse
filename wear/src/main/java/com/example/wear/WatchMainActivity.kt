@@ -126,7 +126,7 @@ private object WatchRoutes {
     const val ITEM_DETAIL = "item/{itemId}"
     const val ITEM_PROGRESS = "item/{itemId}/progress"
     const val EDIT_PROJECT = "edit_project?projectId={projectId}"
-    const val EDIT_ITEM = "edit_item?itemId={itemId}&projectId={projectId}"
+    const val EDIT_ITEM = "edit_item?itemId={itemId}&projectId={projectId}&defaultToday={defaultToday}"
     const val QUICK_ADD = "quick_add"
     const val ACCOUNT = "account"
     const val APPEARANCE = "appearance"
@@ -138,15 +138,28 @@ private object WatchRoutes {
     fun itemProgress(itemId: String) = "item/$itemId/progress"
     fun editProject(projectId: String? = null) =
         if (projectId.isNullOrBlank()) "edit_project" else "edit_project?projectId=$projectId"
-    fun editItem(itemId: String? = null, projectId: String? = null): String {
+    fun editItem(itemId: String? = null, projectId: String? = null, defaultToday: Boolean = false): String {
         val params = buildList {
             if (!itemId.isNullOrBlank()) add("itemId=$itemId")
             if (!projectId.isNullOrBlank()) add("projectId=$projectId")
+            if (defaultToday) add("defaultToday=true")
         }
         return if (params.isEmpty()) "edit_item" else "edit_item?${params.joinToString("&")}"
     }
     fun scheduleDatePicker(initialMillis: Long) = "schedule_date_picker?initialMillis=$initialMillis"
 }
+
+internal fun resolveWatchEditorInitialSchedule(
+    defaultToday: Boolean,
+    hasExistingItem: Boolean,
+    hasDraft: Boolean,
+    nowMillis: Long = System.currentTimeMillis()
+): Pair<Long, Boolean> =
+    if (defaultToday && !hasExistingItem && !hasDraft) {
+        com.example.shared.SharedTimeFormatting.startOfDayOffsetMillis(0, nowMillis) to false
+    } else {
+        0L to true
+    }
 
 private data class WatchBannerState(
     val id: Long,
@@ -633,6 +646,7 @@ private fun WatchAppRoot(
                                                 onContinueToday = { watchViewModel.continueToday(realWatchItemFor(it)) },
                                                 onMoveToTomorrow = { watchViewModel.moveToTomorrow(realWatchItemFor(it)) },
                                                 onResetSession = { watchViewModel.resetSession(realWatchItemFor(it)) },
+                                                onCompleteItem = { watchViewModel.completeSession(realWatchItemFor(it)) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
@@ -645,7 +659,7 @@ private fun WatchAppRoot(
                                                 },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onToggleFocus = { toggleFocusWithPermission(realWatchItemFor(it)) },
-                                                onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
+                                                onAddWorkItem = { navController.navigate(WatchRoutes.editItem(defaultToday = true)) },
                                                 onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) },
                                                 onCompleteItem = { watchViewModel.completeSession(realWatchItemFor(it)) },
                                                 isRefreshing = isRefreshing,
@@ -926,12 +940,25 @@ private fun WatchAppRoot(
                                 type = NavType.StringType
                                 nullable = true
                                 defaultValue = null
+                            },
+                            navArgument("defaultToday") {
+                                type = NavType.BoolType
+                                defaultValue = false
                             }
                         )
                     ) { entry ->
                         val itemId = entry.arguments?.getString("itemId")
                         val projectId = entry.arguments?.getString("projectId")
+                        val defaultToday = entry.arguments?.getBoolean("defaultToday") ?: false
                         val existing = itemId?.let { id -> dashboardData.workItems.firstOrNull { it.id == id } }
+                        val initialDraft = if (existing == null) pendingQuickAddDraft else null
+                        val defaultSeed = remember(defaultToday, existing?.id, initialDraft?.rawInput) {
+                            resolveWatchEditorInitialSchedule(
+                                defaultToday = defaultToday,
+                                hasExistingItem = existing != null,
+                                hasDraft = initialDraft != null
+                            )
+                        }
                         DisposableEffect(Unit) {
                             onDispose {
                                 watchViewModel.setPendingQuickAddDraft(null)
@@ -942,7 +969,9 @@ private fun WatchAppRoot(
                             projects = dashboardData.projects,
                             initialProjectId = projectId,
                             allWorkItems = dashboardData.workItems,
-                            initialDraft = if (existing == null) pendingQuickAddDraft else null,
+                            initialDraft = initialDraft,
+                            initialScheduledStartMillis = defaultSeed.first,
+                            initialScheduleHasTime = defaultSeed.second,
                             onSave = { projId, title, notes, priorityKey, startMillis, hasTime, workMins, breakMins, workPeriods, breakCount, deadlineMillis, deadlineHasTime, recurrenceType, recurrenceDaysMask, recurrenceIntervalDays, recurrenceMaxCount, recurrenceEndAfterDays, recurrenceEndAnchorMillis, cardFinishOverride ->
                                 watchViewModel.saveWorkItem(
                                     existingItem = existing,

@@ -183,8 +183,9 @@ import com.example.liveupdates.WorkSessionNotificationHelper
 import com.example.nfc.hasNfcHardware
 import com.example.nfc.queryDisplayRotation
 import com.example.nfc.queryNfcHardwareStatus
-import com.example.nfc.resolveNfcRippleOrigin
+import com.example.nfc.resolveNfcRippleOrigins
 import com.example.settings.AppPreferencesStore
+import com.example.settings.AppThemeColorPreset
 import com.example.settings.UserPreferences
 import com.example.system.ShortcutCoordinator
 import com.example.shared.SharedOpticalSpecs
@@ -860,12 +861,16 @@ private fun AuthenticatedTaskPulse(
 
         fun triggerNfcRipple() {
             if (!deviceHasNfc) return
-            val origin = resolveNfcRippleOrigin(
+            val origins = resolveNfcRippleOrigins(
                 preference = userPrefs.nfcRippleOrigin,
                 status = queryNfcHardwareStatus(context),
                 displayRotation = queryDisplayRotation(context)
             )
-            activeNfcRipple = NfcRippleEvent(System.nanoTime(), origin)
+            activeNfcRipple = NfcRippleEvent(
+                id = System.nanoTime(),
+                originUv = origins.first(),
+                originUvs = origins
+            )
         }
 
         fun dismissOverlaysForNavigation() {
@@ -2463,6 +2468,8 @@ private fun AuthenticatedTaskPulse(
             projects = successData.projects,
             rippleOriginPreference = userPrefs.nfcRippleOrigin,
             reducedMotion = reducedMotion,
+            useDynamicPalette = userPrefs.themeColorPreset == AppThemeColorPreset.DYNAMIC &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
             initialWriteTargetItem = nfcInitialItem,
             initialWriteTargetProject = nfcInitialProject,
             onClose = {
@@ -2487,12 +2494,16 @@ private fun AuthenticatedTaskPulse(
                 repo.deleteTag(tagId)
             },
             onPreviewRipple = {
-                val origin = resolveNfcRippleOrigin(
+                val origins = resolveNfcRippleOrigins(
                     preference = userPrefs.nfcRippleOrigin,
                     status = queryNfcHardwareStatus(context),
                     displayRotation = queryDisplayRotation(context)
                 )
-                activeNfcRipple = NfcRippleEvent(System.nanoTime(), origin)
+                activeNfcRipple = NfcRippleEvent(
+                    id = System.nanoTime(),
+                    originUv = origins.first(),
+                    originUvs = origins
+                )
             }
         )
     }

@@ -21,16 +21,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.wear.ui.LocalIs24HourFormat
 import com.example.wear.ui.icons.WatchSyncAndEditorIcons
@@ -65,6 +70,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
@@ -375,28 +382,29 @@ fun WatchWorkItemCard(
     val nowForOverdue by rememberNow(periodMillis = 60_000L)
     val isOverdue = !isDone && SharedWorkspaceFilter.isWorkItemOverdue(item, nowForOverdue)
 
-    Card(
-        onClick = onInspect,
-        transformation = transformation,
-        colors = CardDefaults.cardColors(
-            // Opaque container avoids jagged alpha-blended edges under scaling transformations.
-            containerColor = if (isRunning) {
-                lerp(MaterialTheme.colorScheme.surfaceContainer, accent.badgeBg, 0.42f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer
-            }
-        ),
-        border = when {
-            isRunning -> BorderStroke(1.5.dp, accent.accent)
-            isOverdue -> BorderStroke(1.25.dp, WatchUrgentCriticalColor.copy(alpha = 0.72f))
-            else -> null
-        },
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+    val cardContent: @Composable () -> Unit = {
+        Card(
+            onClick = onInspect,
+            transformation = transformation,
+            colors = CardDefaults.cardColors(
+                // Opaque container avoids jagged alpha-blended edges under scaling transformations.
+                containerColor = if (isRunning) {
+                    lerp(MaterialTheme.colorScheme.surfaceContainer, accent.badgeBg, 0.42f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                }
+            ),
+            border = when {
+                isRunning -> BorderStroke(1.5.dp, accent.accent)
+                isOverdue -> BorderStroke(1.25.dp, WatchUrgentCriticalColor.copy(alpha = 0.72f))
+                else -> null
+            },
+            modifier = (if (hasPausedControls) Modifier.zIndex(1f) else modifier).fillMaxWidth()
         ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -496,36 +504,6 @@ fun WatchWorkItemCard(
                     }
                 }
 
-                if (hasPausedControls) {
-                    IconButton(
-                        onClick = {
-                            haptics.select()
-                            showPausedControls = !showPausedControls
-                        },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = if (showPausedControls) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (showPausedControls) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
-                        ),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("watch_paused_${item.id}_options_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (showPausedControls) Icons.Rounded.Close else WatchTimerAndNotificationIcons.Schedule,
-                            contentDescription = if (showPausedControls) "Hide paused options" else "Paused options",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
                 if (!isDone && !readOnly) {
                     IconButton(
                         onClick = onToggleFocus,
@@ -541,31 +519,6 @@ fun WatchWorkItemCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                }
-            }
-
-            if (hasPausedControls) {
-                AnimatedVisibility(
-                    visible = showPausedControls,
-                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
-                ) {
-                    WatchPausedContinueRow(
-                        onContinueToday = {
-                            showPausedControls = false
-                            onContinueToday?.invoke()
-                        },
-                        onMoveToTomorrow = {
-                            showPausedControls = false
-                            onMoveToTomorrow?.invoke()
-                        },
-                        onResetSession = {
-                            showPausedControls = false
-                            onResetSession?.invoke()
-                        },
-                        showDateActions = onContinueToday != null && onMoveToTomorrow != null,
-                        collapsible = false
-                    )
                 }
             }
 
@@ -657,6 +610,105 @@ fun WatchWorkItemCard(
                     fillColor = fillColor,
                     trackColor = trackColor
                 )
+            }
+            }
+        }
+    }
+
+    if (!hasPausedControls) {
+        cardContent()
+    } else {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            cardContent()
+            // Peeking strip tucked beneath the card bottom corners so titles keep full width.
+            Box(
+                contentAlignment = Alignment.BottomCenter,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .zIndex(0f)
+                    .layout { measurable, constraints ->
+                        val tuckPx = 12.dp.roundToPx()
+                        val placeable = measurable.measure(constraints)
+                        val visibleHeight = (placeable.height - tuckPx).coerceAtLeast(1)
+                        layout(placeable.width, visibleHeight) {
+                            placeable.placeRelative(0, -tuckPx)
+                        }
+                    }
+                    .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                    .background(
+                        lerp(
+                            MaterialTheme.colorScheme.surfaceContainerHigh,
+                            accent.badgeBg,
+                            if (showPausedControls) 0.48f else 0.24f
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = accent.accent.copy(alpha = if (showPausedControls) 0.55f else 0.28f),
+                        shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
+                    )
+                    .minimumInteractiveComponentSize()
+                    .clickable(role = Role.Button) {
+                        haptics.select()
+                        showPausedControls = !showPausedControls
+                    }
+                    .semantics {
+                        contentDescription = if (showPausedControls) "Hide reschedule options" else "Reschedule"
+                    }
+                    .testTag("watch_paused_${item.id}_options_toggle")
+                    .padding(top = 15.dp, bottom = 6.dp, start = 12.dp, end = 12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = if (showPausedControls) "Hide" else "Reschedule",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (showPausedControls) accent.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = if (showPausedControls) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = if (showPausedControls) accent.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showPausedControls,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                ) {
+                    WatchPausedContinueRow(
+                        onContinueToday = {
+                            showPausedControls = false
+                            onContinueToday?.invoke()
+                        },
+                        onMoveToTomorrow = {
+                            showPausedControls = false
+                            onMoveToTomorrow?.invoke()
+                        },
+                        onResetSession = {
+                            showPausedControls = false
+                            onResetSession?.invoke()
+                        },
+                        showDateActions = onContinueToday != null && onMoveToTomorrow != null,
+                        collapsible = false
+                    )
+                }
             }
         }
     }

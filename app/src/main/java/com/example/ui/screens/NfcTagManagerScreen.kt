@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -63,6 +64,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -98,6 +100,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -122,16 +125,19 @@ import com.example.data.ProjectIcon
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
 import com.example.data.toShared
+import com.example.nfc.NfcGuidanceZone
 import com.example.nfc.NfcHardwareStatus
 import com.example.nfc.NfcPayload
 import com.example.nfc.NfcUriCodec
+import com.example.nfc.computeNfcGuidancePlacement
+import com.example.nfc.findMatchingNfcRule
 import com.example.nfc.openNfcSettings
 import com.example.nfc.queryDisplayRotation
 import com.example.shared.PublicAliasGenerator
 import com.example.shared.SharedRecurrenceEngine
 import com.example.shared.SharedTimeFormatting
 import com.example.nfc.queryNfcHardwareStatus
-import com.example.nfc.resolveNfcRippleOrigin
+import com.example.nfc.resolveNfcRippleOrigins
 import com.example.settings.NfcRippleOrigin
 import com.example.ui.components.RegisterWindowEscapeHandler
 import com.example.ui.components.rememberExpressiveHaptics
@@ -143,6 +149,12 @@ import kotlinx.coroutines.withContext
 private sealed interface WriteTagStage {
     data object Configure : WriteTagStage
     data class WaitingForTag(val payload: NfcPayload) : WriteTagStage
+    data class ConfirmOverwrite(
+        val payload: NfcPayload,
+        val tag: Tag,
+        val existingPayload: NfcPayload,
+        val matchedRule: NfcTagRecord?
+    ) : WriteTagStage
     data object Writing : WriteTagStage
     data class Success(val label: String) : WriteTagStage
     data class Error(val message: String, val payload: NfcPayload) : WriteTagStage
@@ -159,6 +171,7 @@ fun NfcTagManagerScreen(
     projects: List<Project>,
     rippleOriginPreference: NfcRippleOrigin,
     reducedMotion: Boolean,
+    useDynamicPalette: Boolean = false,
     initialWriteTargetItem: WorkItem? = null,
     initialWriteTargetProject: Project? = null,
     onClose: () -> Unit,
@@ -391,6 +404,7 @@ fun NfcTagManagerScreen(
     if (showWriteDialog) {
         WriteNfcTagDialog(
             editingTag = editingTag,
+            existingTags = tags,
             initialItem = if (editingTag == null) initialWriteTargetItem else null,
             initialProject = if (editingTag == null) initialWriteTargetProject else null,
             workItems = workItems.filter { it.statusEnum != WorkStatus.DONE },
@@ -398,6 +412,7 @@ fun NfcTagManagerScreen(
             hardwareStatus = hardwareStatus,
             rippleOriginPreference = rippleOriginPreference,
             reducedMotion = reducedMotion,
+            useDynamicPalette = useDynamicPalette,
             onDismiss = {
                 onRegisterTagWriter(null)
                 showWriteDialog = false
@@ -405,6 +420,7 @@ fun NfcTagManagerScreen(
             },
             onRegisterTagWriter = onRegisterTagWriter,
             onSaveWrittenTag = onSaveWrittenTag,
+            onDeleteDuplicateTag = onDeleteTag,
             onWriteSucceeded = {
                 haptics.nfcWriteSuccess()
                 onPreviewRipple()
@@ -699,6 +715,7 @@ private fun NfcTagRowCard(
 @Composable
 private fun WriteNfcTagDialog(
     editingTag: NfcTagRecord?,
+    existingTags: List<NfcTagRecord>,
     initialItem: WorkItem?,
     initialProject: Project?,
     workItems: List<WorkItem>,
@@ -706,6 +723,7 @@ private fun WriteNfcTagDialog(
     hardwareStatus: NfcHardwareStatus,
     rippleOriginPreference: NfcRippleOrigin,
     reducedMotion: Boolean,
+    useDynamicPalette: Boolean,
     onDismiss: () -> Unit,
     onRegisterTagWriter: (((Tag) -> Unit)?) -> Unit,
     onSaveWrittenTag: suspend (
@@ -716,6 +734,7 @@ private fun WriteNfcTagDialog(
         targetId: String,
         targetTitleSnapshot: String
     ) -> Result<Unit>,
+    onDeleteDuplicateTag: suspend (String) -> Result<Unit>,
     onWriteSucceeded: () -> Unit
 ) {
     val context = LocalContext.current
@@ -775,15 +794,26 @@ private fun WriteNfcTagDialog(
         (!actionType.requiresTarget || (selectedTargetId.isNotBlank() && selectedTargetTitle.isNotBlank()))
 
     val rotation = remember(context) { queryDisplayRotation(context) }
-    val radarOrigin = remember(rippleOriginPreference, hardwareStatus, rotation) {
-        resolveNfcRippleOrigin(rippleOriginPreference, hardwareStatus, rotation)
+    val radarOrigins = remember(rippleOriginPreference, hardwareStatus, rotation) {
+        resolveNfcRippleOrigins(rippleOriginPreference, hardwareStatus, rotation)
     }
 
-    fun beginWrite(payload: NfcPayload, tag: Tag) {
+    fun writeTagNow(payload: NfcPayload, tag: Tag, replaceRuleId: String? = null) {
         onRegisterTagWriter(null)
         stage = WriteTagStage.Writing
+        val effectiveExistingId = editingTag?.id ?: replaceRuleId
+        val effectivePayload = if (!effectiveExistingId.isNullOrBlank()) {
+            payload.copy(tagId = effectiveExistingId)
+        } else {
+            payload
+        }
+        val duplicateToDelete = if (editingTag != null && !replaceRuleId.isNullOrBlank() && replaceRuleId != editingTag.id) {
+            replaceRuleId
+        } else {
+            null
+        }
         scope.launch {
-            val ndefMessage = NfcUriCodec.buildNdefMessage(context, payload)
+            val ndefMessage = NfcUriCodec.buildNdefMessage(context, effectivePayload)
             val writeResult = withContext(Dispatchers.IO) {
                 NfcUriCodec.writePayloadToTag(tag, ndefMessage)
             }
@@ -791,26 +821,56 @@ private fun WriteNfcTagDialog(
                 stage = WriteTagStage.Error(
                     message = writeResult.exceptionOrNull()?.message
                         ?: "Couldn't write tag. Try holding it steady.",
-                    payload = payload
+                    payload = effectivePayload
                 )
                 return@launch
             }
             val saveResult = onSaveWrittenTag(
-                editingTag?.id,
-                payload.tagId,
+                effectiveExistingId,
+                effectivePayload.tagId,
                 label.trim().take(48),
-                payload.action,
-                payload.targetId,
+                effectivePayload.action,
+                effectivePayload.targetId,
                 selectedTargetTitle.take(100)
             )
             if (saveResult.isSuccess) {
+                if (duplicateToDelete != null) {
+                    runCatching { onDeleteDuplicateTag(duplicateToDelete) }
+                }
                 stage = WriteTagStage.Success(label.trim().take(48))
                 onWriteSucceeded()
             } else {
                 stage = WriteTagStage.Error(
                     message = "Tag was written, but saving to your list failed. Please try again.",
-                    payload = payload
+                    payload = effectivePayload
                 )
+            }
+        }
+    }
+
+    fun handleTagTapped(payload: NfcPayload, tag: Tag) {
+        onRegisterTagWriter(null)
+        scope.launch {
+            val existingPayload = withContext(Dispatchers.IO) {
+                NfcUriCodec.readExistingPayloadFromTag(tag)
+            }
+            if (stage !is WriteTagStage.WaitingForTag) return@launch
+            val matchedRule = findMatchingNfcRule(
+                existingTags = existingTags,
+                existingPayload = existingPayload,
+                editingTagId = editingTag?.id
+            )
+            val isAlreadyProgrammedForOtherAction = existingPayload != null &&
+                (matchedRule != null || existingPayload.tagId != editingTag?.id)
+            if (isAlreadyProgrammedForOtherAction && existingPayload != null) {
+                stage = WriteTagStage.ConfirmOverwrite(
+                    payload = payload,
+                    tag = tag,
+                    existingPayload = existingPayload,
+                    matchedRule = matchedRule
+                )
+            } else {
+                writeTagNow(payload = payload, tag = tag)
             }
         }
     }
@@ -818,7 +878,7 @@ private fun WriteNfcTagDialog(
     DisposableEffect(stage) {
         val waiting = stage as? WriteTagStage.WaitingForTag
         if (waiting != null) {
-            onRegisterTagWriter { tag -> beginWrite(waiting.payload, tag) }
+            onRegisterTagWriter { tag -> handleTagTapped(waiting.payload, tag) }
         } else {
             onRegisterTagWriter(null)
         }
@@ -831,9 +891,10 @@ private fun WriteNfcTagDialog(
             tagLabel = label.trim().ifBlank { actionType.label },
             actionLabel = actionType.label,
             targetSummary = selectedTargetTitle.takeIf { actionType.requiresTarget && it.isNotBlank() },
-            originUv = radarOrigin,
+            originUvs = radarOrigins,
             usesCoilOrigin = rippleOriginPreference == NfcRippleOrigin.NFC_COIL &&
-                hardwareStatus.rawCoilPortraitUv != null,
+                hardwareStatus.effectiveCoilPortraitUvs.isNotEmpty(),
+            useDynamicPalette = useDynamicPalette,
             reducedMotion = reducedMotion,
             onBack = { stage = WriteTagStage.Configure },
             onCancel = onDismiss
@@ -974,6 +1035,54 @@ private fun WriteNfcTagDialog(
 
                         is WriteTagStage.WaitingForTag -> Unit
 
+                        is WriteTagStage.ConfirmOverwrite -> {
+                            val ruleName = current.matchedRule?.label?.takeIf { it.isNotBlank() }
+                            val oldAction = current.existingPayload.action.label
+                            val targetDetail = current.matchedRule?.targetTitleSnapshot?.takeIf { it.isNotBlank() }
+                            val oldSummary = buildString {
+                                if (ruleName != null) {
+                                    append("\"$ruleName\" ($oldAction")
+                                    if (targetDetail != null) append(" • $targetDetail")
+                                    append(")")
+                                } else {
+                                    append(oldAction)
+                                }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp)
+                                    .testTag("nfc_overwrite_warning"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text(
+                                    text = "Tag already programmed",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "This card currently triggers $oldSummary. Replace it with \"${label.trim().ifBlank { actionType.label }}\" (${actionType.label})?",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "The previous rule on this card will be updated so it doesn't leave a duplicate.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+
                         WriteTagStage.Writing -> {
                             Column(
                                 modifier = Modifier
@@ -1075,6 +1184,27 @@ private fun WriteNfcTagDialog(
                             }
                         }
                         is WriteTagStage.WaitingForTag -> Unit
+                        is WriteTagStage.ConfirmOverwrite -> {
+                            TextButton(
+                                onClick = { stage = WriteTagStage.WaitingForTag(current.payload) },
+                                modifier = Modifier.testTag("nfc_overwrite_cancel_button")
+                            ) {
+                                Text("Cancel")
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    writeTagNow(
+                                        payload = current.payload,
+                                        tag = current.tag,
+                                        replaceRuleId = current.matchedRule?.id
+                                    )
+                                },
+                                modifier = Modifier.testTag("nfc_overwrite_replace_button")
+                            ) {
+                                Text("Replace")
+                            }
+                        }
                         WriteTagStage.Writing -> Unit
                         is WriteTagStage.Success -> {
                             Button(onClick = onDismiss) { Text("Done") }
@@ -1435,25 +1565,92 @@ private fun FullScreenNfcWriteWaveDialog(
     tagLabel: String,
     actionLabel: String,
     targetSummary: String?,
-    originUv: Offset,
+    originUvs: List<Offset>,
     usesCoilOrigin: Boolean,
+    useDynamicPalette: Boolean,
     reducedMotion: Boolean,
     onBack: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val infinite = rememberInfiniteTransition(label = "nfc_blue_wave")
+    val safeOrigins = remember(originUvs) {
+        originUvs.ifEmpty { listOf(Offset(0.5f, 0.08f)) }.take(4)
+    }
+    val infinite = rememberInfiniteTransition(label = "nfc_wave")
     val wavePhase by if (reducedMotion) {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0.45f) }
+        remember { androidx.compose.runtime.mutableFloatStateOf(0.42f) }
     } else {
         infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "nfc_blue_wave_phase"
+            label = "nfc_wave_phase"
         )
+    }
+
+    // Use Material You primary tint when dynamic colors are active; fall back to deep blue.
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val deepSurface = if (useDynamicPalette) {
+        lerp(Color(0xFF05070C), primaryColor, 0.14f)
+    } else {
+        Color(0xFF040A1A)
+    }
+    val glowMid = if (useDynamicPalette) {
+        lerp(deepSurface, primaryColor, 0.36f)
+    } else {
+        Color(0xFF143C8A)
+    }
+    val glowOuter = if (useDynamicPalette) {
+        lerp(deepSurface, primaryColor, 0.18f)
+    } else {
+        Color(0xFF091B45)
+    }
+    val dotBase = if (useDynamicPalette) {
+        lerp(deepSurface, primaryColor, 0.44f)
+    } else {
+        Color(0xFF1F4F99)
+    }
+    val dotCrest = if (useDynamicPalette) {
+        lerp(primaryColor, Color.White, 0.48f)
+    } else {
+        Color(0xFF8CD0FF)
+    }
+    val beaconHalo = if (useDynamicPalette) {
+        lerp(primaryColor, Color.White, 0.30f)
+    } else {
+        Color(0xFF5FB8FF)
+    }
+    val beaconCore = if (useDynamicPalette) {
+        lerp(primaryColor, Color.White, 0.86f)
+    } else {
+        Color(0xFFE3F5FF)
+    }
+    val chromeBg = if (useDynamicPalette) {
+        lerp(Color(0xFF06080E), primaryColor, 0.22f).copy(alpha = 0.86f)
+    } else {
+        Color(0xFF0E2554).copy(alpha = 0.85f)
+    }
+    val cardBg = if (useDynamicPalette) {
+        lerp(Color(0xFF06080E), primaryColor, 0.18f).copy(alpha = 0.88f)
+    } else {
+        Color(0xFF071636).copy(alpha = 0.86f)
+    }
+    val chromeBorder = dotCrest.copy(alpha = 0.34f)
+    val bodyTextColor = if (useDynamicPalette) {
+        lerp(primaryColor, Color.White, 0.74f)
+    } else {
+        Color(0xFFC8DFF5)
+    }
+
+    val guidanceText = when {
+        usesCoilOrigin && safeOrigins.size > 1 ->
+            "Hold a blank or rewritable tag near either glowing dot on the back of your phone."
+        usesCoilOrigin ->
+            "Hold a blank or rewritable tag near the glowing dot on the back of your phone."
+        else ->
+            "Hold a blank or rewritable tag against the back of your phone until it confirms."
     }
 
     Dialog(
@@ -1466,33 +1663,36 @@ private fun FullScreenNfcWriteWaveDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF040A1A))
+                .background(deepSurface)
                 .testTag("nfc_write_fullscreen_wave")
         ) {
-            // Full-screen sea of blue dots pulsing calmly outward from the NFC antenna coil.
+            // Finer, denser dot-matrix sea with slow ripple converging toward every discovered coil.
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val origin = Offset(
-                    x = originUv.x.coerceIn(0.08f, 0.92f) * size.width,
-                    y = originUv.y.coerceIn(0.06f, 0.88f) * size.height
-                )
-                val maxDist = kotlin.math.hypot(
-                    maxOf(origin.x, size.width - origin.x).toDouble(),
-                    maxOf(origin.y, size.height - origin.y).toDouble()
-                ).toFloat().coerceAtLeast(1f)
-
-                drawRect(
-                    brush = Brush.radialGradient(
-                        0f to Color(0xFF143C8A).copy(alpha = 0.62f),
-                        0.45f to Color(0xFF091B45).copy(alpha = 0.45f),
-                        1f to Color(0xFF040A1A),
-                        center = origin,
-                        radius = maxDist * 0.85f
+                val originsPx = safeOrigins.map { uv ->
+                    Offset(
+                        x = uv.x.coerceIn(0.06f, 0.94f) * size.width,
+                        y = uv.y.coerceIn(0.05f, 0.90f) * size.height
                     )
-                )
+                }
+                val maxDiag = kotlin.math.hypot(size.width.toDouble(), size.height.toDouble())
+                    .toFloat()
+                    .coerceAtLeast(1f)
 
-                val spacing = 19.dp.toPx()
-                val baseDotR = 1.65.dp.toPx()
-                val peakBoostR = 2.65.dp.toPx()
+                originsPx.forEach { origin ->
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            0f to glowMid.copy(alpha = if (originsPx.size > 1) 0.42f else 0.56f),
+                            0.42f to glowOuter.copy(alpha = 0.30f),
+                            1f to Color.Transparent,
+                            center = origin,
+                            radius = maxDiag * 0.62f
+                        )
+                    )
+                }
+
+                val spacing = 11.5.dp.toPx()
+                val baseDotR = 1.05.dp.toPx()
+                val peakBoostR = 1.95.dp.toPx()
                 val cols = (size.width / spacing).toInt() + 1
                 val rows = (size.height / spacing).toInt() + 1
                 val offsetX = (size.width - (cols - 1) * spacing) * 0.5f
@@ -1502,25 +1702,29 @@ private fun FullScreenNfcWriteWaveDialog(
                     val y = offsetY + r * spacing
                     for (c in 0 until cols) {
                         val x = offsetX + c * spacing
-                        val dist = kotlin.math.hypot((x - origin.x).toDouble(), (y - origin.y).toDouble()).toFloat()
-                        val normDist = dist / maxDist
-                        val edgeFade = (1f - normDist * 0.72f).coerceIn(0.18f, 1f)
-
-                        val wave = if (reducedMotion) {
-                            (kotlin.math.cos(normDist * 10f).toFloat() * 0.5f + 0.5f) * 0.55f
-                        } else {
-                            // Two soft outward-moving crests per cycle.
-                            val raw = kotlin.math.sin((normDist * 2.8f - wavePhase * 2f) * Math.PI * 2.0).toFloat()
-                            val crest = ((raw + 1f) * 0.5f)
-                            crest * crest * crest
+                        var bestWave = 0f
+                        var nearestNorm = 1f
+                        for (i in originsPx.indices) {
+                            val origin = originsPx[i]
+                            val dx = (x - origin.x).toDouble()
+                            val dy = (y - origin.y).toDouble()
+                            val normDist = (kotlin.math.hypot(dx, dy).toFloat() / maxDiag)
+                            if (normDist < nearestNorm) nearestNorm = normDist
+                            val w = if (reducedMotion) {
+                                (kotlin.math.cos(normDist * 14f).toFloat() * 0.5f + 0.5f) * 0.48f
+                            } else {
+                                // Adding phase makes crests travel slowly inward toward every coil.
+                                val raw = kotlin.math.sin((normDist * 3.1f + wavePhase * 2f) * Math.PI * 2.0).toFloat()
+                                val crest = (raw + 1f) * 0.5f
+                                crest * crest * crest
+                            }
+                            if (w > bestWave) bestWave = w
                         }
 
-                        val radius = baseDotR + wave * peakBoostR * edgeFade
-                        val dotColor = androidx.compose.ui.graphics.lerp(
-                            Color(0xFF1F4F99),
-                            Color(0xFF8CD0FF),
-                            wave
-                        ).copy(alpha = (0.20f + wave * 0.72f) * edgeFade)
+                        val proximity = (1f - nearestNorm * 0.68f).coerceIn(0.24f, 1f)
+                        val radius = baseDotR + bestWave * peakBoostR * proximity
+                        val dotColor = lerp(dotBase, dotCrest, bestWave)
+                            .copy(alpha = (0.18f + bestWave * 0.72f) * proximity)
 
                         drawCircle(
                             color = dotColor,
@@ -1530,102 +1734,156 @@ private fun FullScreenNfcWriteWaveDialog(
                     }
                 }
 
-                // Minimal phone silhouette guide around the glowing coil beacon.
-                val guideH = size.height * 0.24f
-                val guideW = guideH * 0.54f
-                val guideLeft = (origin.x - guideW * 0.5f).coerceIn(20.dp.toPx(), (size.width - guideW - 20.dp.toPx()).coerceAtLeast(20.dp.toPx()))
-                val guideTop = (origin.y - guideH * 0.28f).coerceIn(24.dp.toPx(), (size.height - guideH - 24.dp.toPx()).coerceAtLeast(24.dp.toPx()))
-                drawRoundRect(
-                    color = Color(0xFF7BC4FF).copy(alpha = 0.26f),
-                    topLeft = Offset(guideLeft, guideTop),
-                    size = Size(guideW, guideH),
-                    cornerRadius = CornerRadius(18.dp.toPx()),
-                    style = Stroke(width = 1.5.dp.toPx())
-                )
+                // Subtle phone outline spanning all discovered coils plus glowing beacons at each coil.
+                if (usesCoilOrigin) {
+                    val minX = originsPx.minOf { it.x }
+                    val maxX = originsPx.maxOf { it.x }
+                    val minY = originsPx.minOf { it.y }
+                    val maxY = originsPx.maxOf { it.y }
+                    val padX = 28.dp.toPx()
+                    val padTop = 24.dp.toPx()
+                    val padBottom = 24.dp.toPx()
+                    val boxW = (maxX - minX + padX * 2f).coerceAtLeast(size.height * 0.11f)
+                    val boxH = (maxY - minY + padTop + padBottom).coerceAtLeast(size.height * 0.12f)
+                    val boxLeft = ((minX + maxX) * 0.5f - boxW * 0.5f)
+                        .coerceIn(14.dp.toPx(), (size.width - boxW - 14.dp.toPx()).coerceAtLeast(14.dp.toPx()))
+                    val boxTop = ((minY + maxY) * 0.5f - boxH * 0.5f)
+                        .coerceIn(18.dp.toPx(), (size.height - boxH - 18.dp.toPx()).coerceAtLeast(18.dp.toPx()))
+                    drawRoundRect(
+                        color = dotCrest.copy(alpha = 0.24f),
+                        topLeft = Offset(boxLeft, boxTop),
+                        size = Size(boxW, boxH),
+                        cornerRadius = CornerRadius(20.dp.toPx()),
+                        style = Stroke(width = 1.4.dp.toPx())
+                    )
+                }
 
-                // Luminous coil beacon halo.
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to Color(0xFFE3F5FF),
-                        0.32f to Color(0xFF5FB8FF).copy(alpha = 0.78f),
-                        1f to Color.Transparent,
+                originsPx.forEach { origin ->
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to beaconCore,
+                            0.30f to beaconHalo.copy(alpha = 0.78f),
+                            1f to Color.Transparent,
+                            center = origin,
+                            radius = 34.dp.toPx()
+                        ),
+                        radius = 34.dp.toPx(),
+                        center = origin
+                    )
+                    drawCircle(
+                        color = dotCrest.copy(alpha = 0.65f),
+                        radius = 12.dp.toPx(),
                         center = origin,
-                        radius = 36.dp.toPx()
-                    ),
-                    radius = 36.dp.toPx(),
-                    center = origin
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = 6.dp.toPx(),
-                    center = origin
-                )
+                        style = Stroke(width = 1.3.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 5.5.dp.toPx(),
+                        center = origin
+                    )
+                }
             }
 
-            Column(
+            // Smart collision-free chrome and guidance placement avoiding every coil beacon/outline.
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(horizontal = 24.dp, vertical = 20.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF0E2554).copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, Color(0xFF6CB8FF).copy(alpha = 0.35f))
+                val availH = maxHeight.coerceAtLeast(320.dp)
+                val estCardFraction = (224.dp / availH).coerceIn(0.22f, 0.58f)
+                val estTopFraction = (56.dp / availH).coerceIn(0.08f, 0.20f)
+                val placement = remember(safeOrigins, estCardFraction, estTopFraction) {
+                    computeNfcGuidancePlacement(
+                        coilOriginsUv = safeOrigins,
+                        cardHeightFraction = estCardFraction,
+                        topChromeFraction = estTopFraction
+                    )
+                }
+
+                val headerRow: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        Surface(
+                            shape = CircleShape,
+                            color = chromeBg,
+                            border = BorderStroke(1.dp, chromeBorder)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Nfc,
+                                    contentDescription = null,
+                                    tint = dotCrest,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = actionLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onCancel,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Nfc,
-                                contentDescription = null,
-                                tint = Color(0xFF9AD5FF),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = actionLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color(0xFFE8F4FF)
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel",
+                                tint = Color.White
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onCancel,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cancel",
-                            tint = Color.White
-                        )
+                }
+
+                if (!placement.dockHeaderInCard) {
+                    Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                        headerRow()
                     }
+                }
+
+                val cardAlignment = when (placement.zone) {
+                    NfcGuidanceZone.TOP -> Alignment.TopCenter
+                    NfcGuidanceZone.CENTER -> Alignment.Center
+                    NfcGuidanceZone.BOTTOM -> Alignment.BottomCenter
+                }
+                val centerTopOffset = if (placement.zone == NfcGuidanceZone.CENTER) {
+                    (availH * (placement.centerBiasY - 0.5f))
+                } else {
+                    0.dp
                 }
 
                 Surface(
                     shape = RoundedCornerShape(28.dp),
-                    color = Color(0xFF071636).copy(alpha = 0.84f),
-                    border = BorderStroke(1.dp, Color(0xFF6CB8FF).copy(alpha = 0.28f)),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, chromeBorder),
                     modifier = Modifier
+                        .align(cardAlignment)
+                        .graphicsLayer { translationY = centerTopOffset.toPx() }
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp)
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp)
                     ) {
+                        if (placement.dockHeaderInCard) {
+                            headerRow()
+                        }
                         Text(
                             text = "Ready to write",
                             style = MaterialTheme.typography.headlineSmall,
@@ -1640,30 +1898,26 @@ private fun FullScreenNfcWriteWaveDialog(
                                 tagLabel
                             },
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF8CD0FF),
+                            color = dotCrest,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = if (usesCoilOrigin) {
-                                "Hold a blank or rewritable tag near the glowing dot on the back of your phone."
-                            } else {
-                                "Hold a blank or rewritable tag against the back of your phone until it confirms."
-                            },
+                            text = guidanceText,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFC8DFF5),
+                            color = bodyTextColor,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             OutlinedButton(
                                 onClick = onBack,
-                                border = BorderStroke(1.dp, Color(0xFF6CB8FF).copy(alpha = 0.45f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFE8F4FF)),
+                                border = BorderStroke(1.dp, dotCrest.copy(alpha = 0.45f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -1672,7 +1926,7 @@ private fun FullScreenNfcWriteWaveDialog(
                             }
                             TextButton(
                                 onClick = onCancel,
-                                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFB5D6F7)),
+                                colors = ButtonDefaults.textButtonColors(contentColor = bodyTextColor),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)

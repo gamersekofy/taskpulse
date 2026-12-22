@@ -68,8 +68,12 @@ import kotlin.math.hypot
 @Immutable
 data class NfcRippleEvent(
     val id: Long,
-    val originUv: Offset
-)
+    val originUv: Offset,
+    val originUvs: List<Offset> = listOf(originUv)
+) {
+    val effectiveOriginUvs: List<Offset>
+        get() = originUvs.ifEmpty { listOf(originUv) }
+}
 
 private val RippleExpandEasing = CubicBezierEasing(0.14f, 0.80f, 0.24f, 1.0f)
 
@@ -82,34 +86,30 @@ private val RippleExpandEasing = CubicBezierEasing(0.14f, 0.80f, 0.24f, 1.0f)
  */
 private const val NFC_PRISMATIC_RIPPLE_AGSL = """
     uniform float2 iResolution;
-    uniform float2 iOrigin;
+    uniform float2 iOrigin0;
+    uniform float2 iOrigin1;
+    uniform float2 iOrigin2;
+    uniform float2 iOrigin3;
+    uniform int iOriginCount;
     uniform float iProgress;
     uniform float iReducedMotion;
     uniform float iMaxRadius;
     uniform float iRefRadius;
 
-    half4 main(float2 fragCoord) {
-        float2 res = max(iResolution, float2(1.0, 1.0));
-        float minDim = min(res.x, res.y);
-        float2 originPx = iOrigin * res;
+    half4 evalWave(float2 fragCoord, float2 res, float minDim, float2 originUv, float t, float inv, float maxR, float refR) {
+        float2 originPx = originUv * res;
         float2 delta = (fragCoord - originPx) / minDim;
         float dist = length(delta);
         float angle = atan(delta.y, delta.x);
-
-        float t = clamp(iProgress, 0.0, 1.0);
-        float inv = 1.0 - t;
-        float maxR = max(iMaxRadius, 0.8);
-        float refR = max(iRefRadius, 0.8);
 
         if (iReducedMotion > 0.5) {
             float softR = mix(0.08, 0.65, t) * maxR;
             float ring = exp(-pow((dist - softR) / 0.16, 2.0)) * sin(t * 3.14159265);
             float3 col = float3(0.92, 0.88, 1.0);
             float a = clamp(ring * 0.55, 0.0, 0.62);
-            return half4(col * a, a);
+            return half4(col, a);
         }
 
-        // Physical wave travel stays identical across origins (coil vs top edge).
         float waveRadius = t * maxR * 1.16;
         float travelT = clamp(waveRadius / (refR * 1.16), 0.0, 1.0);
         float travelInv = 1.0 - travelT;
@@ -117,7 +117,6 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
                    + cos(angle * 3.0 - travelT * 3.8) * 0.012 * travelInv;
         float d = dist - (waveRadius + warp);
 
-        // Thicker chromatic dispersion bands matching the coil ripple physical width.
         float bandW = mix(0.135, 0.265, travelT);
         float disp = mix(0.046, 0.088, travelT);
         float rBand = exp(-pow((d + disp * 0.88) / (bandW * 0.78), 2.0));
@@ -130,20 +129,16 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
             rBand * 0.60 + gBand * 0.52 + bBand * 1.10
         );
 
-        // Broad warm-peach / magenta trailing glass lip.
         float trail = exp(-pow((d + bandW * 0.92) / (bandW * 1.05), 2.0)) * 0.62;
         float3 trailCol = float3(1.0, 0.58, 0.84);
 
-        // Thick crystalline white-lavender leading ridge.
         float ridge = exp(-pow(d / (bandW * 0.34), 2.0)) * 1.04;
         float3 whiteLav = float3(0.99, 0.97, 1.0);
 
-        // Secondary echo shimmer ring at the exact same physical trailing distance behind the wave.
         float echoGap = 0.16 * refR * 0.98;
         float echoR = max(0.0, waveRadius * 0.845 - echoGap);
         float echo = exp(-pow((dist - echoR) / (bandW * 0.58), 2.0)) * 0.40 * smoothstep(0.14, 0.28, travelT);
 
-        // Broad incandescent origin bloom decaying on the same physical timescale.
         float coreFade = pow(travelInv, 2.05) * smoothstep(0.0, 0.06, travelT);
         float coreR = mix(0.14, 0.42, travelT);
         float core = exp(-pow(dist / coreR, 2.0)) * coreFade * 1.08;
@@ -154,7 +149,6 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
                    + core * float3(1.0, 0.985, 1.0)
                    + coreHalo * float3(0.96, 0.74, 0.98);
 
-        // Keep alpha moderated over the thick wave so the refracted real UI shines vividly underneath.
         float alpha = clamp(
             (max(max(rBand, gBand), bBand) * 0.54 + ridge * 0.46 + trail * 0.30 + echo * 0.38) * fadeOut
             + core * 0.78
@@ -162,8 +156,34 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
             0.0,
             0.84
         );
-        rgb = clamp(rgb, 0.0, 1.0);
-        return half4(rgb * alpha, alpha);
+        return half4(clamp(rgb, 0.0, 1.0), alpha);
+    }
+
+    half4 main(float2 fragCoord) {
+        float2 res = max(iResolution, float2(1.0, 1.0));
+        float minDim = min(res.x, res.y);
+        float t = clamp(iProgress, 0.0, 1.0);
+        float inv = 1.0 - t;
+        float maxR = max(iMaxRadius, 0.8);
+        float refR = max(iRefRadius, 0.8);
+
+        half4 acc = evalWave(fragCoord, res, minDim, iOrigin0, t, inv, maxR, refR);
+        if (iOriginCount > 1) {
+            half4 w1 = evalWave(fragCoord, res, minDim, iOrigin1, t, inv, maxR, refR);
+            acc.rgb = max(acc.rgb, w1.rgb);
+            acc.a = clamp(acc.a + w1.a * (1.0 - acc.a), 0.0, 0.88);
+        }
+        if (iOriginCount > 2) {
+            half4 w2 = evalWave(fragCoord, res, minDim, iOrigin2, t, inv, maxR, refR);
+            acc.rgb = max(acc.rgb, w2.rgb);
+            acc.a = clamp(acc.a + w2.a * (1.0 - acc.a), 0.0, 0.88);
+        }
+        if (iOriginCount > 3) {
+            half4 w3 = evalWave(fragCoord, res, minDim, iOrigin3, t, inv, maxR, refR);
+            acc.rgb = max(acc.rgb, w3.rgb);
+            acc.a = clamp(acc.a + w3.a * (1.0 - acc.a), 0.0, 0.88);
+        }
+        return half4(acc.rgb * acc.a, acc.a);
     }
 """
 
@@ -174,27 +194,22 @@ private const val NFC_PRISMATIC_RIPPLE_AGSL = """
 private const val NFC_CONTENT_REFRACTION_AGSL = """
     uniform shader content;
     uniform float2 iResolution;
-    uniform float2 iOrigin;
+    uniform float2 iOrigin0;
+    uniform float2 iOrigin1;
+    uniform float2 iOrigin2;
+    uniform float2 iOrigin3;
+    uniform int iOriginCount;
     uniform float iProgress;
     uniform float iMaxRadius;
     uniform float iRefRadius;
 
-    half4 main(float2 fragCoord) {
-        float2 res = max(iResolution, float2(1.0, 1.0));
-        float minDim = min(res.x, res.y);
-        float2 originPx = iOrigin * res;
-        float2 rawDelta = fragCoord - originPx;
-        float2 delta = rawDelta / minDim;
+    float3 evalDisplacement(float2 fragCoord, float2 res, float minDim, float2 originUv, float t, float inv, float maxR, float refR) {
+        float2 originPx = originUv * res;
+        float2 delta = (fragCoord - originPx) / minDim;
         float dist = length(delta);
         float2 dir = dist > 0.0001 ? delta / dist : float2(0.0, 1.0);
         float angle = atan(delta.y, delta.x);
 
-        float t = clamp(iProgress, 0.0, 1.0);
-        float inv = 1.0 - t;
-        float maxR = max(iMaxRadius, 0.8);
-        float refR = max(iRefRadius, 0.8);
-
-        // Primary thick shockwave lens bulge + organic angular wobble matched to coil pixel speed.
         float waveRadius = t * maxR * 1.16;
         float travelT = clamp(waveRadius / (refR * 1.16), 0.0, 1.0);
         float travelInv = 1.0 - travelT;
@@ -203,10 +218,8 @@ private const val NFC_CONTENT_REFRACTION_AGSL = """
         float d = dist - (waveRadius + warp);
         float bandW = mix(0.145, 0.285, travelT);
         float envelope = exp(-pow(d / bandW, 2.0));
-        // Double-lobe S-curve magnifies at the crest and pulls subtly at the inner trough.
         float lensProfile = -sin(clamp(d / bandW, -2.2, 2.2) * 1.65) * envelope;
 
-        // Secondary trailing ripple at identical physical spacing.
         float echoGap = 0.16 * refR * 0.98;
         float echoR = max(0.0, waveRadius * 0.845 - echoGap);
         float ed = dist - echoR;
@@ -215,9 +228,45 @@ private const val NFC_CONTENT_REFRACTION_AGSL = """
 
         float strength = smoothstep(0.0, 0.04, travelT) * pow(inv, 0.78) * (0.068 * minDim);
         float2 offset = dir * (lensProfile + echoProfile) * strength;
+        float caMag = envelope * pow(inv, 0.70) * (0.0095 * minDim);
+        return float3(offset.x, offset.y, caMag);
+    }
 
-        // Mild real-content chromatic aberration across the peak of the thick glass wave.
-        float2 ca = dir * envelope * pow(inv, 0.70) * (0.0095 * minDim);
+    half4 main(float2 fragCoord) {
+        float2 res = max(iResolution, float2(1.0, 1.0));
+        float minDim = min(res.x, res.y);
+        float t = clamp(iProgress, 0.0, 1.0);
+        float inv = 1.0 - t;
+        float maxR = max(iMaxRadius, 0.8);
+        float refR = max(iRefRadius, 0.8);
+
+        float3 d0 = evalDisplacement(fragCoord, res, minDim, iOrigin0, t, inv, maxR, refR);
+        float2 offset = d0.xy;
+        float caMag = d0.z;
+        float2 caDir = length(d0.xy) > 0.0001 ? normalize(d0.xy) : float2(0.0, 1.0);
+
+        if (iOriginCount > 1) {
+            float3 d1 = evalDisplacement(fragCoord, res, minDim, iOrigin1, t, inv, maxR, refR);
+            offset += d1.xy;
+            caMag = max(caMag, d1.z);
+        }
+        if (iOriginCount > 2) {
+            float3 d2 = evalDisplacement(fragCoord, res, minDim, iOrigin2, t, inv, maxR, refR);
+            offset += d2.xy;
+            caMag = max(caMag, d2.z);
+        }
+        if (iOriginCount > 3) {
+            float3 d3 = evalDisplacement(fragCoord, res, minDim, iOrigin3, t, inv, maxR, refR);
+            offset += d3.xy;
+            caMag = max(caMag, d3.z);
+        }
+
+        float maxShift = 0.095 * minDim;
+        float shiftLen = length(offset);
+        if (shiftLen > maxShift) {
+            offset *= (maxShift / shiftLen);
+        }
+        float2 ca = caDir * caMag;
         float2 uvR = clamp(fragCoord + offset + ca, float2(0.5), res - float2(0.5));
         float2 uvG = clamp(fragCoord + offset,      float2(0.5), res - float2(0.5));
         float2 uvB = clamp(fragCoord + offset - ca, float2(0.5), res - float2(0.5));
@@ -280,22 +329,39 @@ fun Modifier.nfcRippleContentRefraction(
             renderEffect = null
             return@graphicsLayer
         }
+        val origins = event.effectiveOriginUvs.take(4)
         val minDim = minOf(w, h).coerceAtLeast(1f)
-        val ox = event.originUv.x * w
-        val oy = event.originUv.y * h
-        val maxDistPx = maxOf(
-            hypot(ox, oy),
-            hypot(w - ox, oy),
-            hypot(ox, h - oy),
-            hypot(w - ox, h - oy)
-        )
+        val maxDistPx = origins.maxOf { uv ->
+            val ox = uv.x * w
+            val oy = uv.y * h
+            maxOf(
+                hypot(ox, oy),
+                hypot(w - ox, oy),
+                hypot(ox, h - oy),
+                hypot(w - ox, h - oy)
+            )
+        }
         shader.setFloatUniform("iResolution", w, h)
-        shader.setFloatUniform("iOrigin", event.originUv.x, event.originUv.y)
+        shader.bindOrigins(origins)
         shader.setFloatUniform("iProgress", progress.coerceIn(0f, 1f))
         shader.setFloatUniform("iMaxRadius", (maxDistPx / minDim).coerceAtLeast(0.8f))
         shader.setFloatUniform("iRefRadius", NFC_RIPPLE_REF_RADIUS_NORM)
         renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
     }
+}
+
+private fun RuntimeShader.bindOrigins(origins: List<Offset>) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val clamped = origins.take(4).ifEmpty { listOf(Offset(0.5f, 0f)) }
+    val o0 = clamped[0]
+    val o1 = clamped.getOrElse(1) { o0 }
+    val o2 = clamped.getOrElse(2) { o0 }
+    val o3 = clamped.getOrElse(3) { o0 }
+    setFloatUniform("iOrigin0", o0.x, o0.y)
+    setFloatUniform("iOrigin1", o1.x, o1.y)
+    setFloatUniform("iOrigin2", o2.x, o2.y)
+    setFloatUniform("iOrigin3", o3.x, o3.y)
+    setIntUniform("iOriginCount", clamped.size)
 }
 
 /**
@@ -384,20 +450,23 @@ fun NfcRippleOverlay(
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
+        val origins = event.effectiveOriginUvs.take(4)
         val minDim = minOf(w, h).coerceAtLeast(1f)
-        val ox = event.originUv.x * w
-        val oy = event.originUv.y * h
-        val maxDistPx = maxOf(
-            hypot(ox, oy),
-            hypot(w - ox, oy),
-            hypot(ox, h - oy),
-            hypot(w - ox, h - oy)
-        )
+        val maxDistPx = origins.maxOf { uv ->
+            val ox = uv.x * w
+            val oy = uv.y * h
+            maxOf(
+                hypot(ox, oy),
+                hypot(w - ox, oy),
+                hypot(ox, h - oy),
+                hypot(w - ox, h - oy)
+            )
+        }
         val maxRadiusNorm = (maxDistPx / minDim).coerceAtLeast(0.8f)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && shaderBrush != null) {
             shader.setFloatUniform("iResolution", w, h)
-            shader.setFloatUniform("iOrigin", event.originUv.x, event.originUv.y)
+            shader.bindOrigins(origins)
             shader.setFloatUniform("iProgress", t)
             shader.setFloatUniform("iReducedMotion", if (reducedMotion) 1f else 0f)
             shader.setFloatUniform("iMaxRadius", maxRadiusNorm)
@@ -406,23 +475,26 @@ fun NfcRippleOverlay(
         } else {
             val inv = 1f - t
             val waveR = (t * maxDistPx * 1.14f).coerceAtLeast(10f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to Color.White.copy(alpha = (inv * inv * 0.72f).coerceIn(0f, 0.8f)),
-                    0.5f to Color(0xFFE0B8FF).copy(alpha = (inv * inv * 0.42f).coerceIn(0f, 0.55f)),
-                    1f to Color.Transparent,
-                    center = Offset(ox, oy),
-                    radius = (minDim * (0.18f + t * 0.36f)).coerceAtLeast(14f)
-                ),
-                radius = (minDim * (0.18f + t * 0.36f)).coerceAtLeast(14f),
-                center = Offset(ox, oy)
-            )
-            drawCircle(
-                color = Color(0xFFD6E4FF).copy(alpha = (inv * 0.68f).coerceIn(0f, 0.72f)),
-                radius = waveR,
-                center = Offset(ox, oy),
-                style = Stroke(width = (minDim * 0.085f * (0.65f + t * 0.65f)).coerceAtLeast(8f))
-            )
+            origins.forEach { originUv ->
+                val center = Offset(originUv.x * w, originUv.y * h)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to Color.White.copy(alpha = (inv * inv * 0.72f).coerceIn(0f, 0.8f)),
+                        0.5f to Color(0xFFE0B8FF).copy(alpha = (inv * inv * 0.42f).coerceIn(0f, 0.55f)),
+                        1f to Color.Transparent,
+                        center = center,
+                        radius = (minDim * (0.18f + t * 0.36f)).coerceAtLeast(14f)
+                    ),
+                    radius = (minDim * (0.18f + t * 0.36f)).coerceAtLeast(14f),
+                    center = center
+                )
+                drawCircle(
+                    color = Color(0xFFD6E4FF).copy(alpha = (inv * 0.68f).coerceIn(0f, 0.72f)),
+                    radius = waveR,
+                    center = center,
+                    style = Stroke(width = (minDim * 0.085f * (0.65f + t * 0.65f)).coerceAtLeast(8f))
+                )
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
@@ -436,27 +508,31 @@ fun NfcRippleOverlay(
             val ringAlpha = (inv * inv * (t / 0.08f).coerceIn(0f, 1f) * 0.82f).coerceIn(0f, 0.88f)
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
-                if (hdrCoreBloom != null && coreAlpha > 0.02f) {
-                    HdrGainmapSprites.drawCentered(
-                        canvas = native,
-                        bitmap = hdrCoreBloom,
-                        paint = additivePaint,
-                        cx = ox,
-                        cy = oy,
-                        radiusX = coreRadius,
-                        alpha = coreAlpha
-                    )
-                }
-                if (hdrRingSprite != null && ringAlpha > 0.02f && ringRadius > 16f) {
-                    HdrGainmapSprites.drawCentered(
-                        canvas = native,
-                        bitmap = hdrRingSprite,
-                        paint = additivePaint,
-                        cx = ox,
-                        cy = oy,
-                        radiusX = ringRadius,
-                        alpha = ringAlpha
-                    )
+                origins.forEach { originUv ->
+                    val ox = originUv.x * w
+                    val oy = originUv.y * h
+                    if (hdrCoreBloom != null && coreAlpha > 0.02f) {
+                        HdrGainmapSprites.drawCentered(
+                            canvas = native,
+                            bitmap = hdrCoreBloom,
+                            paint = additivePaint,
+                            cx = ox,
+                            cy = oy,
+                            radiusX = coreRadius,
+                            alpha = coreAlpha
+                        )
+                    }
+                    if (hdrRingSprite != null && ringAlpha > 0.02f && ringRadius > 16f) {
+                        HdrGainmapSprites.drawCentered(
+                            canvas = native,
+                            bitmap = hdrRingSprite,
+                            paint = additivePaint,
+                            cx = ox,
+                            cy = oy,
+                            radiusX = ringRadius,
+                            alpha = ringAlpha
+                        )
+                    }
                 }
             }
         }

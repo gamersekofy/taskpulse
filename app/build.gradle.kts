@@ -16,8 +16,8 @@ android {
     applicationId = "com.miaucorp.taskpulse"
     minSdk = 24
     targetSdk = 36
-    versionCode = 36
-    versionName = "14.5"
+    versionCode = 37
+    versionName = "14.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

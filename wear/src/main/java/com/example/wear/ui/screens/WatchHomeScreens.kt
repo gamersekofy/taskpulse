@@ -153,6 +153,7 @@ fun WatchFocusPage(
     onContinueToday: ((SharedWorkItem) -> Unit)? = null,
     onMoveToTomorrow: ((SharedWorkItem) -> Unit)? = null,
     onResetSession: ((SharedWorkItem) -> Unit)? = null,
+    onCompleteItem: ((SharedWorkItem) -> Unit)? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null
 ) {
