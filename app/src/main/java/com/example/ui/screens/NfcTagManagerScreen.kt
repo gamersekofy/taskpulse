@@ -48,15 +48,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
@@ -98,6 +101,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,13 +117,19 @@ import com.example.R
 import com.example.data.NfcTagActionType
 import com.example.data.NfcTagRecord
 import com.example.data.Project
+import com.example.data.ProjectColor
+import com.example.data.ProjectIcon
 import com.example.data.WorkItem
 import com.example.data.WorkStatus
+import com.example.data.toShared
 import com.example.nfc.NfcHardwareStatus
 import com.example.nfc.NfcPayload
 import com.example.nfc.NfcUriCodec
 import com.example.nfc.openNfcSettings
 import com.example.nfc.queryDisplayRotation
+import com.example.shared.PublicAliasGenerator
+import com.example.shared.SharedRecurrenceEngine
+import com.example.shared.SharedTimeFormatting
 import com.example.nfc.queryNfcHardwareStatus
 import com.example.nfc.resolveNfcRippleOrigin
 import com.example.settings.NfcRippleOrigin
@@ -729,22 +741,30 @@ private fun WriteNfcTagDialog(
             }
         )
     }
+    val projectById = remember(projects) { projects.associateBy { it.id } }
+    fun safeTaskTitle(item: WorkItem): String = PublicAliasGenerator.displayTitle(
+        item = item.toShared(),
+        project = projectById[item.projectId]?.toShared(),
+        unlockedProjectIds = emptySet()
+    )
+
     var label by remember {
         mutableStateOf(
             when {
                 editingTag != null -> editingTag.label
-                initialItem != null -> initialItem.title.take(36)
+                initialItem != null -> safeTaskTitle(initialItem).take(36)
                 initialProject != null -> initialProject.name.take(36)
                 else -> ""
             }
         )
     }
     var stage by remember { mutableStateOf<WriteTagStage>(WriteTagStage.Configure) }
+    var targetSearchQuery by remember { mutableStateOf("") }
 
-    val selectedTargetTitle = remember(actionType, selectedTargetId, workItems, projects) {
+    val selectedTargetTitle = remember(actionType, selectedTargetId, workItems, projects, projectById) {
         when (actionType) {
             NfcTagActionType.FOCUS_AND_START, NfcTagActionType.FOCUS_SELECT ->
-                workItems.firstOrNull { it.id == selectedTargetId }?.title.orEmpty()
+                workItems.firstOrNull { it.id == selectedTargetId }?.let { safeTaskTitle(it) }.orEmpty()
             NfcTagActionType.OPEN_PROJECT ->
                 projects.firstOrNull { it.id == selectedTargetId }?.name.orEmpty()
             else -> ""
@@ -805,6 +825,22 @@ private fun WriteNfcTagDialog(
         onDispose { onRegisterTagWriter(null) }
     }
 
+    val waitingStage = stage as? WriteTagStage.WaitingForTag
+    if (waitingStage != null) {
+        FullScreenNfcWriteWaveDialog(
+            tagLabel = label.trim().ifBlank { actionType.label },
+            actionLabel = actionType.label,
+            targetSummary = selectedTargetTitle.takeIf { actionType.requiresTarget && it.isNotBlank() },
+            originUv = radarOrigin,
+            usesCoilOrigin = rippleOriginPreference == NfcRippleOrigin.NFC_COIL &&
+                hardwareStatus.rawCoilPortraitUv != null,
+            reducedMotion = reducedMotion,
+            onBack = { stage = WriteTagStage.Configure },
+            onCancel = onDismiss
+        )
+        return
+    }
+
     Dialog(
         onDismissRequest = {
             if (stage !is WriteTagStage.Writing) onDismiss()
@@ -815,7 +851,7 @@ private fun WriteNfcTagDialog(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .padding(horizontal = 16.dp, vertical = 20.dp)
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
                 .testTag("nfc_write_dialog")
@@ -850,7 +886,7 @@ private fun WriteNfcTagDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 420.dp)
+                                    .heightIn(max = 460.dp)
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
@@ -860,55 +896,72 @@ private fun WriteNfcTagDialog(
                                     label = { Text("Tag label") },
                                     placeholder = { Text("e.g. Desk sticker") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("nfc_label_input")
                                 )
 
-                                Text(
-                                    text = "Action on tap",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    NfcTagActionType.entries.forEach { entry ->
-                                        FilterChip(
-                                            selected = actionType == entry,
-                                            onClick = {
-                                                if (actionType != entry) {
-                                                    actionType = entry
-                                                    selectedTargetId = ""
-                                                    if (label.isBlank() && !entry.requiresTarget) {
-                                                        label = entry.label
-                                                    }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Action on tap",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    ConnectedNfcActionSegments(
+                                        selectedAction = actionType,
+                                        onSelectAction = { entry ->
+                                            if (actionType != entry) {
+                                                actionType = entry
+                                                selectedTargetId = ""
+                                                targetSearchQuery = ""
+                                                if (label.isBlank() && !entry.requiresTarget) {
+                                                    label = entry.label
                                                 }
-                                            },
-                                            label = { Text(entry.label) }
-                                        )
-                                    }
+                                            }
+                                        }
+                                    )
                                 }
 
                                 if (actionType == NfcTagActionType.FOCUS_AND_START ||
                                     actionType == NfcTagActionType.FOCUS_SELECT
                                 ) {
-                                    TargetPickerSection(
+                                    val nowMillis = remember { System.currentTimeMillis() }
+                                    val groupedTasks = remember(workItems, projectById, targetSearchQuery, nowMillis) {
+                                        buildGroupedNfcTaskOptions(
+                                            workItems = workItems,
+                                            projectById = projectById,
+                                            query = targetSearchQuery,
+                                            nowMillis = nowMillis
+                                        )
+                                    }
+                                    GroupedTargetPickerSection(
                                         title = "Choose a task",
-                                        emptyText = "No open tasks available. Create one first.",
-                                        options = workItems.map { it.id to it.title },
+                                        searchPlaceholder = "Search tasks or projects…",
+                                        emptyText = "No matching open tasks.",
+                                        query = targetSearchQuery,
+                                        onQueryChange = { targetSearchQuery = it },
+                                        groups = groupedTasks,
                                         selectedId = selectedTargetId,
-                                        onSelect = { id, title ->
+                                        onSelect = { id, displayName ->
                                             selectedTargetId = id
-                                            if (label.isBlank()) label = title.take(36)
+                                            if (label.isBlank()) label = displayName.take(36)
                                         }
                                     )
                                 } else if (actionType == NfcTagActionType.OPEN_PROJECT) {
-                                    TargetPickerSection(
+                                    val groupedProjects = remember(projects, targetSearchQuery) {
+                                        buildGroupedNfcProjectOptions(
+                                            projects = projects,
+                                            query = targetSearchQuery
+                                        )
+                                    }
+                                    GroupedTargetPickerSection(
                                         title = "Choose a project",
-                                        emptyText = "No active projects available.",
-                                        options = projects.map { it.id to it.name },
+                                        searchPlaceholder = "Search projects…",
+                                        emptyText = "No matching active projects.",
+                                        query = targetSearchQuery,
+                                        onQueryChange = { targetSearchQuery = it },
+                                        groups = groupedProjects,
                                         selectedId = selectedTargetId,
                                         onSelect = { id, name ->
                                             selectedTargetId = id
@@ -919,35 +972,7 @@ private fun WriteNfcTagDialog(
                             }
                         }
 
-                        is WriteTagStage.WaitingForTag -> {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                NfcRadarIndicator(
-                                    originUv = radarOrigin,
-                                    reducedMotion = reducedMotion
-                                )
-                                Text(
-                                    text = "Ready to write",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (rippleOriginPreference == NfcRippleOrigin.NFC_COIL &&
-                                        hardwareStatus.rawCoilPortraitUv != null
-                                    ) {
-                                        "Hold a blank or rewritable NFC tag near the highlighted sensor spot on the back of your phone."
-                                    } else {
-                                        "Hold a blank or rewritable NFC tag against the back of your phone until it confirms."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
+                        is WriteTagStage.WaitingForTag -> Unit
 
                         WriteTagStage.Writing -> {
                             Column(
@@ -1049,9 +1074,7 @@ private fun WriteNfcTagDialog(
                                 Text("Continue")
                             }
                         }
-                        is WriteTagStage.WaitingForTag -> {
-                            TextButton(onClick = { stage = WriteTagStage.Configure }) { Text("Back") }
-                        }
+                        is WriteTagStage.WaitingForTag -> Unit
                         WriteTagStage.Writing -> Unit
                         is WriteTagStage.Success -> {
                             Button(onClick = onDismiss) { Text("Done") }
@@ -1070,60 +1093,334 @@ private fun WriteNfcTagDialog(
     }
 }
 
+private data class NfcTargetOption(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val accentColor: Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val isLocked: Boolean = false
+)
+
+private data class NfcTargetGroup(
+    val header: String,
+    val items: List<NfcTargetOption>
+)
+
 @Composable
-private fun TargetPickerSection(
+private fun ConnectedNfcActionSegments(
+    selectedAction: NfcTagActionType,
+    onSelectAction: (NfcTagActionType) -> Unit
+) {
+    val rows = remember {
+        val all = NfcTagActionType.entries
+        val split = (all.size + 1) / 2
+        listOf(all.take(split), all.drop(split)).filter { it.isNotEmpty() }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.forEachIndexed { rowIdx, rowItems ->
+            val topOuter = if (rowIdx == 0) 20.dp else 6.dp
+            val bottomOuter = if (rowIdx == rows.lastIndex) 20.dp else 6.dp
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                rowItems.forEachIndexed { colIdx, entry ->
+                    val isSelected = selectedAction == entry
+                    val shape = if (isSelected) {
+                        RoundedCornerShape(20.dp)
+                    } else {
+                        RoundedCornerShape(
+                            topStart = if (colIdx == 0) topOuter else 6.dp,
+                            topEnd = if (colIdx == rowItems.lastIndex) topOuter else 6.dp,
+                            bottomStart = if (colIdx == 0) bottomOuter else 6.dp,
+                            bottomEnd = if (colIdx == rowItems.lastIndex) bottomOuter else 6.dp
+                        )
+                    }
+                    Surface(
+                        onClick = { onSelectAction(entry) },
+                        shape = shape,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                        contentColor = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .semantics { selected = isSelected }
+                            .testTag("nfc_action_${entry.name}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = entry.label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildGroupedNfcTaskOptions(
+    workItems: List<WorkItem>,
+    projectById: Map<String, Project>,
+    query: String,
+    nowMillis: Long
+): List<NfcTargetGroup> {
+    val cleanQuery = query.trim().lowercase()
+    val todayBucket = mutableListOf<NfcTargetOption>()
+    val upcomingBucket = mutableListOf<NfcTargetOption>()
+    val otherBucket = mutableListOf<NfcTargetOption>()
+
+    workItems
+        .filter { it.statusEnum != WorkStatus.DONE }
+        .forEach { item ->
+            val project = projectById[item.projectId]
+            val displayTitle = PublicAliasGenerator.displayTitle(
+                item = item.toShared(),
+                project = project?.toShared(),
+                unlockedProjectIds = emptySet()
+            )
+            val projectLabel = project?.name ?: SharedRecurrenceEngine.INBOX_DISPLAY_NAME
+            val matches = cleanQuery.isEmpty() ||
+                displayTitle.lowercase().contains(cleanQuery) ||
+                projectLabel.lowercase().contains(cleanQuery)
+            if (!matches) return@forEach
+
+            val isRunning = item.statusEnum == WorkStatus.IN_PROGRESS || item.statusEnum == WorkStatus.PAUSED
+            val scheduleLabel = if (item.scheduledStartMillis > 0L) {
+                SharedTimeFormatting.formatRelativeDay(item.scheduledStartMillis, nowMillis)
+            } else {
+                "${item.effectiveWorkPeriods}×${item.effectiveWorkMinutes}m"
+            }
+            val colorEnum = project?.let { ProjectColor.safeValueOf(it.colorKey) } ?: ProjectColor.SKY
+            val iconVec = project?.let { ProjectIcon.safeValueOf(it.iconKey).vector } ?: Icons.Rounded.Timer
+            val option = NfcTargetOption(
+                id = item.id,
+                title = displayTitle.ifBlank { "Untitled" },
+                subtitle = "$projectLabel • $scheduleLabel",
+                accentColor = colorEnum.solid,
+                icon = iconVec,
+                isLocked = project?.protectedProject == true
+            )
+            when {
+                isRunning || (item.scheduledStartMillis > 0L && SharedTimeFormatting.isSameDay(item.scheduledStartMillis, nowMillis)) ->
+                    todayBucket += option
+                item.scheduledStartMillis > nowMillis ->
+                    upcomingBucket += option
+                else ->
+                    otherBucket += option
+            }
+        }
+
+    return buildList {
+        if (todayBucket.isNotEmpty()) add(NfcTargetGroup("Today & In Progress", todayBucket))
+        if (upcomingBucket.isNotEmpty()) add(NfcTargetGroup("Upcoming", upcomingBucket))
+        if (otherBucket.isNotEmpty()) add(NfcTargetGroup("Other open tasks", otherBucket))
+    }
+}
+
+private fun buildGroupedNfcProjectOptions(
+    projects: List<Project>,
+    query: String
+): List<NfcTargetGroup> {
+    val cleanQuery = query.trim().lowercase()
+    val items = projects
+        .filter { !it.archived }
+        .filter { cleanQuery.isEmpty() || it.name.lowercase().contains(cleanQuery) }
+        .map { project ->
+            NfcTargetOption(
+                id = project.id,
+                title = project.name.ifBlank { "Untitled project" },
+                subtitle = if (project.protectedProject) "Locked project" else "Active project",
+                accentColor = ProjectColor.safeValueOf(project.colorKey).solid,
+                icon = ProjectIcon.safeValueOf(project.iconKey).vector,
+                isLocked = project.protectedProject
+            )
+        }
+    return if (items.isEmpty()) emptyList() else listOf(NfcTargetGroup("Active projects", items))
+}
+
+@Composable
+private fun GroupedTargetPickerSection(
     title: String,
+    searchPlaceholder: String,
     emptyText: String,
-    options: List<Pair<String, String>>,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    groups: List<NfcTargetGroup>,
     selectedId: String,
     onSelect: (String, String) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (options.isEmpty()) {
-            Text(
-                text = emptyText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = { Text(searchPlaceholder) },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                    }
+                }
+            } else {
+                null
+            },
+            singleLine = true,
+            shape = CircleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("nfc_target_search_input")
+        )
+        if (groups.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    options.take(25).forEach { (id, name) ->
-                        val isSelected = id == selectedId
+                Text(
+                    text = emptyText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            groups.forEach { group ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = group.header,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 6.dp, top = 4.dp, bottom = 2.dp)
+                    )
+                    group.items.forEachIndexed { idx, option ->
+                        val isSelected = option.id == selectedId
+                        val isFirst = idx == 0
+                        val isLast = idx == group.items.lastIndex
+                        val shape = if (isSelected) {
+                            RoundedCornerShape(18.dp)
+                        } else {
+                            RoundedCornerShape(
+                                topStart = if (isFirst) 18.dp else 6.dp,
+                                topEnd = if (isFirst) 18.dp else 6.dp,
+                                bottomStart = if (isLast) 18.dp else 6.dp,
+                                bottomEnd = if (isLast) 18.dp else 6.dp
+                            )
+                        }
                         Surface(
-                            onClick = { onSelect(id, name) },
+                            onClick = { onSelect(option.id, option.title) },
+                            shape = shape,
                             color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                             } else {
-                                Color.Transparent
+                                MaterialTheme.colorScheme.surfaceContainer
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { selected = isSelected }
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .heightIn(min = 52.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                RadioButton(selected = isSelected, onClick = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = name.ifBlank { "Untitled" },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(option.accentColor.copy(alpha = 0.18f))
+                                ) {
+                                    Icon(
+                                        imageVector = option.icon,
+                                        contentDescription = null,
+                                        tint = option.accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = option.title,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (option.isLocked) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = "Protected",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = option.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isSelected) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1134,84 +1431,259 @@ private fun TargetPickerSection(
 }
 
 @Composable
-private fun NfcRadarIndicator(
+private fun FullScreenNfcWriteWaveDialog(
+    tagLabel: String,
+    actionLabel: String,
+    targetSummary: String?,
     originUv: Offset,
-    reducedMotion: Boolean
+    usesCoilOrigin: Boolean,
+    reducedMotion: Boolean,
+    onBack: () -> Unit,
+    onCancel: () -> Unit
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val tertiary = MaterialTheme.colorScheme.tertiary
-    val infinite = rememberInfiniteTransition(label = "nfc_radar")
-    val phase by if (reducedMotion) {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0.5f) }
+    val infinite = rememberInfiniteTransition(label = "nfc_blue_wave")
+    val wavePhase by if (reducedMotion) {
+        remember { androidx.compose.runtime.mutableFloatStateOf(0.45f) }
     } else {
         infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1600, easing = LinearEasing),
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "nfc_radar_phase"
+            label = "nfc_blue_wave_phase"
         )
     }
 
-    Box(
-        modifier = Modifier
-            .size(width = 164.dp, height = 164.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF14121C))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp)),
-        contentAlignment = Alignment.Center
+    Dialog(
+        onDismissRequest = onBack,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val phoneH = size.height * 0.74f
-            val phoneW = phoneH * 0.56f
-            val left = (size.width - phoneW) * 0.5f
-            val top = (size.height - phoneH) * 0.5f
-            val ox = left + originUv.x.coerceIn(0.08f, 0.92f) * phoneW
-            val oy = top + originUv.y.coerceIn(0.04f, 0.94f) * phoneH
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF040A1A))
+                .testTag("nfc_write_fullscreen_wave")
+        ) {
+            // Full-screen sea of blue dots pulsing calmly outward from the NFC antenna coil.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val origin = Offset(
+                    x = originUv.x.coerceIn(0.08f, 0.92f) * size.width,
+                    y = originUv.y.coerceIn(0.06f, 0.88f) * size.height
+                )
+                val maxDist = kotlin.math.hypot(
+                    maxOf(origin.x, size.width - origin.x).toDouble(),
+                    maxOf(origin.y, size.height - origin.y).toDouble()
+                ).toFloat().coerceAtLeast(1f)
 
-            drawRoundRect(
-                color = Color(0xFF232032),
-                topLeft = Offset(left, top),
-                size = Size(phoneW, phoneH),
-                cornerRadius = CornerRadius(14.dp.toPx())
-            )
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.34f),
-                topLeft = Offset(left, top),
-                size = Size(phoneW, phoneH),
-                cornerRadius = CornerRadius(14.dp.toPx()),
-                style = Stroke(width = 1.6.dp.toPx())
-            )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0f to Color(0xFF143C8A).copy(alpha = 0.62f),
+                        0.45f to Color(0xFF091B45).copy(alpha = 0.45f),
+                        1f to Color(0xFF040A1A),
+                        center = origin,
+                        radius = maxDist * 0.85f
+                    )
+                )
 
-            for (ring in 0 until 3) {
-                val p = (phase + ring / 3f) % 1f
-                val inv = 1f - p
-                val r = 10.dp.toPx() + p * 54.dp.toPx()
+                val spacing = 19.dp.toPx()
+                val baseDotR = 1.65.dp.toPx()
+                val peakBoostR = 2.65.dp.toPx()
+                val cols = (size.width / spacing).toInt() + 1
+                val rows = (size.height / spacing).toInt() + 1
+                val offsetX = (size.width - (cols - 1) * spacing) * 0.5f
+                val offsetY = (size.height - (rows - 1) * spacing) * 0.5f
+
+                for (r in 0 until rows) {
+                    val y = offsetY + r * spacing
+                    for (c in 0 until cols) {
+                        val x = offsetX + c * spacing
+                        val dist = kotlin.math.hypot((x - origin.x).toDouble(), (y - origin.y).toDouble()).toFloat()
+                        val normDist = dist / maxDist
+                        val edgeFade = (1f - normDist * 0.72f).coerceIn(0.18f, 1f)
+
+                        val wave = if (reducedMotion) {
+                            (kotlin.math.cos(normDist * 10f).toFloat() * 0.5f + 0.5f) * 0.55f
+                        } else {
+                            // Two soft outward-moving crests per cycle.
+                            val raw = kotlin.math.sin((normDist * 2.8f - wavePhase * 2f) * Math.PI * 2.0).toFloat()
+                            val crest = ((raw + 1f) * 0.5f)
+                            crest * crest * crest
+                        }
+
+                        val radius = baseDotR + wave * peakBoostR * edgeFade
+                        val dotColor = androidx.compose.ui.graphics.lerp(
+                            Color(0xFF1F4F99),
+                            Color(0xFF8CD0FF),
+                            wave
+                        ).copy(alpha = (0.20f + wave * 0.72f) * edgeFade)
+
+                        drawCircle(
+                            color = dotColor,
+                            radius = radius,
+                            center = Offset(x, y)
+                        )
+                    }
+                }
+
+                // Minimal phone silhouette guide around the glowing coil beacon.
+                val guideH = size.height * 0.24f
+                val guideW = guideH * 0.54f
+                val guideLeft = (origin.x - guideW * 0.5f).coerceIn(20.dp.toPx(), (size.width - guideW - 20.dp.toPx()).coerceAtLeast(20.dp.toPx()))
+                val guideTop = (origin.y - guideH * 0.28f).coerceIn(24.dp.toPx(), (size.height - guideH - 24.dp.toPx()).coerceAtLeast(24.dp.toPx()))
+                drawRoundRect(
+                    color = Color(0xFF7BC4FF).copy(alpha = 0.26f),
+                    topLeft = Offset(guideLeft, guideTop),
+                    size = Size(guideW, guideH),
+                    cornerRadius = CornerRadius(18.dp.toPx()),
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+
+                // Luminous coil beacon halo.
                 drawCircle(
-                    color = primary.copy(alpha = inv * 0.75f),
-                    radius = r,
-                    center = Offset(ox, oy),
-                    style = Stroke(width = 2.2.dp.toPx())
+                    brush = Brush.radialGradient(
+                        0f to Color(0xFFE3F5FF),
+                        0.32f to Color(0xFF5FB8FF).copy(alpha = 0.78f),
+                        1f to Color.Transparent,
+                        center = origin,
+                        radius = 36.dp.toPx()
+                    ),
+                    radius = 36.dp.toPx(),
+                    center = origin
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 6.dp.toPx(),
+                    center = origin
                 )
             }
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to Color.White,
-                    0.5f to tertiary.copy(alpha = 0.7f),
-                    1f to Color.Transparent,
-                    center = Offset(ox, oy),
-                    radius = 18.dp.toPx()
-                ),
-                radius = 18.dp.toPx(),
-                center = Offset(ox, oy)
-            )
-            drawCircle(
-                color = Color.White,
-                radius = 4.5.dp.toPx(),
-                center = Offset(ox, oy)
-            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF0E2554).copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, Color(0xFF6CB8FF).copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Nfc,
+                                contentDescription = null,
+                                tint = Color(0xFF9AD5FF),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = actionLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFFE8F4FF)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onCancel,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cancel",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color(0xFF071636).copy(alpha = 0.84f),
+                    border = BorderStroke(1.dp, Color(0xFF6CB8FF).copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 420.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp)
+                    ) {
+                        Text(
+                            text = "Ready to write",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (targetSummary != null) {
+                                "$tagLabel • $targetSummary"
+                            } else {
+                                tagLabel
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFF8CD0FF),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (usesCoilOrigin) {
+                                "Hold a blank or rewritable tag near the glowing dot on the back of your phone."
+                            } else {
+                                "Hold a blank or rewritable tag against the back of your phone until it confirms."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFC8DFF5),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = onBack,
+                                border = BorderStroke(1.dp, Color(0xFF6CB8FF).copy(alpha = 0.45f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFE8F4FF)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Back")
+                            }
+                            TextButton(
+                                onClick = onCancel,
+                                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFB5D6F7)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
+

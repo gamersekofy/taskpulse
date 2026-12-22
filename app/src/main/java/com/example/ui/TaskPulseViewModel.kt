@@ -753,10 +753,12 @@ class TaskPulseViewModel(
         viewModelScope.launch {
             repository.startWorkSession(targetItem, currentlyRunning)
                 .onSuccess {
+                    val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(targetItem.projectId)
+                    val safeTitle = safeToastTitle(targetItem, owningProject)
                     val label = if (targetItem.phaseEnum == PomodoroPhase.BREAK && targetItem.statusEnum == WorkStatus.PAUSED) {
-                        "Resumed break on \"${targetItem.title}\""
+                        "Resumed break on \"$safeTitle\""
                     } else {
-                        "Pomodoro started for \"${targetItem.title}\""
+                        "Pomodoro started for \"$safeTitle\""
                     }
                     emitMessage(label)
                 }
@@ -779,15 +781,17 @@ class TaskPulseViewModel(
             repository.advancePomodoroPhase(item, autoContinue = item.statusEnum == WorkStatus.IN_PROGRESS, nowMillis = nowMillis)
                 .onSuccess { next ->
                     if (next == null) {
+                        val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+                        val safeTitle = safeToastTitle(item, owningProject)
                         val (outcomeUpdate, rolledOver) = item.toShared().rolledOverOrCompletedAt(nowMillis)
                         val msg = when {
                             rolledOver -> {
                                 val nextStart = outcomeUpdate.scheduledStartMillis ?: 0L
                                 val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
-                                "Rolled \"${item.title}\" to $dayLabel"
+                                "Rolled \"$safeTitle\" to $dayLabel"
                             }
-                            item.isRecurring -> "Series finished: \"${item.title}\""
-                            else -> "Completed \"${item.title}\"!"
+                            item.isRecurring -> "Series finished: \"$safeTitle\""
+                            else -> "Completed \"$safeTitle\"!"
                         }
                         _events.tryEmit(
                             UiFeedbackEvent(
@@ -839,16 +843,17 @@ class TaskPulseViewModel(
                         nowMillis = nowMillis
                     )?.let { _milestones.tryEmit(it) }
                     val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+                    val safeTitle = safeToastTitle(item, owningProject)
                     val shouldAutoDelete = !rolledOver && owningProject?.autoDeleteOnComplete == true
                     val msg = when {
                         rolledOver -> {
                             val nextStart = item.toShared().rolledOverOrCompletedAt(nowMillis).first.scheduledStartMillis ?: 0L
                             val dayLabel = if (nextStart > 0L) SharedTimeFormatting.formatRelativeDay(nextStart, nowMillis) else item.recurrenceSummary()
-                            "Rolled \"${item.title}\" to $dayLabel"
+                            "Rolled \"$safeTitle\" to $dayLabel"
                         }
-                        shouldAutoDelete -> "Completed \"${item.title}\" — removing soon"
-                        item.isRecurring -> "Series finished: \"${item.title}\""
-                        else -> "Completed \"${item.title}\""
+                        shouldAutoDelete -> "Completed \"$safeTitle\" — removing soon"
+                        item.isRecurring -> "Series finished: \"$safeTitle\""
+                        else -> "Completed \"$safeTitle\""
                     }
                     if (shouldAutoDelete) {
                         pendingAutoDeleteJobs.remove(item.id)?.cancel()
@@ -873,24 +878,30 @@ class TaskPulseViewModel(
     fun undoCompletion(previousItem: WorkItem) {
         pendingAutoDeleteJobs.remove(previousItem.id)?.cancel()
         viewModelScope.launch {
+            val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(previousItem.projectId)
+            val safeTitle = safeToastTitle(previousItem, owningProject)
             repository.restoreWorkItemSnapshot(previousItem)
-                .onSuccess { emitMessage("Undid completion for \"${previousItem.title}\"") }
+                .onSuccess { emitMessage("Undid completion for \"$safeTitle\"") }
                 .onFailure { e -> emitMessage(e.message ?: "Could not undo completion") }
         }
     }
 
     fun reopenWorkItem(item: WorkItem) {
         viewModelScope.launch {
+            val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+            val safeTitle = safeToastTitle(item, owningProject)
             repository.reopenWorkItem(item)
-                .onSuccess { emitMessage("Reopened \"${item.title}\"") }
+                .onSuccess { emitMessage("Reopened \"$safeTitle\"") }
                 .onFailure { e -> emitMessage(e.message ?: "Could not reopen work item") }
         }
     }
 
     fun resetWorkSession(item: WorkItem) {
         viewModelScope.launch {
+            val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+            val safeTitle = safeToastTitle(item, owningProject)
             repository.resetWorkSession(item)
-                .onSuccess { emitMessage("Reset progress for \"${item.title}\"") }
+                .onSuccess { emitMessage("Reset progress for \"$safeTitle\"") }
                 .onFailure { e -> emitMessage(e.message ?: "Could not reset session") }
         }
     }
@@ -910,18 +921,22 @@ class TaskPulseViewModel(
 
     fun continueToday(item: WorkItem) {
         viewModelScope.launch {
+            val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+            val safeTitle = safeToastTitle(item, owningProject)
             val newStart = resolveTargetDayAnchor(item, 0, System.currentTimeMillis())
             repository.rescheduleWorkItemDate(item, newStart, item.scheduleHasTime)
-                .onSuccess { emitMessage("Moved \"${item.title}\" to Today") }
+                .onSuccess { emitMessage("Moved \"$safeTitle\" to Today") }
                 .onFailure { e -> emitMessage(e.message ?: "Could not move task to Today") }
         }
     }
 
     fun moveToTomorrow(item: WorkItem) {
         viewModelScope.launch {
+            val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+            val safeTitle = safeToastTitle(item, owningProject)
             val newStart = resolveTargetDayAnchor(item, 1, System.currentTimeMillis())
             repository.rescheduleWorkItemDate(item, newStart, item.scheduleHasTime)
-                .onSuccess { emitMessage("Moved \"${item.title}\" to Tomorrow") }
+                .onSuccess { emitMessage("Moved \"$safeTitle\" to Tomorrow") }
                 .onFailure { e -> emitMessage(e.message ?: "Could not move task to Tomorrow") }
         }
     }
@@ -938,6 +953,8 @@ class TaskPulseViewModel(
             }
             repository.updateProgressPercent(item, newPercent)
                 .onSuccess { rolledOver ->
+                    val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+                    val safeTitle = safeToastTitle(item, owningProject)
                     if (newPercent >= 100L && itemsBefore.isNotEmpty()) {
                         SharedMilestoneDetector.detect(
                             completedItem = snapshotBefore.toShared(),
@@ -949,18 +966,17 @@ class TaskPulseViewModel(
                     if (rolledOver) {
                         _events.tryEmit(
                             UiFeedbackEvent(
-                                message = "Rolled \"${item.title}\" to next occurrence (${item.recurrenceSummary()})",
+                                message = "Rolled \"$safeTitle\" to next occurrence (${item.recurrenceSummary()})",
                                 actionLabel = "Undo",
                                 onAction = { undoCompletion(snapshotBefore) }
                             )
                         )
                     } else if (newPercent >= 100L) {
-                        val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
                         val shouldAutoDelete = owningProject?.autoDeleteOnComplete == true
                         val doneMsg = when {
-                            shouldAutoDelete -> "Completed \"${item.title}\" — removing soon"
-                            item.isRecurring -> "Series finished: \"${item.title}\""
-                            else -> "Completed \"${item.title}\""
+                            shouldAutoDelete -> "Completed \"$safeTitle\" — removing soon"
+                            item.isRecurring -> "Series finished: \"$safeTitle\""
+                            else -> "Completed \"$safeTitle\""
                         }
                         if (shouldAutoDelete) {
                             pendingAutoDeleteJobs.remove(item.id)?.cancel()
@@ -985,28 +1001,34 @@ class TaskPulseViewModel(
 
     fun postponeWorkItem(item: WorkItem) {
         viewModelScope.launch {
+            val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+            val safeTitle = safeToastTitle(item, owningProject)
             repository.postponeWorkItem(item)
-                .onSuccess { emitMessage("Moved \"${item.title}\" forward 1 day") }
+                .onSuccess { emitMessage("Moved \"$safeTitle\" forward 1 day") }
                 .onFailure { e -> emitMessage(e.message ?: "Could not postpone work item") }
         }
     }
 
     fun duplicateWorkItem(item: WorkItem) {
         viewModelScope.launch {
+            val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+            val safeTitle = safeToastTitle(item, owningProject)
             repository.duplicateWorkItem(item)
-                .onSuccess { emitMessage("Duplicated \"${item.title}\"") }
+                .onSuccess { emitMessage("Duplicated \"$safeTitle\"") }
                 .onFailure { e -> emitMessage(e.message ?: "Could not duplicate work item") }
         }
     }
 
     fun deleteWorkItem(item: WorkItem) {
         viewModelScope.launch {
+            val owningProject = (dashboardState.value as? UiState.Success)?.data?.projectFor(item.projectId)
+            val safeTitle = safeToastTitle(item, owningProject)
             repository.deleteWorkItem(item.id)
                 .onSuccess {
                     if (_selectedFocusItemId.value == item.id) {
                         _selectedFocusItemId.value = null
                     }
-                    emitMessage("Removed \"${item.title}\"")
+                    emitMessage("Removed \"$safeTitle\"")
                 }
                 .onFailure { e -> emitMessage(e.message ?: "Could not delete work item") }
         }
@@ -1017,3 +1039,15 @@ class TaskPulseViewModel(
         const val STOP_TIMEOUT_MILLIS = 5000L
     }
 }
+
+/**
+ * Always resolves a toast-safe display title using the public alias whenever the owning
+ * project is protected, because snackbars float globally outside unlocked project views.
+ */
+internal fun safeToastTitle(item: WorkItem, owningProject: Project?): String =
+    PublicAliasGenerator.displayTitle(
+        item = item.toShared(),
+        project = owningProject?.toShared(),
+        unlockedProjectIds = emptySet()
+    )
+

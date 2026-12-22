@@ -647,6 +647,7 @@ private fun WatchAppRoot(
                                                 onToggleFocus = { toggleFocusWithPermission(realWatchItemFor(it)) },
                                                 onAddWorkItem = { navController.navigate(WatchRoutes.editItem()) },
                                                 onQuickAdd = { navController.navigate(WatchRoutes.QUICK_ADD) },
+                                                onCompleteItem = { watchViewModel.completeSession(realWatchItemFor(it)) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
@@ -666,6 +667,7 @@ private fun WatchAppRoot(
                                                 onContinueToday = { watchViewModel.continueToday(realWatchItemFor(it)) },
                                                 onMoveToTomorrow = { watchViewModel.moveToTomorrow(realWatchItemFor(it)) },
                                                 onResetSession = { watchViewModel.resetSession(realWatchItemFor(it)) },
+                                                onCompleteItem = { watchViewModel.completeSession(realWatchItemFor(it)) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
@@ -702,6 +704,7 @@ private fun WatchAppRoot(
                                                 onClearSearchFilters = { watchViewModel.clearSearchFilters() },
                                                 onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
                                                 onToggleFocus = { toggleFocusWithPermission(realWatchItemFor(it)) },
+                                                onCompleteItem = { watchViewModel.completeSession(realWatchItemFor(it)) },
                                                 isRefreshing = isRefreshing,
                                                 onRefresh = { watchViewModel.refreshWorkspace() }
                                             )
@@ -760,7 +763,8 @@ private fun WatchAppRoot(
                                 navController.navigate(WatchRoutes.editItem(projectId = targetProjId))
                             },
                             onInspectItem = { navController.navigate(WatchRoutes.itemDetail(it.id)) },
-                            onToggleFocus = toggleFocusWithPermission
+                            onToggleFocus = toggleFocusWithPermission,
+                            onCompleteItem = { watchViewModel.completeSession(it) }
                         )
                     }
 

@@ -2339,7 +2339,10 @@ private fun WatchCardFinishPickerSubScreen(
                     secondaryLabel = { Text("Uses wallet deck order", maxLines = 1) }
                 )
             }
-            SharedCardMaterial.entries.forEach { material ->
+            SharedCardMaterial.entries.forEachIndexed { idx, material ->
+                val swatchStyle = com.example.wear.ui.components.WatchWalletCardStyles[
+                    idx % com.example.wear.ui.components.WatchWalletCardStyles.size
+                ]
                 item(key = "cf_${material.name}") {
                     val isSelected = selectedFinishName == material.name
                     FilledTonalButton(
@@ -2361,10 +2364,26 @@ private fun WatchCardFinishPickerSubScreen(
                             .fillMaxWidth()
                             .testTag("watch_card_finish_${material.name}"),
                         icon = {
-                            if (isSelected) {
-                                Icon(Icons.Rounded.Check, contentDescription = "Selected")
-                            } else {
-                                Icon(WatchCategoryIcons.Palette, contentDescription = null)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchStyle.background)
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else swatchStyle.ink.copy(alpha = 0.35f),
+                                        shape = CircleShape
+                                    )
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = swatchStyle.ink,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         },
                         label = {

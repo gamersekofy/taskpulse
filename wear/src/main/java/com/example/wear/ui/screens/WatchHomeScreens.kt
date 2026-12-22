@@ -1074,6 +1074,7 @@ fun WatchTodayPage(
     onToggleFocus: (SharedWorkItem) -> Unit,
     onAddWorkItem: () -> Unit,
     onQuickAdd: () -> Unit,
+    onCompleteItem: ((SharedWorkItem) -> Unit)? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null
 ) {
@@ -1309,6 +1310,7 @@ fun WatchTodayPage(
                                 haptics.select()
                                 onInspectItem(item)
                             },
+                            onCompleteItem = onCompleteItem?.let { cb -> { cb(item) } },
                             onToggleFocus = {
                                 haptics.confirm()
                                 onToggleFocus(item)
@@ -1361,6 +1363,7 @@ fun WatchTodayPage(
                             haptics.select()
                             onInspectItem(item)
                         },
+                        onCompleteItem = onCompleteItem?.let { cb -> { cb(item) } },
                         onToggleFocus = {
                             haptics.confirm()
                             onToggleFocus(item)
@@ -1790,6 +1793,7 @@ fun WatchSchedulePage(
     onContinueToday: ((SharedWorkItem) -> Unit)? = null,
     onMoveToTomorrow: ((SharedWorkItem) -> Unit)? = null,
     onResetSession: ((SharedWorkItem) -> Unit)? = null,
+    onCompleteItem: ((SharedWorkItem) -> Unit)? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null
 ) {
@@ -1947,6 +1951,7 @@ fun WatchSchedulePage(
                             onContinueToday = onContinueToday?.let { cb -> { cb(item) } },
                             onMoveToTomorrow = onMoveToTomorrow?.let { cb -> { cb(item) } },
                             onResetSession = onResetSession?.let { cb -> { cb(item) } },
+                            onCompleteItem = onCompleteItem?.let { cb -> { cb(item) } },
                             onInspect = {
                                 haptics.select()
                                 onInspectItem(item)
@@ -1995,6 +2000,7 @@ fun WatchSchedulePage(
                                 project = data.projectFor(item.projectId),
                                 transformation = rememberSurfaceTransformation(transformationSpec),
                                 modifier = Modifier.transformedHeight(this, transformationSpec),
+                                onCompleteItem = onCompleteItem?.let { cb -> { cb(item) } },
                                 onInspect = { onInspectItem(item) },
                                 onToggleFocus = { onToggleFocus(item) }
                             )
@@ -2012,6 +2018,7 @@ fun WatchSchedulePage(
                             project = data.projectFor(item.projectId),
                             transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
+                            onCompleteItem = onCompleteItem?.let { cb -> { cb(item) } },
                             onInspect = { onInspectItem(item) },
                             onToggleFocus = { onToggleFocus(item) }
                         )
@@ -2028,6 +2035,7 @@ fun WatchSchedulePage(
                             project = data.projectFor(item.projectId),
                             transformation = rememberSurfaceTransformation(transformationSpec),
                             modifier = Modifier.transformedHeight(this, transformationSpec),
+                            onCompleteItem = onCompleteItem?.let { cb -> { cb(item) } },
                             onInspect = { onInspectItem(item) },
                             onToggleFocus = { onToggleFocus(item) }
                         )

@@ -13,6 +13,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +79,7 @@ import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.minimumInteractiveComponentSize
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.input.RemoteInputIntentHelper
 import com.example.shared.SharedDeadlineUrgency
@@ -349,6 +353,7 @@ fun WatchWorkItemCard(
     onContinueToday: (() -> Unit)? = null,
     onMoveToTomorrow: (() -> Unit)? = null,
     onResetSession: (() -> Unit)? = null,
+    onCompleteItem: (() -> Unit)? = null,
     onInspect: () -> Unit,
     onToggleFocus: () -> Unit
 ) {
@@ -397,15 +402,44 @@ fun WatchWorkItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (isDone) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Completed",
-                        tint = WatchBreakMintColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                } else {
-                    WatchProjectBadge(color = accent, vector = badgeVector, size = 24.dp)
+                when {
+                    isDone -> {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Completed",
+                            tint = WatchBreakMintColor,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    !readOnly && onCompleteItem != null -> {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .border(1.75.dp, accent.accent, CircleShape)
+                                .background(accent.badgeBg.copy(alpha = 0.28f))
+                                .clickable(role = Role.Button) {
+                                    haptics.confirm()
+                                    onCompleteItem()
+                                }
+                                .semantics {
+                                    contentDescription = "Complete ${item.title}"
+                                }
+                                .testTag("watch_complete_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = accent.accent.copy(alpha = 0.8f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        WatchProjectBadge(color = accent, vector = badgeVector, size = 24.dp)
+                    }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {

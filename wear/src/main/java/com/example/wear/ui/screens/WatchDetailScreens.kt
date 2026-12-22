@@ -146,7 +146,8 @@ fun WatchProjectDetailScreen(
     onDeleteProject: (List<SharedWorkItem>) -> Unit,
     onAddWorkItem: () -> Unit,
     onInspectItem: (SharedWorkItem) -> Unit,
-    onToggleFocus: (SharedWorkItem) -> Unit
+    onToggleFocus: (SharedWorkItem) -> Unit,
+    onCompleteItem: ((SharedWorkItem) -> Unit)? = null
 ) {
     val isInbox = projectId == SharedRecurrenceEngine.INBOX_ROUTE_ID
     val project = if (isInbox) null else data.projectFor(projectId)
@@ -503,6 +504,7 @@ fun WatchProjectDetailScreen(
                         modifier = Modifier.transformedHeight(this, transformationSpec),
                         readOnly = isReadOnly,
                         showPublicAliasSubtext = !isInbox && project?.protectedProject == true,
+                        onCompleteItem = if (!isReadOnly) onCompleteItem?.let { cb -> { cb(item) } } else null,
                         onInspect = {
                             haptics.select()
                             onInspectItem(item)
@@ -2087,7 +2089,7 @@ fun WatchAppearanceScreen(
                         .fillMaxWidth()
                         .testTag("watch_settings_iridescent_foil"),
                     label = { Text("Card finishes", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text("Metal, dome & prism", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    secondaryLabel = { Text("Card textures & sheen", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
             }
 
@@ -2130,8 +2132,8 @@ fun WatchAppearanceScreen(
                         .transformedHeight(this, transformationSpec)
                         .fillMaxWidth()
                         .testTag("watch_settings_breathing_orb"),
-                    label = { Text("Breathing focus orb", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text("Ambient Focus glow", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    label = { Text("Focus timer glow", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("Soft glow behind timer", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 )
             }
         }

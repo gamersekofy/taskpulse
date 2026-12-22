@@ -3,6 +3,7 @@ package com.example.wear.data
 import android.content.Context
 import android.util.Log
 import com.example.shared.ProjectStatsCalculator
+import com.example.shared.PublicAliasGenerator
 import com.example.shared.ScopedEditValidationResult
 import com.example.shared.SharedPomodoroSlot
 import com.example.shared.SharedProject
@@ -65,12 +66,21 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     private var directFirestoreJob: Job? = null
     private var phoneNodeIds: Set<String> = emptySet()
+    @Volatile
     private var isDirectCloudActive: Boolean = false
+    @Volatile
     private var lastCloudSnapshot: WearSyncSnapshot? = null
+    @Volatile
+    private var lastCloudReceivedAtLocalMillis: Long = 0L
+    @Volatile
+    private var lastPhoneReceivedAtLocalMillis: Long = 0L
+    @Volatile
+    private var lastLocalMutationMillis: Long = 0L
 
     // Startup must not touch disk: reading + JSON-decoding the cached snapshot synchronously in a
     // field initializer blocked the very first frame. The dashboard starts from an empty snapshot
     // and is populated from the cache on the IO scope right after construction.
+    @Volatile
     private var lastPhoneSnapshot: WearSyncSnapshot = WearSyncSnapshot()
     private var dataClientListener: DataClient.OnDataChangedListener? = null
     private var capabilityListener: CapabilityClient.OnCapabilityChangedListener? = null
@@ -226,6 +236,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     fun onAppResumed() {
         scope.launch {
+            ensureDirectFirestoreAttached()
             refreshPhoneNodes()
             if (phoneNodeIds.isNotEmpty()) {
                 flushPendingQueue()
@@ -236,6 +247,13 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                 fetchInitialPhoneDataItem()
             }
             recomputeDashboard()
+        }
+    }
+
+    private fun ensureDirectFirestoreAttached() {
+        val user = authInstance?.currentUser ?: runCatching { getOrInitAuth().currentUser }.getOrNull() ?: return
+        if (directFirestoreJob?.isActive != true || !isDirectCloudActive) {
+            startDirectFirestore(user.uid, user.displayName.orEmpty(), user.email.orEmpty())
         }
     }
 
@@ -403,7 +421,20 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     fun onPhoneSnapshotReceived(snapshot: WearSyncSnapshot) {
+        val previous = lastPhoneSnapshot
+        val isNewerOrInitial = snapshot.publishedAtMillis > previous.publishedAtMillis ||
+            (previous.userId.isBlank() && snapshot.userId.isNotBlank()) ||
+            (snapshot.publishedAtMillis == previous.publishedAtMillis && snapshot != previous && snapshot.publishedAtMillis == 0L)
+        if (!isNewerOrInitial) {
+            return
+        }
+        val now = System.currentTimeMillis()
         lastPhoneSnapshot = snapshot
+        // Only let a phone snapshot overtake an active cloud snapshot when it arrived after our
+        // latest local mutation (so a stale phone echo never reverts a fresh wrist tap).
+        if (now >= lastLocalMutationMillis) {
+            lastPhoneReceivedAtLocalMillis = now
+        }
         localStore.saveSnapshot(snapshot)
         if (snapshot.settingsUpdatedAtMillis > 0L) {
             preferencesStore.applySyncedOverdueSettings(
@@ -418,6 +449,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
 
     fun requestSyncFromPhone() {
         scope.launch {
+            ensureDirectFirestoreAttached()
             refreshPhoneNodes()
             fetchInitialPhoneDataItem()
             flushPendingQueue()
@@ -430,14 +462,16 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         scope.launch {
             _isRefreshing.value = true
             val startedAt = System.currentTimeMillis()
+            var anyFreshSourceSucceeded = false
             try {
                 refreshPhoneNodes()
-                val user = getOrInitAuth().currentUser
+                val user = runCatching { getOrInitAuth().currentUser }.getOrNull()
                 if (user != null) {
-                    runCatching {
+                    ensureDirectFirestoreAttached()
+                    val cloudResult = runCatching {
                         val projects = firestoreRepo.fetchProjectsOnce(user.uid)
                         val items = firestoreRepo.fetchWorkItemsOnce(user.uid)
-                        val snap = WearSyncSnapshot(
+                        WearSyncSnapshot(
                             userId = user.uid,
                             userName = user.displayName.orEmpty(),
                             userEmail = user.email.orEmpty(),
@@ -446,22 +480,35 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                             projects = projects,
                             workItems = items
                         )
+                    }
+                    cloudResult.onSuccess { snap ->
                         lastCloudSnapshot = snap
+                        lastCloudReceivedAtLocalMillis = System.currentTimeMillis()
                         isDirectCloudActive = true
                         localStore.saveSnapshot(snap)
+                        anyFreshSourceSucceeded = true
                         recomputeDashboard()
+                    }.onFailure { err ->
+                        Log.w(TAG, "Cloud refresh failed: ${err.message}")
                     }
                 }
                 if (phoneNodeIds.isNotEmpty()) {
                     flushPendingQueue()
-                    sendMessageToPhone(WearSyncContract.PATH_REQUEST_SYNC, ByteArray(0))
+                    val sent = sendMessageToPhone(WearSyncContract.PATH_REQUEST_SYNC, ByteArray(0))
                     fetchInitialPhoneDataItem()
+                    if (sent) anyFreshSourceSucceeded = true
                 }
                 val elapsed = System.currentTimeMillis() - startedAt
                 if (elapsed < 550L) {
                     kotlinx.coroutines.delay(550L - elapsed)
                 }
                 recomputeDashboard()
+                if (!anyFreshSourceSucceeded) {
+                    _events.tryEmit(
+                        if (user != null) "Offline — using saved tasks"
+                        else "Can't reach phone right now"
+                    )
+                }
             } finally {
                 _isRefreshing.value = false
             }
@@ -566,6 +613,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             }.collect { cloudSnap ->
                 isDirectCloudActive = true
                 lastCloudSnapshot = cloudSnap
+                lastCloudReceivedAtLocalMillis = System.currentTimeMillis()
                 localStore.saveSnapshot(cloudSnap)
                 recomputeDashboard()
             }
@@ -577,6 +625,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         directFirestoreJob = null
         isDirectCloudActive = false
         lastCloudSnapshot = null
+        lastCloudReceivedAtLocalMillis = 0L
         recomputeDashboard()
     }
 
@@ -596,10 +645,14 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     }
 
     private fun recomputeDashboard() {
-        val activeSnapshot = when {
-            isDirectCloudActive && lastCloudSnapshot != null -> lastCloudSnapshot!!
-            else -> lastPhoneSnapshot
-        }
+        val activeSnapshot = WatchSnapshotSelector.selectActiveSnapshot(
+            isDirectCloudActive = isDirectCloudActive,
+            cloudSnapshot = lastCloudSnapshot,
+            phoneSnapshot = lastPhoneSnapshot,
+            cloudReceivedAtLocalMillis = lastCloudReceivedAtLocalMillis,
+            phoneReceivedAtLocalMillis = lastPhoneReceivedAtLocalMillis,
+            lastLocalMutationMillis = lastLocalMutationMillis
+        )
         _dashboardData.value = buildDashboardFromSnapshot(activeSnapshot)
         WatchSurfaceUpdater.requestAllUpdates(appContext)
     }
@@ -711,12 +764,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         val currentRunning = _dashboardData.value.activeRunningItem
         val now = System.currentTimeMillis()
         val optimisticStarted = target.applySessionUpdate(target.startedAt(now))
+        applyOptimisticStart(target.id, now)
         publishLiveTimerToPhone(optimisticStarted, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.startWorkSession(target, currentRunning, now)
                 .onFailure { enqueueOrWarn(makeStartCommand(target.id), it.message) }
         } else {
-            applyOptimisticStart(target.id, now)
             sendOrQueueCommand(makeStartCommand(target.id))
         }
     }
@@ -728,12 +781,12 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     suspend fun pauseSessionAwait(item: SharedWorkItem) {
         val now = System.currentTimeMillis()
         val optimisticPaused = item.applySessionUpdate(item.pausedAt(now))
+        applyOptimisticPause(item.id, now)
         publishLiveTimerToPhone(optimisticPaused, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.pauseWorkSession(item, now)
                 .onFailure { enqueueOrWarn(makePauseCommand(item.id), it.message) }
         } else {
-            applyOptimisticPause(item.id, now)
             sendOrQueueCommand(makePauseCommand(item.id))
         }
     }
@@ -754,6 +807,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         val previewNext = item.computePomodoroSnapshot(now).nextSlot
         val keepRunning = item.status == WatchWorkStatus.IN_PROGRESS.name
         val previewItem = item.applySessionUpdate(item.advancedAt(now, previewNext, keepRunning))
+        val optimisticNext = applyOptimisticAdvance(item.id, now)
         publishLiveTimerToPhone(if (previewNext != null && keepRunning) previewItem else null, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.advancePomodoroPhase(item, autoContinue = keepRunning, nowMillis = now)
@@ -767,9 +821,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                 }
                 .onFailure { enqueueOrWarn(cmd, it.message) }
         } else {
-            val next = applyOptimisticAdvance(item.id, now)
             sendOrQueueCommand(cmd)
-            val msg = next?.let { "Moved to ${it.label}" } ?: if (item.isRecurring) {
+            val msg = optimisticNext?.let { "Moved to ${it.label}" } ?: if (item.isRecurring) {
                 "Rolled to next occurrence"
             } else {
                 "Work item completed!"
@@ -796,6 +849,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         if (previewPrev != null && keepRunning) {
             publishLiveTimerToPhone(item.applySessionUpdate(item.rewoundAt(now, previewPrev, true)), now)
         }
+        val optimisticPrev = applyOptimisticRewind(item.id, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.rewindPomodoroPhase(
                 item = item,
@@ -809,9 +863,9 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                 }
                 .onFailure { enqueueOrWarn(cmd, it.message) }
         } else {
-            val prev = applyOptimisticRewind(item.id, now) ?: return
+            if (optimisticPrev == null) return
             sendOrQueueCommand(cmd)
-            _events.tryEmit("Back to ${prev.label}")
+            _events.tryEmit("Back to ${optimisticPrev.label}")
         }
     }
 
@@ -827,6 +881,8 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
             itemId = item.id
         )
         val owningProject = _dashboardData.value.projectFor(item.projectId)
+        val safeTitle = PublicAliasGenerator.displayTitle(item, owningProject, emptySet())
+        val optimisticRolledOver = applyOptimisticComplete(item.id, now)
         publishLiveTimerToPhone(null, now)
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.completeWorkSession(item, now)
@@ -839,14 +895,13 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                             firestoreRepo.deleteWorkItem(item.id)
                         }
                     } else {
-                        _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
+                        _events.tryEmit(if (rolledOver) "Rolled \"$safeTitle\"" else "Completed \"$safeTitle\"")
                     }
                 }
                 .onFailure { enqueueOrWarn(cmd, it.message) }
         } else {
-            val rolledOver = applyOptimisticComplete(item.id, now)
             sendOrQueueCommand(cmd)
-            val shouldAutoDelete = !rolledOver && owningProject?.autoDeleteOnComplete == true
+            val shouldAutoDelete = !optimisticRolledOver && owningProject?.autoDeleteOnComplete == true
             if (shouldAutoDelete) {
                 _events.tryEmit("Completed — removing soon")
                 scope.launch {
@@ -854,7 +909,7 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
                     deleteWorkItemAwait(item)
                 }
             } else {
-                _events.tryEmit(if (rolledOver) "Rolled \"${item.title}\"" else "Completed \"${item.title}\"")
+                _events.tryEmit(if (optimisticRolledOver) "Rolled \"$safeTitle\"" else "Completed \"$safeTitle\"")
             }
         }
     }
@@ -873,16 +928,16 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         if (item.status == WatchWorkStatus.IN_PROGRESS.name) {
             publishLiveTimerToPhone(null, now)
         }
+        updateLocalSnapshot { snap ->
+            snap.copy(workItems = snap.workItems.map {
+                if (it.id == item.id) it.applySessionUpdate(it.reopenedAt()) else it
+            })
+        }
         if (getOrInitAuth().currentUser != null) {
             firestoreRepo.resetWorkSession(item)
                 .onSuccess { _events.tryEmit("Session reset") }
                 .onFailure { enqueueOrWarn(cmd, it.message) }
         } else {
-            updateLocalSnapshot { snap ->
-                snap.copy(workItems = snap.workItems.map {
-                    if (it.id == item.id) it.applySessionUpdate(it.reopenedAt()) else it
-                })
-            }
             sendOrQueueCommand(cmd)
             _events.tryEmit("Session reset")
         }
@@ -1448,9 +1503,27 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
     )
 
     private fun updateLocalSnapshot(transform: (WearSyncSnapshot) -> WearSyncSnapshot) {
-        val updated = transform(lastPhoneSnapshot)
-        lastPhoneSnapshot = updated
-        localStore.saveSnapshot(updated)
+        val now = System.currentTimeMillis()
+        lastLocalMutationMillis = now
+        val currentCloud = lastCloudSnapshot
+        if (currentCloud != null) {
+            val updatedCloud = transform(currentCloud).copy(publishedAtMillis = now)
+            lastCloudSnapshot = updatedCloud
+            lastCloudReceivedAtLocalMillis = now
+            localStore.saveSnapshot(updatedCloud)
+        }
+        val updatedPhone = transform(lastPhoneSnapshot).let { snap ->
+            if (snap.userId.isNotBlank() || snap.workItems.isNotEmpty() || snap.projects.isNotEmpty()) {
+                snap.copy(publishedAtMillis = now)
+            } else {
+                snap
+            }
+        }
+        lastPhoneSnapshot = updatedPhone
+        if (currentCloud == null) {
+            lastPhoneReceivedAtLocalMillis = now
+            localStore.saveSnapshot(updatedPhone)
+        }
         recomputeDashboard()
     }
 
@@ -1605,3 +1678,32 @@ class WatchSyncCoordinator private constructor(private val appContext: Context) 
         }
     }
 }
+
+internal object WatchSnapshotSelector {
+    /**
+     * Picks the freshest snapshot between direct Firestore and the phone Data Layer mirror.
+     * When direct cloud is active, a fresher phone snapshot is allowed to overtake it as long
+     * as the phone snapshot arrived after both the last cloud emission and our last local tap
+     * (preventing stale phone echoes from rolling back optimistic wrist actions).
+     */
+    fun selectActiveSnapshot(
+        isDirectCloudActive: Boolean,
+        cloudSnapshot: WearSyncSnapshot?,
+        phoneSnapshot: WearSyncSnapshot,
+        cloudReceivedAtLocalMillis: Long,
+        phoneReceivedAtLocalMillis: Long,
+        lastLocalMutationMillis: Long
+    ): WearSyncSnapshot {
+        val phoneHasData = phoneSnapshot.userId.isNotBlank() ||
+            phoneSnapshot.projects.isNotEmpty() ||
+            phoneSnapshot.workItems.isNotEmpty()
+        if (!isDirectCloudActive || cloudSnapshot == null) {
+            return phoneSnapshot
+        }
+        val phoneIsNewer = phoneHasData &&
+            phoneReceivedAtLocalMillis > cloudReceivedAtLocalMillis &&
+            phoneReceivedAtLocalMillis > lastLocalMutationMillis
+        return if (phoneIsNewer) phoneSnapshot else cloudSnapshot
+    }
+}
+

@@ -1854,40 +1854,17 @@ fun WorkItemEditorSheet(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Auto cycles through all 8 finishes in the wallet deck, or pin one for this task.",
+                            text = "Auto cycles through all finishes, or pin one for this task.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.testTag("editor_card_finish_row")
-                        ) {
-                            FilterChip(
-                                selected = cardFinishOverride.isBlank(),
-                                onClick = {
-                                    haptics.select()
-                                    cardFinishOverride = ""
-                                },
-                                label = { Text("Auto") },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("editor_card_finish_AUTO")
-                            )
-                            com.example.shared.SharedCardMaterial.entries.forEach { material ->
-                                FilterChip(
-                                    selected = cardFinishOverride == material.name,
-                                    onClick = {
-                                        haptics.select()
-                                        cardFinishOverride = material.name
-                                    },
-                                    label = { Text(material.label) },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("editor_card_finish_${material.name}")
-                                )
+                        com.example.ui.components.CardFinishPreviewCarousel(
+                            selectedFinishName = cardFinishOverride,
+                            onSelectFinish = { selected ->
+                                haptics.select()
+                                cardFinishOverride = selected
                             }
-                        }
+                        )
                     }
                 }
             }

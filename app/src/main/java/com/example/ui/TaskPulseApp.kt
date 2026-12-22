@@ -1940,8 +1940,16 @@ private fun AuthenticatedTaskPulse(
                     )
                 }
                 val showPortraitChatBubble = successData != null && !showSettings && !showFocusWallet &&
-                    (currentDestination == PulseDestination.TODAY || currentDestination == PulseDestination.SCHEDULE)
-                if (showPortraitChatBubble) {
+                    (currentDestination == PulseDestination.TODAY || currentDestination == PulseDestination.SCHEDULE) &&
+                    snackbarHostState.currentSnackbarData == null
+                AnimatedVisibility(
+                    visible = showPortraitChatBubble,
+                    enter = fadeIn(animationSpec = tween(180)) + scaleIn(initialScale = 0.85f),
+                    exit = fadeOut(animationSpec = tween(140)) + scaleOut(targetScale = 0.85f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 20.dp, bottom = navBarBottomDp + 96.dp)
+                ) {
                     androidx.compose.material3.SmallFloatingActionButton(
                         onClick = {
                             haptics.select()
@@ -1951,8 +1959,6 @@ private fun AuthenticatedTaskPulse(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 20.dp, bottom = navBarBottomDp + 96.dp)
                             .size(48.dp)
                             .testTag("open_schedule_chat_button")
                     ) {

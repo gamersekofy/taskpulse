@@ -75,6 +75,7 @@ fun WatchSearchPage(
     onClearSearchFilters: (() -> Unit)? = null,
     onInspectItem: (SharedWorkItem) -> Unit,
     onToggleFocus: (SharedWorkItem) -> Unit,
+    onCompleteItem: ((SharedWorkItem) -> Unit)? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null
 ) {
@@ -412,6 +413,7 @@ fun WatchSearchPage(
                         project = result.project,
                         transformation = rememberSurfaceTransformation(transformationSpec),
                         modifier = Modifier.transformedHeight(this, transformationSpec),
+                        onCompleteItem = onCompleteItem?.let { cb -> { cb(result.item) } },
                         onInspect = {
                             haptics.select()
                             onInspectItem(result.item)

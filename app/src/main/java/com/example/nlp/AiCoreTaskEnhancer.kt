@@ -15,7 +15,9 @@ import com.example.shared.SharedTimeFormatting
 import com.example.shared.SharedWorkspaceFilter
 import com.example.shared.TodayProgressCalculator
 import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
 import kotlinx.coroutines.CancellationException
@@ -468,6 +470,24 @@ object AiCoreTaskEnhancer {
     }
 
     private object AiCoreClientHelper {
+        private suspend fun safeTokenLimit(model: GenerativeModel): Int =
+            runCatching { model.getTokenLimit() }.getOrDefault(DEFAULT_TOKEN_LIMIT).coerceAtLeast(512)
+
+        private suspend fun fitsTokenBudget(
+            model: GenerativeModel,
+            prompt: String,
+            outputTokens: Int,
+            tokenLimit: Int
+        ): Boolean {
+            val inputTokens = runCatching {
+                val probeReq = generateContentRequest(TextPart(prompt)) {}
+                model.countTokens(probeReq).totalTokens
+            }.getOrElse {
+                estimateTokenCount(prompt)
+            }
+            return inputTokens + outputTokens <= tokenLimit
+        }
+
         suspend fun extractTaskJson(
             rawInput: String,
             projects: List<Project>,
@@ -480,27 +500,40 @@ object AiCoreTaskEnhancer {
                     return null to AiCoreEnhancementState.UNAVAILABLE
                 }
                 val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", Locale.US).format(nowMillis)
-                val projectNames = projects.take(15).joinToString(", ") { it.name }
+                val projectNames = projects.take(12).joinToString(", ") { it.name.take(32) }
                 val prompt = buildString {
-                    appendLine("You convert messy/conversational user task notes into a clean JSON object.")
-                    appendLine("Rules:")
-                    appendLine("1. If the user corrects or changes their mind (e.g. 'actually wait... instead'), discard the canceled plan and keep ONLY the final intended action.")
-                    appendLine("2. Resolve relative dates and date math against Now (e.g. '18th of this month, two days before that' -> compute exact yyyy-MM-dd).")
-                    appendLine("3. Write a crisp, short imperative 'title' (3-8 words) without dates/projects.")
-                    appendLine("4. Output ONLY raw JSON, no markdown, no explanation.")
-                    appendLine("Keys: title (string), project (string|null), priority (LOW|MEDIUM|HIGH), scheduleDate (yyyy-MM-dd|null), scheduleTime (HH:mm|null), deadlineDate (yyyy-MM-dd|null, also for 'until <date>'), deadlineTime (HH:mm|null), durationMinutes (int|null), recurrenceType (NONE|WEEKLY_DAYS|INTERVAL_DAYS), recurrenceDays (string[] MON..SUN), recurrenceIntervalDays (int|null), recurrenceMaxCount (int|null, e.g. 'for 10 days/times'), recurrenceEndAfterDays (int|null, day span for 'every N days for X days').")
+                    appendLine("Convert the user task note into raw JSON only (no markdown, no explanation).")
+                    appendLine("If the user changes their mind, keep ONLY the final intended task.")
+                    appendLine("Resolve relative dates against Now as yyyy-MM-dd. Keep title crisp (3-8 words).")
+                    appendLine("Keys: title, project, priority (LOW|MEDIUM|HIGH), scheduleDate, scheduleTime (HH:mm), deadlineDate, deadlineTime (HH:mm), durationMinutes (int), recurrenceType (NONE|WEEKLY_DAYS|INTERVAL_DAYS), recurrenceDays (MON..SUN[]), recurrenceIntervalDays (int), recurrenceMaxCount (int), recurrenceEndAfterDays (int).")
                     append("Now: ").appendLine(nowStr)
                     if (projectNames.isNotBlank()) {
-                        append("Existing projects: ").appendLine(projectNames)
+                        append("Projects: ").appendLine(projectNames)
                     }
-                    append("Input: ").append(rawInput)
+                    append("Input: ").append(rawInput.take(600))
                 }
-                val req = generateContentRequest(TextPart(prompt)) {
+                val tokenLimit = safeTokenLimit(model)
+                val targetOut = SAFE_QUICK_ADD_OUTPUT_TOKENS
+                val effectivePrompt = if (fitsTokenBudget(model, prompt, targetOut, tokenLimit)) {
+                    prompt
+                } else {
+                    trimPromptToCharBudget(prompt, ((tokenLimit - targetOut).coerceAtLeast(180) * 3))
+                }
+                val req = generateContentRequest(TextPart(effectivePrompt)) {
                     temperature = 0.1f
-                    maxOutputTokens = 320
+                    maxOutputTokens = targetOut
                 }
-                val resp = model.generateContent(req)
-                val text = resp.candidates.firstOrNull()?.text
+                val text = runCatching {
+                    model.generateContent(req).candidates.firstOrNull()?.text
+                }.getOrElse { firstErr ->
+                    if (firstErr is CancellationException) throw firstErr
+                    Log.w(TAG, "AICore Quick Add attempt 1 failed: ${describeAiCoreError(firstErr)}", firstErr)
+                    val compactReq = generateContentRequest(TextPart(effectivePrompt.take(700))) {
+                        temperature = 0.2f
+                        maxOutputTokens = RETRY_OUTPUT_TOKENS
+                    }
+                    model.generateContent(compactReq).candidates.firstOrNull()?.text
+                }
                 if (text.isNullOrBlank()) {
                     null to AiCoreEnhancementState.NO_CHANGES
                 } else {
@@ -509,7 +542,7 @@ object AiCoreTaskEnhancer {
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                Log.d(TAG, "AICore prompt skipped/unavailable: ${t.message}")
+                Log.w(TAG, "AICore Quick Add failed: ${describeAiCoreError(t)}", t)
                 null to AiCoreEnhancementState.UNAVAILABLE
             }
         }
@@ -518,20 +551,25 @@ object AiCoreTaskEnhancer {
             return try {
                 val model = Generation.getClient()
                 if (model.checkStatus() != FeatureStatus.AVAILABLE) return null
+                val clampedTokens = maxTokens.coerceIn(64, SAFE_CHAT_OUTPUT_TOKENS)
                 val req = generateContentRequest(TextPart(prompt)) {
                     temperature = 0.2f
-                    maxOutputTokens = maxTokens
+                    maxOutputTokens = clampedTokens
                 }
                 model.generateContent(req).candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                Log.d(TAG, "AICore insight skipped/unavailable: ${t.message}")
+                Log.d(TAG, "AICore insight skipped/unavailable: ${describeAiCoreError(t)}")
                 null
             }
         }
 
-        suspend fun promptChatJson(prompt: String, maxTokens: Int = 360): Pair<String?, String?> {
+        suspend fun promptChatJson(
+            prompt: String,
+            compactPrompt: String,
+            maxTokens: Int = SAFE_CHAT_OUTPUT_TOKENS
+        ): Pair<String?, String?> {
             return try {
                 val model = Generation.getClient()
                 val status = model.checkStatus()
@@ -544,22 +582,48 @@ object AiCoreTaskEnhancer {
                     Log.d(TAG, "AICore chat skipped: status=$status ($label)")
                     return null to label
                 }
-                val req = generateContentRequest(TextPart(prompt)) {
-                    temperature = 0.35f
-                    maxOutputTokens = maxTokens
+                val tokenLimit = safeTokenLimit(model)
+                val primaryOutTokens = maxTokens.coerceIn(96, SAFE_CHAT_OUTPUT_TOKENS)
+                val usePrimary = fitsTokenBudget(model, prompt, primaryOutTokens, tokenLimit)
+                val firstPrompt = if (usePrimary) prompt else compactPrompt
+                val firstOutTokens = if (usePrimary) primaryOutTokens else RETRY_OUTPUT_TOKENS
+                val req = generateContentRequest(TextPart(firstPrompt)) {
+                    temperature = 0.25f
+                    maxOutputTokens = firstOutTokens
                 }
-                val text = model.generateContent(req).candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
-                if (text == null) {
-                    Log.d(TAG, "AICore chat returned empty text")
-                    null to "AI returned an empty reply"
+                val firstAttempt = runCatching {
+                    model.generateContent(req).candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+                }
+                val firstText = firstAttempt.getOrNull()
+                if (firstText != null) {
+                    return firstText to null
+                }
+                val firstError = firstAttempt.exceptionOrNull()
+                if (firstError is CancellationException) throw firstError
+                if (firstError != null) {
+                    Log.w(TAG, "AICore chat attempt 1 failed: ${describeAiCoreError(firstError)}", firstError)
+                }
+
+                // Retry once with the shorter prompt and conservative token cap (matching working Today coach).
+                val retryReq = generateContentRequest(TextPart(compactPrompt)) {
+                    temperature = 0.2f
+                    maxOutputTokens = RETRY_OUTPUT_TOKENS
+                }
+                val retryText = model.generateContent(retryReq)
+                    .candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+                if (retryText == null) {
+                    val detail = firstError?.let { describeAiCoreError(it) } ?: "AI returned an empty reply"
+                    Log.w(TAG, "AICore chat retry returned empty text (firstErr=$detail)")
+                    null to detail
                 } else {
-                    text to null
+                    retryText to null
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                Log.w(TAG, "AICore chat failed: ${t.message}", t)
-                null to "On-device AI error"
+                val reason = describeAiCoreError(t)
+                Log.w(TAG, "AICore chat failed: $reason", t)
+                null to reason
             }
         }
     }
@@ -963,13 +1027,22 @@ object AiCoreTaskEnhancer {
         }
         val prompt = buildChatPrompt(
             userPrompt = userPrompt,
-            maskedScheduleContext = maskedScheduleContext,
-            recentHistory = recentHistory,
+            maskedScheduleContext = trimContextForBudget(maskedScheduleContext, MAX_CHAT_CONTEXT_CHARS),
+            recentHistory = trimHistoryForBudget(recentHistory, MAX_CHAT_HISTORY_TURNS, MAX_CHAT_HISTORY_CHARS),
+            nowMillis = nowMillis
+        )
+        val compactPrompt = buildCompactChatPrompt(
+            userPrompt = userPrompt,
+            maskedScheduleContext = trimContextForBudget(maskedScheduleContext, COMPACT_CHAT_CONTEXT_CHARS),
             nowMillis = nowMillis
         )
         val outcome = withContext(Dispatchers.IO) {
             withTimeoutOrNull(AICORE_CHAT_TIMEOUT_MS) {
-                AiCoreClientHelper.promptChatJson(prompt, maxTokens = 360)
+                AiCoreClientHelper.promptChatJson(
+                    prompt = prompt,
+                    compactPrompt = compactPrompt,
+                    maxTokens = SAFE_CHAT_OUTPUT_TOKENS
+                )
             }
         } ?: return AiCoreChatResult(
             intent = "chat",
@@ -997,6 +1070,91 @@ object AiCoreTaskEnhancer {
         )
     }
 
+    internal const val DEFAULT_TOKEN_LIMIT = 2048
+    internal const val SAFE_CHAT_OUTPUT_TOKENS = 256
+    internal const val SAFE_QUICK_ADD_OUTPUT_TOKENS = 240
+    internal const val RETRY_OUTPUT_TOKENS = 180
+    internal const val MAX_CHAT_CONTEXT_CHARS = 1200
+    internal const val COMPACT_CHAT_CONTEXT_CHARS = 480
+    internal const val MAX_CHAT_HISTORY_TURNS = 4
+    internal const val MAX_CHAT_HISTORY_CHARS = 600
+
+    internal fun estimateTokenCount(text: String): Int = (text.length + 3) / 4
+
+    internal fun trimContextForBudget(context: String, maxChars: Int): String {
+        val clean = context.trim()
+        if (clean.length <= maxChars) return clean
+        val lines = clean.lines()
+        val sb = StringBuilder()
+        for (line in lines) {
+            if (sb.length + line.length + 1 > maxChars) break
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(line)
+        }
+        return sb.toString().ifBlank { clean.take(maxChars) }
+    }
+
+    internal fun trimHistoryForBudget(
+        history: List<AiCoreChatTurn>,
+        maxTurns: Int,
+        maxTotalChars: Int
+    ): List<AiCoreChatTurn> {
+        val kept = ArrayDeque<AiCoreChatTurn>()
+        var total = 0
+        for (turn in history.takeLast(maxTurns).asReversed()) {
+            val trimmedText = turn.text.replace('\n', ' ').take(180)
+            if (kept.isNotEmpty() && total + trimmedText.length > maxTotalChars) break
+            kept.addFirst(turn.copy(text = trimmedText))
+            total += trimmedText.length
+        }
+        return kept.toList()
+    }
+
+    private fun trimPromptToCharBudget(prompt: String, maxChars: Int): String {
+        if (prompt.length <= maxChars) return prompt
+        return prompt.take(maxChars)
+    }
+
+    internal fun describeAiCoreError(t: Throwable): String {
+        if (t is GenAiException) {
+            val code = t.errorCode
+            val msg = t.message?.trim().orEmpty()
+            return when {
+                msg.contains("token", ignoreCase = true) ||
+                    msg.contains("length", ignoreCase = true) ||
+                    msg.contains("limit", ignoreCase = true) -> "Message too long for on-device AI"
+                msg.contains("busy", ignoreCase = true) ||
+                    msg.contains("background", ignoreCase = true) -> "On-device AI busy — try again"
+                msg.isNotBlank() -> "AI error ($code): ${msg.take(48)}"
+                else -> "AI error (code $code)"
+            }
+        }
+        val cleanMsg = t.message?.trim()?.replace('\n', ' ').orEmpty()
+        return if (cleanMsg.isNotBlank()) {
+            "${t.javaClass.simpleName}: ${cleanMsg.take(48)}"
+        } else {
+            "On-device AI error (${t.javaClass.simpleName})"
+        }
+    }
+
+    internal fun buildCompactChatPrompt(
+        userPrompt: String,
+        maskedScheduleContext: String,
+        nowMillis: Long
+    ): String {
+        val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEE)", Locale.US).format(nowMillis)
+        return buildString {
+            appendLine("You are TaskPulse Planner, a warm on-device assistant.")
+            appendLine("Reply ONLY as JSON: {\"intent\":\"chat|report|query|create_tasks\",\"reply\":\"...\",\"tasks\":[]}")
+            appendLine("Greetings/small talk -> intent \"chat\" with tasks:[]. Only use \"create_tasks\" when asked to add/schedule tasks.")
+            append("Now: ").appendLine(nowStr)
+            if (maskedScheduleContext.isNotBlank()) {
+                appendLine("Tasks: ${maskedScheduleContext.replace("\n", "; ")}")
+            }
+            append("User: ").append(userPrompt.take(400))
+        }
+    }
+
     internal fun buildChatPrompt(
         userPrompt: String,
         maskedScheduleContext: String,
@@ -1004,9 +1162,9 @@ object AiCoreTaskEnhancer {
         nowMillis: Long
     ): String {
         val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", Locale.US).format(nowMillis)
-        val historyBlock = recentHistory.takeLast(6).joinToString("\n") { turn ->
+        val historyBlock = recentHistory.joinToString("\n") { turn ->
             val speaker = if (turn.isUser) "User" else "Assistant"
-            "$speaker: ${turn.text.replace('\n', ' ').take(220)}"
+            "$speaker: ${turn.text.replace('\n', ' ').take(180)}"
         }
         return buildString {
             appendLine("You are TaskPulse Planner, a warm, concise, smart on-device productivity assistant.")
@@ -1025,7 +1183,7 @@ object AiCoreTaskEnhancer {
                 appendLine("Recent conversation:")
                 appendLine(historyBlock)
             }
-            append("User: ").append(userPrompt)
+            append("User: ").append(userPrompt.take(500))
         }
     }
 

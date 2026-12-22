@@ -1229,7 +1229,7 @@ private fun SettingsCategoryDetailView(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             SettingsToggleRow(
                                 title = "Aurora backdrop",
-                                subtitle = "Soft, shifting atmospheric mesh behind the workspace",
+                                subtitle = "Soft drifting colors behind your screens",
                                 icon = Icons.Rounded.Gradient,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1240,7 +1240,7 @@ private fun SettingsCategoryDetailView(
                             )
                             SettingsToggleRow(
                                 title = "Confetti & sparks",
-                                subtitle = "3D confetti on milestones and ember sparks when deleting tasks",
+                                subtitle = "Celebrations on milestones and sparks when deleting",
                                 icon = Icons.Rounded.Celebration,
                                 iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1251,7 +1251,7 @@ private fun SettingsCategoryDetailView(
                             )
                             SettingsToggleRow(
                                 title = "Glowing progress rings",
-                                subtitle = "Layered optical glow and specular crest on progress rings",
+                                subtitle = "Soft lit glow on progress rings",
                                 icon = Icons.Rounded.Flare,
                                 iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1262,7 +1262,7 @@ private fun SettingsCategoryDetailView(
                             )
                             SettingsToggleRow(
                                 title = "Shimmer loading",
-                                subtitle = "Synchronized glass sheen over loading placeholders",
+                                subtitle = "Gentle shine while things load",
                                 icon = Icons.Rounded.AutoFixHigh,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1273,7 +1273,7 @@ private fun SettingsCategoryDetailView(
                             )
                             SettingsToggleRow(
                                 title = "3D card tilt",
-                                subtitle = "Subtle perspective tilt and moving sheen on wallet cards",
+                                subtitle = "Subtle tilt and sheen on focus cards",
                                 icon = Icons.Rounded.ViewInAr,
                                 iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1284,14 +1284,14 @@ private fun SettingsCategoryDetailView(
                             )
                             val hdrSubtitle = when {
                                 hdrCapability.isSupported && nfcStatus.hasHardware ->
-                                    "Brighter highlights for spotlight, NFC ripple & sparks"
+                                    "Extra brightness on spotlights, tag taps, and sparks"
                                 hdrCapability.isSupported ->
-                                    "Brighter highlights for spotlight & deletion sparks"
+                                    "Extra brightness on spotlights and sparks"
                                 else ->
-                                    "This display doesn't report HDR support — standard glow is used"
+                                    "Not available on this screen"
                             }
                             SettingsToggleRow(
-                                title = "HDR glow effects",
+                                title = "Brighter highlights",
                                 subtitle = hdrSubtitle,
                                 icon = Icons.Rounded.BrightnessHigh,
                                 iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -1379,7 +1379,7 @@ private fun SettingsCategoryDetailView(
                                             text = if (!nfcStatus.hasHardware) {
                                                 "NFC is not supported on this device"
                                             } else {
-                                                "Choose where the prismatic ripple erupts when you tap an NFC tag"
+                                                "Where the ripple starts when you tap a tag"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1432,18 +1432,14 @@ private fun SettingsCategoryDetailView(
                 item {
                     val opticalShaderSupported = remember { isOpticalShaderSupported() }
 
-                    SettingsGroupSection(title = "Card Finishes & Shaders") {
+                    SettingsGroupSection(title = "Card Finishes & Focus") {
                         Column(
                             modifier = Modifier.testTag("settings_advanced_shaders_section"),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             SettingsToggleRow(
                                 title = "Card finishes",
-                                subtitle = if (opticalShaderSupported) {
-                                    "Steel letters, medallion dome, prism glass & prismatic steel"
-                                } else {
-                                    "Auto-assigned metallic & prism finishes on cards"
-                                },
+                                subtitle = "Stylish textures and reflections on focus cards",
                                 icon = Icons.Rounded.AutoAwesome,
                                 iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1454,8 +1450,8 @@ private fun SettingsCategoryDetailView(
                                 switchTag = "settings_iridescent_foil_switch"
                             )
                             SettingsToggleRow(
-                                title = "Breathing focus orb",
-                                subtitle = "Full-screen ambient SDR glow behind Focus timer",
+                                title = "Focus timer glow",
+                                subtitle = "Soft glow behind the timer",
                                 icon = Icons.Rounded.Gradient,
                                 iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1492,7 +1488,7 @@ private fun SettingsCategoryDetailView(
                                                 !preferences.confettiAndSparksEnabled ->
                                                     "Turn on Confetti & sparks above to enable deletion effects"
                                                 !opticalShaderSupported ->
-                                                    "Ember dissolve requires Android 13 or later"
+                                                    "Needs Android 13 or later"
                                                 else ->
                                                     "Choose how deleted task cards vanish"
                                             },
@@ -1518,7 +1514,7 @@ private fun SettingsCategoryDetailView(
                                             effect = SharedTaskDeletionEffect.SPARKS,
                                             selected = effectiveDeletion == SharedTaskDeletionEffect.SPARKS,
                                             enabled = sparksEnabled,
-                                            subtitle = "Crisp radial burst",
+                                            subtitle = "Burst of sparks",
                                             reducedMotion = reducedMotion,
                                             onClick = { onSetTaskDeletionEffect(SharedTaskDeletionEffect.SPARKS) },
                                             modifier = Modifier.weight(1f)
@@ -1528,7 +1524,7 @@ private fun SettingsCategoryDetailView(
                                             selected = effectiveDeletion == SharedTaskDeletionEffect.EMBER_DISSOLVE,
                                             enabled = emberEnabled,
                                             subtitle = if (opticalShaderSupported) {
-                                                "Swirling flames"
+                                                "Fading flames"
                                             } else {
                                                 "Android 13+"
                                             },
