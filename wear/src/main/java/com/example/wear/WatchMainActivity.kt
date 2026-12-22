@@ -21,12 +21,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
@@ -275,35 +277,44 @@ private fun WatchAppRoot(
         }
     }
 
-    val dashboardData by watchViewModel.dashboardData.collectAsStateWithLifecycle()
+    val dashboardDataState = watchViewModel.dashboardData.collectAsStateWithLifecycle()
+    val dashboardData by dashboardDataState
     val unlockedProjectIds by watchViewModel.projectLockController.unlockedProjectIds.collectAsStateWithLifecycle()
     val realWatchItemFor: (SharedWorkItem) -> SharedWorkItem = { candidate ->
-        dashboardData.workItems.firstOrNull { it.id == candidate.id }
-            ?: dashboardData.archivedWorkItems.firstOrNull { it.id == candidate.id }
+        val current = dashboardDataState.value
+        current.workItems.firstOrNull { it.id == candidate.id }
+            ?: current.archivedWorkItems.firstOrNull { it.id == candidate.id }
             ?: candidate
     }
-    val maskWatchItemAlways: (SharedWorkItem) -> SharedWorkItem = { item ->
-        val proj = dashboardData.projectFor(item.projectId)
-        if (proj != null && PublicAliasGenerator.isProjectLocked(proj, emptySet())) {
-            item.copy(
-                title = PublicAliasGenerator.displayTitle(
-                    item = item,
-                    project = proj,
-                    unlockedProjectIds = emptySet()
-                ),
-                notes = ""
+    // Keep masked dashboard data and ambient flag as live Compose State objects so
+    // SwipeDismissableNavHost destination lambdas subscribe directly instead of capturing
+    // a stale snapshot when NavController.setGraph() silently updates destination content.
+    val displayDashboardDataState = remember(dashboardDataState) {
+        derivedStateOf {
+            val current = dashboardDataState.value
+            val mask: (SharedWorkItem) -> SharedWorkItem = { item ->
+                val proj = current.projectFor(item.projectId)
+                if (proj != null && PublicAliasGenerator.isProjectLocked(proj, emptySet())) {
+                    item.copy(
+                        title = PublicAliasGenerator.displayTitle(
+                            item = item,
+                            project = proj,
+                            unlockedProjectIds = emptySet()
+                        ),
+                        notes = ""
+                    )
+                } else {
+                    item
+                }
+            }
+            current.copy(
+                workItems = current.workItems.map(mask),
+                activeRunningItem = current.activeRunningItem?.let(mask),
+                pausedItem = current.pausedItem?.let(mask)
             )
-        } else {
-            item
         }
     }
-    val displayDashboardData = remember(dashboardData) {
-        dashboardData.copy(
-            workItems = dashboardData.workItems.map(maskWatchItemAlways),
-            activeRunningItem = dashboardData.activeRunningItem?.let(maskWatchItemAlways),
-            pausedItem = dashboardData.pausedItem?.let(maskWatchItemAlways)
-        )
-    }
+    val isAmbientState = rememberUpdatedState(isAmbient)
     val userPreferences by watchViewModel.userPreferences.collectAsStateWithLifecycle()
     val hostActivity = context as? FragmentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -625,10 +636,12 @@ private fun WatchAppRoot(
                             ) { page ->
                                 AnimatedPage(pageIndex = page, pagerState = pagerState) {
                                     LazyPagerPage(page = page, pagerState = pagerState) {
+                                        val currentDisplayData = displayDashboardDataState.value
+                                        val currentIsAmbient = isAmbientState.value
                                         when (page) {
                                             0 -> WatchFocusPage(
-                                                data = displayDashboardData,
-                                                isAmbient = isAmbient,
+                                                data = currentDisplayData,
+                                                isAmbient = currentIsAmbient,
                                                 hasNotificationPermission = hasNotificationPermission,
                                                 selectedFocusCandidateId = selectedFocusCandidateId,
                                                 hideOverdueInFocusSwitcher = userPreferences.hideOverdueInFocusSwitcher,
@@ -652,7 +665,7 @@ private fun WatchAppRoot(
                                             )
 
                                             1 -> WatchTodayPage(
-                                                data = displayDashboardData,
+                                                data = currentDisplayData,
                                                 hideOverdue = hideOverdueInToday,
                                                 onToggleHideOverdue = {
                                                     watchViewModel.setHideOverdueInToday(!hideOverdueInToday)
@@ -667,7 +680,7 @@ private fun WatchAppRoot(
                                             )
 
                                             2 -> WatchSchedulePage(
-                                                data = displayDashboardData,
+                                                data = currentDisplayData,
                                                 keepOverdueOnOriginalDate = userPreferences.keepOverdueOnOriginalDate,
                                                 pickedDateMillis = pickedScheduleDateMillis,
                                                 onConsumePickedDate = {
@@ -712,7 +725,7 @@ private fun WatchAppRoot(
                                             )
 
                                             else -> WatchSearchPage(
-                                                data = displayDashboardData,
+                                                data = currentDisplayData,
                                                 searchFilter = searchFilter,
                                                 onUpdateSearchFilter = { watchViewModel.setSearchFilter(it) },
                                                 onClearSearchFilters = { watchViewModel.clearSearchFilters() },
@@ -787,10 +800,12 @@ private fun WatchAppRoot(
                         arguments = listOf(navArgument("itemId") { type = NavType.StringType })
                     ) { entry ->
                         val itemId = entry.arguments?.getString("itemId").orEmpty()
+                        val currentDisplayData = displayDashboardDataState.value
+                        val currentIsAmbient = isAmbientState.value
                         WatchWorkItemDetailScreen(
                             itemId = itemId,
-                            data = displayDashboardData,
-                            isAmbient = isAmbient,
+                            data = currentDisplayData,
+                            isAmbient = currentIsAmbient,
                             onStartSession = { startFocusWithPermission(realWatchItemFor(it)) },
                             onPauseSession = {
                                 haptics.select()
@@ -1082,9 +1097,10 @@ private fun WatchAppRoot(
                     }
 
                     composable(WatchRoutes.FOCUS_SWITCHER) {
+                        val currentDisplayData = displayDashboardDataState.value
                         WatchFocusSwitcherScreen(
-                            data = displayDashboardData,
-                            selectedCandidateId = selectedFocusCandidateId ?: displayDashboardData.pausedItem?.id,
+                            data = currentDisplayData,
+                            selectedCandidateId = selectedFocusCandidateId ?: currentDisplayData.pausedItem?.id,
                             hideOverdueInFocusSwitcher = userPreferences.hideOverdueInFocusSwitcher,
                             onSelectCandidate = { item ->
                                 watchViewModel.selectFocusCandidate(item.id)
